@@ -271,4 +271,37 @@ sb.AppendLine();
 string text = sb.ToString();
 ```
 
+## `SlotMap<T>`: handles instead of references
+
+A `SlotMap<T>` keeps elements that refer to each other or are referred to from outside - the units of a game and
+their targets, the nodes of a tree or a graph, the entities an undo list mentions. `Add` returns a `Handle<T>` (a
+place and a generation, two `int`s); the element is reached with `map[handle]`. `Remove` frees the place for the
+next `Add`, and every handle to the removed element stays invalid - also after its place was reused - instead of
+reaching the new element, as an index into a `List` would.
+
+```csharp
+struct Unit { string Name; int Hp; Handle<Unit> Target; }
+
+var units = SlotMap<Unit>.Create();
+var tank = units.Add(Unit { Name = "Tank", Hp = 100 });
+var scout = units.Add(Unit { Name = "Scout", Hp = 30, Target = tank });
+
+Console.WriteLine(units[scout].Name);       // reads the field in place, without copying the unit
+var u = units[tank];                         // change: read, change, write back
+u.Hp -= 10;
+units[tank] = u;
+
+units.Remove(tank);
+if (units.TryGet(units[scout].Target) is Unit target)   // null: the tank is gone
+    Attack(target);
+foreach (var (handle, unit) in units)        // the elements and their handles, in place order
+    Console.WriteLine($"{handle} {unit.Name}");
+```
+
+`Add`, `Get`, `Set`, `Contains` and `Remove` take constant time; `map[h]` for a handle without element panics
+(`TryGet` and `Contains` ask). The zero handle (`new Handle<T>()`, a field without a value) is never valid
+(`IsNone()`), so it means "none". Handles can be compared, printed (`#slot.generation`) and used as `Dictionary`
+keys. Since a handle is not a reference, elements that point at each other make no reference cycle (see the
+[memory model](memory-model.md)).
+
 Next: [Constants and global variables](constants-and-globals.md).

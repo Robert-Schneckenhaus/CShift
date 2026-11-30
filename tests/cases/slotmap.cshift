@@ -1,0 +1,65 @@
+// SlotMap<T>: handles instead of indices - a removed element's handle stays invalid even after its place is reused,
+// map[h].Field reads in place (_At), foreach yields (handle, value), Handle<T> works as a Dictionary key.
+// expect-exit: 0
+// expect-stdout: 2 #0.1 #1.1 Scout 100
+// expect-stdout: 90
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: gone
+// expect-stdout: #0.3 false true true
+// expect-stdout: true false
+// expect-stdout: #0.3=Heli #1.1=Scout
+// expect-stdout: air 2
+// expect-stdout: 666 v1 false
+// expect-stdout: 0 false 0
+
+using System;
+
+struct Unit
+{
+    string Name;
+    int Hp;
+    Handle<Unit> Target;
+}
+
+int Main()
+{
+    var units = SlotMap<Unit>.Create();
+    var tank = units.Add(Unit { Name = "Tank", Hp = 100 });
+    var scout = units.Add(Unit { Name = "Scout", Hp = 30, Target = tank });
+    Console.WriteLine($"{units.Count()} {tank} {scout} {units[scout].Name} {units[units[scout].Target].Hp}");
+    var u = units[tank];
+    u.Hp -= 10;
+    units[tank] = u;
+    Console.WriteLine(units.Get(tank).Hp);
+    Console.WriteLine(units.Remove(tank));
+    Console.WriteLine(units.Remove(tank));
+    Console.WriteLine(units.TryGet(units[scout].Target) is Unit t ? t.Name : "gone");
+    var heli = units.Add(Unit { Name = "Heli", Hp = 50 }); // reuses the tank's place with a new generation
+    Console.WriteLine($"{heli} {units.Contains(tank)} {units.Contains(heli)} {heli.Slot == tank.Slot}");
+    Handle<Unit> none = new();
+    Console.WriteLine($"{none.IsNone()} {units.Contains(none)}");
+    foreach (var (h, unit) in units)
+        Console.Write($"{h}={unit.Name} ");
+    Console.WriteLine();
+    var seen = Dictionary<Handle<Unit>, string>.Create();
+    seen[heli] = "air";
+    Console.WriteLine($"{seen[heli]} {units.Handles().Length}");
+
+    var big = SlotMap<string>.Create(4);
+    var hs = List<Handle<string>>.Create();
+    foreach (var i in 0..1000)
+        hs.Add(big.Add("v" + i.ToString()));
+    foreach (var i in 0..1000)
+    {
+        if (i % 3 == 0)
+            big.Remove(hs[i]);
+    }
+    Console.WriteLine($"{big.Count()} {big[hs[1]]} {big.Contains(hs[3])}");
+    big.Clear();
+    var n = 0;
+    foreach (var (h, s) in big)
+        n += 1;
+    Console.WriteLine($"{big.Count()} {big.Contains(hs[1])} {n}");
+    return 0;
+}

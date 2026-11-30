@@ -236,6 +236,7 @@ panic_output_kept.cshift
 panic_overflow.cshift
 panic_slice_index.cshift
 panic_slice_range.cshift
+panic_slotmap_stale.cshift
 panic_stack_empty.cshift
 panic_string_index.cshift
 panic_substring.cshift
@@ -244,6 +245,7 @@ panic_user.cshift
 read_only_slices.cshift
 shared_ptr.cshift
 slices.cshift
+slotmap.cshift
 stack_queue.cshift
 stdlib_additions.cshift
 stdlib_console_readline.cshift
