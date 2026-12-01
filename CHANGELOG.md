@@ -6,6 +6,14 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Containers
+- `SlotMap<T>` ([collections](docs/language/arrays-strings-collections.md#slotmapt-handles-instead-of-references)):
+  elements reached by `Handle<T>` (place and generation) instead of references or indices. A handle to a removed
+  element stays invalid also after its place was reused (`map[h]` panics, `TryGet`/`Contains` ask); `Add`, `Get`,
+  `Set` and `Remove` take constant time. Units and their targets, nodes and their parents point at each other without
+  a reference cycle. `map[h].Field` reads the field in place, `foreach (var (handle, value) in map)` enumerates,
+  handles work as `Dictionary` keys.
+
 ### Errors
 - Errors know where they came from ([error handling](docs/language/error-handling.md#where-an-error-comes-from)):
   `e.Where` is `"path:line:column in Function"` of the `error(...)` that made it, kept when `try` passes it on. An

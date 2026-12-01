@@ -10,7 +10,7 @@ actually uses gets compiled (generics are instantiated per type). Examples are i
 | global | `core.cshift` | `IDisposable`, `IComparable<T>`, `IEquatable<T>`, `IHashable`, `sqrt` |
 | `Assert` | `assert.cshift` | the checks of [tests](language/testing.md): `Assert.Equal(expected, actual)`, `True`, `False`, `NotEqual`, `Near`, `Fail` |
 | global | `tuple.cshift` | `Tuple2<T1, T2>` to `Tuple7<...>`: the structs behind tuple types, `(int, string)` ([tuples](language/tuples.md)) |
-| `System` | `list.cshift`, `dictionary.cshift`, `hashset.cshift`, `stack.cshift`, `queue.cshift`, `stringbuilder.cshift`, `process.cshift`, `file.cshift`, `directory.cshift`, `encoding.cshift` | `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Stack<T>`, `Queue<T>`, `StringBuilder`, `Process`, `KeyValuePair<K,V>`, `File`, `Directory`, `Path`, `Encoding` (`using System;`) |
+| `System` | `list.cshift`, `dictionary.cshift`, `hashset.cshift`, `stack.cshift`, `queue.cshift`, `slotmap.cshift`, `stringbuilder.cshift`, `process.cshift`, `file.cshift`, `directory.cshift`, `encoding.cshift` | `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Stack<T>`, `Queue<T>`, `SlotMap<T>`, `Handle<T>`, `StringBuilder`, `Process`, `KeyValuePair<K,V>`, `File`, `Directory`, `Path`, `Encoding` (`using System;`) |
 | `Char` | `char.cshift` | `Char.IsDigit/IsLetter/IsLetterOrDigit/IsHexDigit/IsWhiteSpace/IsUpper/IsLower/ToUpper/ToLower/HexValue` |
 | `ConsoleInput` | `console.cshift` | `ReadLine`, which the compiler calls for `Console.ReadLine()` |
 | `System.Native` | `args.cshift` | a helper function for `Main(string[] args)` |
@@ -64,6 +64,12 @@ empty), `TryPop()`, `TryPeek()` (`Optional<T>`), `Count()`, `Get(i)` (0 = top), 
 `Peek()` (both panic when empty), `TryDequeue()`, `TryPeek()` (`Optional<T>`), `Count()`, `Get(i)` (0 = front),
 `Contains(v)`, `Clear()`, `ToArray()` (front first). `foreach` goes from the front to the back. Both are handles to
 shared storage, like `List`.
+**`SlotMap<T>`** (`slotmap.cshift`) — elements reached by `Handle<T>` that stays invalid once its element is removed,
+also when the place is reused ([SlotMap](language/arrays-strings-collections.md#slotmapt-handles-instead-of-references)):
+`Create()`, `Create(capacity)`, `Add(v)` (returns the handle), `Get(h)` / `map[h]` (panics for a handle without
+element), `Set(h, v)` / `map[h] = v`, `TryGet(h)` (`Optional<T>`), `Contains(h)`, `Remove(h)` (`true` if it was
+there), `Count()`, `Clear()`, `Handles()`. `foreach (var (handle, value) in map)`. A handle to shared storage, like
+`List`. `Handle<T>` has `Slot`, `Generation`, `IsNone()`, `Equals`, `GetHashCode` and `ToString` (`#slot.gen`).
 **Number formats** (`numberformat.cshift`) — `x.ToString("F2")`, `$"{x,8:F2}"`: `D`, `X`, `B`, `F`, `N`, `E`, `P`, `G`
 with up to two digits, see [number formats](language/arrays-strings-collections.md#number-formats-and-alignment).
 `NumberFormat.Check(format, floatingPoint)` tells why a format is not valid (`""` if it is).

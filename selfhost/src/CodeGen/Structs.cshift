@@ -831,10 +831,10 @@ bool EmitBuiltinStaticMember(const ref Compiler cg, int type, string member, ref
 // Fields of list elements
 // ---------------------------------------------------------------------------
 
-// list.Get(i).A.B (also list[i].A.B) on a List of structs: the field is read where the element is (List._At) and only
-// its value is copied - not the whole element with all its references, as Get would. Only where everything is known
-// before any code is written: the list is a variable, a parameter or a field (PathType) and every name is a field;
-// otherwise Value { } and the expression is compiled as usual.
+// list.Get(i).A.B (also list[i].A.B) on a List (or map[h].A.B on a SlotMap) of structs: the field is read where the
+// element is (_At) and only its value is copied - not the whole element with all its references, as Get would. Only
+// where everything is known before any code is written: the list is a variable, a parameter or a field (PathType) and
+// every name is a field; otherwise Value { } and the expression is compiled as usual.
 Value ElementField(const ref Compiler cg, Expr e)
 {
     var tree = cg.Tree;
@@ -873,7 +873,8 @@ Value ElementField(const ref Compiler cg, Expr e)
         return Value { };
     var si = GetStructInfo(cg, lt);
     var decl = cg.Structs.Get(si.Entry).Decl;
-    if (decl.Name != "List" || decl.TypeParams.Length != 1 || !cg.Files.Get(cg.Structs.Get(si.Entry).File).IsPrelude)
+    if ((decl.Name != "List" && decl.Name != "SlotMap") || decl.TypeParams.Length != 1 ||
+        !cg.Files.Get(cg.Structs.Get(si.Entry).File).IsPrelude)
         return Value { };
     var at = MethodCandidates(cg, lt, "_At");
     if (at.Length != 1 || MethodCandidates(cg, lt, "Get").Length != 1)

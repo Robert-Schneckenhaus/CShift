@@ -1,0 +1,288 @@
+namespace System;
+
+/// A handle to an element of a [SlotMap]: where it is (`Slot`) and which occupant of that place it means
+/// (`Generation`). Handles are plain values (two ints, no reference count): they can be copied, kept in structs, used as
+/// [Dictionary] keys and passed to threads, and they never keep an element alive or form a cycle.
+///
+/// A handle stays valid until its element is removed; after that it is stale and the map rejects it, also when the
+/// place has a new occupant. The zero value (`new()`, a field without a value) is never valid: a "no element" handle.
+/// The type argument keeps handles of different maps apart: a `Handle<Unit>` does not fit a `SlotMap<Item>`.
+struct Handle<T> : IEquatable<Handle<T>>, IHashable
+{
+    /// The place in the map.
+    int Slot;
+    /// The occupant of that place (odd numbers, from 1; 0 is never valid).
+    int Generation;
+
+    /// Whether this is the zero value, which refers to no element.
+    bool IsNone()
+    {
+        return Generation == 0;
+    }
+
+    /// Whether both refer to the same place and occupant.
+    bool Equals(Handle<T> other)
+    {
+        return Slot == other.Slot && Generation == other.Generation;
+    }
+
+    /// A hash code of the place and the occupant.
+    int GetHashCode()
+    {
+        return unchecked(Slot * 31 + Generation);
+    }
+
+    /// The handle as text: `#3.1` (place 3, occupant 1).
+    string ToString()
+    {
+        return "#" + Slot.ToString() + "." + Generation.ToString();
+    }
+}
+
+/// The storage behind a [SlotMap]; use [SlotMap] instead.
+/// @internal
+struct SlotMapState<T>
+{
+    T[] Items;
+    int[] Generations; // per place: the current occupant (odd while it is used, even while it is free)
+    int[] NextFree;    // per free place: the next free place, -1 for none
+    int FreeHead;      // the first free place, -1 for none
+    int Slots;         // the places made so far
+    int Count;
+}
+
+/// A container that gives its elements stable handles: `Add` returns a [Handle] that finds the element again
+/// until it is removed. Places of removed elements are reused, but a handle of a removed element is rejected (its
+/// generation no longer matches), so it can never reach the element that took its place. Adding, removing and looking
+/// up take constant time; the elements lie in one array.
+///
+/// ```
+/// using System;
+///
+/// struct Unit { string Name; int Hp; Handle<Unit> Target; }
+///
+/// var units = SlotMap<Unit>.Create();
+/// var tank = units.Add(Unit { Name = "Tank", Hp = 100 });
+/// var scout = units.Add(Unit { Name = "Scout", Hp = 30, Target = tank });
+///
+/// units.Remove(tank);
+/// if (units.TryGet(units[scout].Target) is Unit target)   // null: the tank is gone
+///     Console.WriteLine(target.Name);
+/// ```
+///
+/// This is how things that are made and removed refer to each other without references (which CShift does not
+/// have) and without cycles of reference counts: units and their targets, nodes and their parents, entries of an
+/// undo history. Like [List], a SlotMap is a handle to shared storage (copies see the same elements); the zero value
+/// is empty and cannot change. `map[handle]` reads ([SlotMap<T>.Get]) and writes ([SlotMap<T>.Set]) an element;
+/// `foreach (var (handle, value) in map)` goes through the elements.
+struct SlotMap<T>
+{
+    SlotMapState<T>[] _state;
+
+    /// A new, empty map.
+    static SlotMap<T> Create()
+    {
+        var map = SlotMap<T> { _state = new SlotMapState<T>[1] };
+        map._state[0].FreeHead = -1;
+        return map;
+    }
+
+    /// A new, empty map with room for `capacity` elements before it has to grow.
+    static SlotMap<T> Create(int capacity)
+    {
+        var map = Create();
+        map._Grow(capacity);
+        return map;
+    }
+
+    /// Whether the map has storage: made by Create(), not the zero value (which cannot change).
+    bool IsCreated()
+    {
+        return _state != null;
+    }
+
+    /// The number of elements.
+    int Count()
+    {
+        if (_state == null)
+            return 0;
+        return _state[0].Count;
+    }
+
+    /// Adds `value` and returns its handle.
+    /// @panics when the map was not created ([SlotMap<T>.IsCreated]).
+    Handle<T> Add(T value)
+    {
+        if (_state == null)
+            Environment.Panic("the slot map was not created (SlotMap<T>.Create()): the zero value is empty and cannot change");
+        int slot = _state[0].FreeHead;
+        if (slot >= 0)
+            _state[0].FreeHead = _state[0].NextFree[slot];
+        else
+        {
+            _Grow(_state[0].Slots + 1);
+            slot = _state[0].Slots;
+            _state[0].Slots += 1;
+        }
+        _state[0].Generations[slot] = unchecked(_state[0].Generations[slot] + 1); // even (free) -> odd (used); wraps
+        _state[0].Items[slot] = value;
+        _state[0].Count += 1;
+        return Handle<T> { Slot = slot, Generation = _state[0].Generations[slot] };
+    }
+
+    /// Whether `handle` refers to an element of the map (false for a removed element and for [Handle<T>.IsNone]).
+    bool Contains(Handle<T> handle)
+    {
+        return _state != null && handle.Slot >= 0 && handle.Slot < _state[0].Slots &&
+               handle.Generation == _state[0].Generations[handle.Slot] && (handle.Generation & 1) == 1;
+    }
+
+    /// The element of `handle` (also `map[handle]`).
+    /// @panics when the handle does not refer to an element (it was removed, or it is of no element).
+    T Get(Handle<T> handle)
+    {
+        if (!Contains(handle))
+            Environment.Panic(_Stale(handle));
+        return _state[0].Items[handle.Slot];
+    }
+
+    // Where the element of `handle` is: 'map[h].Name' reads the field there instead of copying the whole element first
+    // (the compiler calls this, like List._At; ElementField in selfhost/src/CodeGen/Structs.cshift).
+    unsafe T* _At(Handle<T> handle)
+    {
+        if (!Contains(handle))
+            Environment.Panic(_Stale(handle));
+        return &_state[0].Items[handle.Slot];
+    }
+
+    /// The element of `handle`, or null if there is none (it was removed).
+    Optional<T> TryGet(Handle<T> handle)
+    {
+        if (!Contains(handle))
+            return null;
+        return _state[0].Items[handle.Slot];
+    }
+
+    /// Replaces the element of `handle` (also `map[handle] = value`).
+    /// @panics when the handle does not refer to an element.
+    void Set(Handle<T> handle, T value)
+    {
+        if (!Contains(handle))
+            Environment.Panic(_Stale(handle));
+        _state[0].Items[handle.Slot] = value;
+    }
+
+    /// Removes the element of `handle`: its handles become stale and its place is used again by a later Add. Returns
+    /// whether there was such an element.
+    bool Remove(Handle<T> handle)
+    {
+        if (!Contains(handle))
+            return false;
+        int slot = handle.Slot;
+        _state[0].Generations[slot] = unchecked(_state[0].Generations[slot] + 1); // odd (used) -> even (free)
+        _state[0].Items[slot] = default(T);
+        _state[0].NextFree[slot] = _state[0].FreeHead;
+        _state[0].FreeHead = slot;
+        _state[0].Count -= 1;
+        return true;
+    }
+
+    /// Removes all elements (all handles become stale).
+    void Clear()
+    {
+        if (_state == null)
+            return;
+        for (var slot = 0; slot < _state[0].Slots; slot += 1)
+        {
+            if ((_state[0].Generations[slot] & 1) == 1)
+                Remove(Handle<T> { Slot = slot, Generation = _state[0].Generations[slot] });
+        }
+    }
+
+    /// A cursor over the elements for `foreach`, without allocating: `foreach (var (handle, unit) in units)`. The
+    /// elements come in the order of their places; elements added or removed during the loop may or may not be visited.
+    SlotMapEnumerator<T> GetEnumerator()
+    {
+        return SlotMapEnumerator<T>.Over(_state);
+    }
+
+    /// A new array with the handles of all elements, in the order of their places.
+    Handle<T>[] Handles()
+    {
+        var result = new Handle<T>[Count()];
+        int n = 0;
+        for (var slot = 0; slot < (_state == null ? 0 : _state[0].Slots); slot += 1)
+        {
+            if ((_state[0].Generations[slot] & 1) == 1)
+            {
+                result[n] = Handle<T> { Slot = slot, Generation = _state[0].Generations[slot] };
+                n += 1;
+            }
+        }
+        return result;
+    }
+
+    static string _Stale(Handle<T> handle)
+    {
+        if (handle.IsNone())
+            return "the handle refers to no element (it is the zero value)";
+        return "the handle " + handle.ToString() + " refers to no element of the slot map (it was removed)";
+    }
+
+    void _Grow(int needed)
+    {
+        int capacity = _state[0].Items == null ? 0 : _state[0].Items.Length;
+        if (needed <= capacity)
+            return;
+        int newCapacity = capacity == 0 ? 4 : capacity * 2;
+        if (newCapacity < needed)
+            newCapacity = needed;
+        var items = new T[newCapacity];
+        var generations = new int[newCapacity];
+        var nextFree = new int[newCapacity];
+        int used = _state[0].Slots;
+        if (_state[0].Items != null)
+        {
+            Array.Copy(_state[0].Items, 0, items, 0, used);
+            Array.Copy(_state[0].Generations, 0, generations, 0, used);
+            Array.Copy(_state[0].NextFree, 0, nextFree, 0, used);
+        }
+        _state[0].Items = items;
+        _state[0].Generations = generations;
+        _state[0].NextFree = nextFree;
+    }
+}
+
+/// The cursor of `foreach` over a [SlotMap] ([SlotMap<T>.GetEnumerator]): the elements with their handles.
+struct SlotMapEnumerator<T>
+{
+    SlotMapState<T>[] _state;
+    int _slot;
+
+    /// A cursor before the first place of the storage of a slot map.
+    static SlotMapEnumerator<T> Over(SlotMapState<T>[] state)
+    {
+        return SlotMapEnumerator<T> { _state = state, _slot = -1 };
+    }
+
+    /// Moves to the next element; false after the last one.
+    bool MoveNext()
+    {
+        if (_state == null)
+            return false;
+        while (true)
+        {
+            _slot += 1;
+            if (_slot >= _state[0].Slots)
+                return false;
+            if ((_state[0].Generations[_slot] & 1) == 1)
+                return true;
+        }
+    }
+
+    /// The current element and its handle, as a tuple `(Handle, Value)`.
+    (Handle<T> Handle, T Value) Current()
+    {
+        return (Handle<T> { Slot = _slot, Generation = _state[0].Generations[_slot] }, _state[0].Items[_slot]);
+    }
+}

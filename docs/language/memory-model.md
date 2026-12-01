@@ -32,6 +32,20 @@ b[0] = 42;           // a[0] is also 42
 This is deterministic — not garbage collection. There's no cycle collector, so avoid reference cycles between
 structs that hold managed data (the same rule as with `shared_ptr` in C++, or `Rc` in Rust).
 
+Things that point at each other - a unit and its target, a node and its parent, the nodes of a graph - are kept in
+one [`SlotMap<T>`](arrays-strings-collections.md#slotmapt-handles-instead-of-references) and refer to each other by
+`Handle<T>`: a handle is two numbers, not a reference, so there is no cycle, and a handle to an element that was
+removed is recognised as such instead of reaching whatever took its place.
+
+```csharp
+struct Node { string Name; Handle<Node> Parent; }
+
+var nodes = SlotMap<Node>.Create();
+var root = nodes.Add(Node { Name = "root" });
+var child = nodes.Add(Node { Name = "child", Parent = root });
+Console.WriteLine(nodes[nodes[child].Parent].Name);   // root
+```
+
 An independent copy is always explicit:
 
 ```csharp

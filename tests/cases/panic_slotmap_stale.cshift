@@ -1,0 +1,16 @@
+// map[handle] for a removed element panics - also after its place was reused (TryGet asks without panicking).
+// expect-exit: 101
+// expect-stderr: refers to no element of the slot map
+// expect-stderr: panic_slotmap_stale.cshift:14
+
+using System;
+
+int Main()
+{
+    var names = SlotMap<string>.Create();
+    var a = names.Add("Ann");
+    names.Remove(a);
+    names.Add("Bob");
+    Console.WriteLine(names[a]);
+    return 0;
+}
