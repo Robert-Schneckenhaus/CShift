@@ -50,6 +50,13 @@ struct UiState
     List<string> Efforts;
     string SettingsNote;
     int Height;               // the height of the window (pixels at scale 1)
+    // the theme
+    bool ThemeApplied;        // a theme was set (the first frame sets one)
+    bool AppliedDark;         // the dark one is set
+    bool FrameDirty;          // the frame of the window has to follow (Window.SetDarkFrame)
+    Optional<bool> SystemDark;
+    DateTime NextSystemLook;
+    List<string> ThemeNames;
     // sound
     AudioOutput Sound;
     bool SoundOpen;
@@ -78,6 +85,8 @@ UiState CreateUiState(ref App app)
         MaxTokensText = app.Settings.MaxTokens.ToString(),
         Efforts = ["low", "medium", "high", "xhigh", "max"],
         SettingsNote = "",
+        ThemeNames = ["Automatisch (wie Windows)", "Hell", "Dunkel"],
+        NextSystemLook = DateTime.Now(),
     };
     s.EffortIndex = Math.Max(0, s.Efforts.IndexOf(app.Settings.Effort));
     foreach (var tool in app.Toolbox.Tools)
@@ -144,6 +153,40 @@ bool Choice(Ui ui, string label, string id, ref int selected, List<string> items
     return changed;
 }
 
+// Sets the theme that applies now: the user's choice, or the system's (looked at every two seconds).
+void TendTheme(Ui ui, ref App app, ref UiState s)
+{
+    var now = DateTime.Now();
+    if (app.Settings.Theme == ThemeMode.Auto && now.CompareTo(s.NextSystemLook) >= 0)
+    {
+        s.SystemDark = Window.SystemPrefersDark();
+        s.NextSystemLook = now.AddSeconds(2.0);
+    }
+    bool dark = WantsDark(app.Settings.Theme, s.SystemDark);
+    if (s.ThemeApplied && dark == s.AppliedDark)
+        return;
+    ui.SetTheme(dark ? CockpitDark() : CockpitLight());
+    s.AppliedDark = dark;
+    s.ThemeApplied = true;
+    s.FrameDirty = true;
+}
+
+// The user chose a theme: it applies from the next frame on and is saved at once.
+void ChooseTheme(Ui ui, ref App app, ref UiState s, ThemeMode mode)
+{
+    app.Settings.Theme = mode;
+    s.NextSystemLook = DateTime.Now();
+    if (app.Settings.Save() is error e)
+        app.Status = "settings.json: " + e.Message;
+    ui.RequestFrame(0);
+}
+
+// Light and dark in turn (the button of the navigation, Ctrl+D).
+void ToggleTheme(Ui ui, ref App app, ref UiState s)
+{
+    ChooseTheme(ui, ref app, ref s, s.AppliedDark ? ThemeMode.Light : ThemeMode.Dark);
+}
+
 void NavItem(Ui ui, ref UiState s, string label, View view)
 {
     if (ui.ListItem(label, s.View == view))
@@ -176,6 +219,10 @@ void DrawNavigation(Ui ui, ref App app, ref UiState s)
     if (app.Settings.Mode.Count() > 0)
         ui.Note("Modus: " + TagsText(app.Settings.Mode));
     DrawStatus(ui, ref app);
+    ui.Separator();
+    if (ui.Button(s.AppliedDark ? "Helles Design" : "Dunkles Design"))
+        ToggleTheme(ui, ref app, ref s);
+    ui.Tooltip("Umschalten mit Strg+D. Automatisch wie Windows: unter Einstellungen.");
 }
 
 void DrawToday(Ui ui, ref App app, ref UiState s)
@@ -625,12 +672,13 @@ void DrawSettings(Ui ui, ref App app, ref UiState s)
         }
         using (ui.Panel("Fenster"))
         {
-            bool dark = app.Settings.Dark;
-            if (ui.Checkbox("Dunkles Design", ref dark))
-            {
-                app.Settings.Dark = dark;
-                ui.SetTheme(dark ? Theme.Dark() : Theme.Light());
-            }
+            int theme = (int)(uint8)app.Settings.Theme;
+            int before = theme;
+            if (Choice(ui, "Design", "theme", ref theme, s.ThemeNames, 170) && theme != before)
+                ChooseTheme(ui, ref app, ref s, (ThemeMode)(uint8)theme);
+            ui.Note(app.Settings.Theme == ThemeMode.Auto ?
+                    (s.SystemDark == null ? "Das System verrät seine Einstellung nicht: hell." : "Folgt dem App-Modus von Windows.") :
+                    "Wird sofort gespeichert. Strg+D schaltet um.");
             ui.Text("Daten: " + app.Folder);
         }
         using (ui.Row())
@@ -807,6 +855,8 @@ void DrawStatus(Ui ui, ref App app)
 
 void DrawWindow(Ui ui, ref App app, ref UiState s)
 {
+    if (ui.Input().Pressed(Key.D, KeyModifiers.Ctrl))
+        ToggleTheme(ui, ref app, ref s);
     using (ui.Row())
     {
         using (ui.Column(200))
@@ -855,10 +905,14 @@ int RunWindow()
     var app = CreateApp(DataFolder());
     StartAnswering(ref app);
     var s = CreateUiState(ref app);
-    if (app.Settings.Dark)
-        ui.SetTheme(Theme.Dark());
     while (window.Update())
     {
+        TendTheme(ui, ref app, ref s);
+        if (s.FrameDirty)
+        {
+            window.SetDarkFrame(s.AppliedDark);
+            s.FrameDirty = false;
+        }
         bool waiting = Step(ref app) || app.HasExternalConfirm;
         if (app.Ring)
         {
@@ -883,8 +937,7 @@ int RenderToFile(string path, string view, string question)
     var ui = Ui.Create();
     var app = CreateApp(DataFolder());
     var s = CreateUiState(ref app);
-    if (app.Settings.Dark)
-        ui.SetTheme(Theme.Dark());
+    TendTheme(ui, ref app, ref s);
     s.View = view == "notizen" ? View.Notes : view == "erinnerungen" ? View.Reminders : view == "tools" ? View.Tools :
              view == "protokoll" ? View.Log : view == "einstellungen" ? View.Settings : View.Today;
     if (s.View == View.Notes && app.Store.Notes.Count() > 0)
@@ -916,4 +969,25 @@ int RenderToFile(string path, string view, string question)
     }
     Console.WriteLine("Gezeichnet: " + path);
     return 0;
+}
+
+test "Ctrl+D switches the theme, and the setting is kept"
+{
+    var app = CreateApp("");
+    app.Settings.Theme = ThemeMode.Light;
+    var s = CreateUiState(ref app);
+    var ui = Ui.Create();
+    TendTheme(ui, ref app, ref s);
+    Assert.False(s.AppliedDark);
+    var input = UiInput.Create();
+    input.AddKey(Key.D, KeyModifiers.Ctrl);
+    ui.Begin(input, 1240, 780, 1.0);
+    s.Height = 780;
+    DrawWindow(ui, ref app, ref s);
+    ui.End();
+    Assert.True(app.Settings.Theme == ThemeMode.Dark);
+    TendTheme(ui, ref app, ref s);
+    Assert.True(s.AppliedDark);
+    Assert.True(s.FrameDirty);                       // the window's frame follows
+    Assert.Equal(CockpitDark().Background.ToArgb(), ui.GetTheme().Background.ToArgb());
 }

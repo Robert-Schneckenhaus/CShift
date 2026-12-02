@@ -19,6 +19,8 @@ Claude mit Tool-Aufrufen – über einen API-Schlüssel oder das Claude-Abo (Cla
   und Push aufs Handy; erledigen, um 10 Minuten oder eine Stunde verschieben.
 - **Handy (ntfy):** Erinnerungen und Antworten kommen als Push. Was man in den Eingangskanal schreibt, landet im
   Cockpit: `Notiz: …` wird direkt eine Notiz, alles andere beantwortet Claude per Push.
+- **Helles und dunkles Design**, oder automatisch wie Windows („App-Modus“). Der Knopf unten in der Navigation
+  oder Strg+D schaltet um, die Wahl wird sofort gespeichert. Unter Windows wird auch die Titelleiste dunkel.
 - **Protokoll** aller Tool-Aufrufe (Fenster, Claude, Handy), auch in `protokoll.log`.
 - **Kommandozeile** für alles ohne Fenster, und `cockpit wache` als Dienst ohne Bildschirm.
 
@@ -54,7 +56,7 @@ Alles liegt in einem Ordner: `%APPDATA%\ClaudeCockpit` (Windows), `~/.config/cla
 | Datei | Inhalt |
 |---|---|
 | `data.json` | Notizen und Erinnerungen (wird bei jeder Änderung über eine Zwischendatei geschrieben) |
-| `settings.json` | API-Schlüssel, Modell, Aufwand, ntfy, Modus, Design |
+| `settings.json` | Verbindung, API-Schlüssel, Modell, Aufwand, ntfy, Modus, Design (`"theme": "auto"`, `"hell"` oder `"dunkel"`) |
 | `tools.json` | Tags, Rückfrage-Stufe und An/Aus der Tools |
 | `protokoll.log` | jeder Tool-Aufruf, eine Zeile, tabulatorgetrennt |
 | `frage.txt`, `system-prompt.txt`, `mcp.json`, `claude-fehler.txt` | Abo-Modus: die Dateien des letzten Aufrufs von Claude Code |
@@ -109,6 +111,7 @@ ein eigener Server mit Zugangstoken. Das Handy erreicht das Cockpit nur, solange
 | `src/app.cshift` | Zustand, Tool-Schleife mit Rückfragen, Erinnerungen, Handy |
 | `src/phone.cshift` | ntfy: Push und Eingang |
 | `src/ui.cshift` | das Fenster (System.Ui) |
+| `src/theme.cshift` | die Farben (hell, dunkel) und welche gilt |
 | `src/main.cshift` | Kommandozeile |
 
 Die eingebauten Funktionen sind Tools im selben Format wie spätere eigene: Was das Fenster tut, geht durch dieselben
@@ -136,4 +139,5 @@ einschließlich Rückfrage und Ablehnung. Dafür braucht es weder einen Schlüss
   von Claude Code scheitern, weil `cmd.exe` die Befehlszeile in der ANSI-Codepage liest. Abhilfe: `COCKPIT_HOME` auf
   einen Ordner ohne Umlaute setzen.
 - Rückfragen lassen sich vom Handy aus noch nicht bestätigen; das Cockpit lehnt solche Aktionen dann ab.
+- „Automatisch“ beim Design kennt nur die Einstellung von Windows; unter Linux bleibt es dann hell.
 - Windows-Build: kompiliert und linkt (WinHTTP, Win32), wurde aber noch nicht auf einem echten Windows gestartet.

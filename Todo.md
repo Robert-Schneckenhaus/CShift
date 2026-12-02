@@ -65,7 +65,8 @@ the git log.
       capture) for speech, and programs for the GUI subsystem of Windows (a `cshift.json` key; now a console window
       opens next to the window). `Process`: arguments without a shell (a list of strings; now a command line goes
       through `sh` or `cmd.exe`, which on Windows reads it in the ANSI code page, so paths with umlauts break),
-      and `Process.ExecutablePath` on macOS (`_NSGetExecutablePath`).
+      and `Process.ExecutablePath` on macOS (`_NSGetExecutablePath`). `Window.SystemPrefersDark` beyond Windows: the browser (`prefers-color-scheme`), GNOME and KDE
+      (the portal's `color-scheme`).
 - [ ] **`System.Audio`, the next steps** (0.38 has `AudioOutput` on Windows, Linux and in the browser):
       - checking on real machines: waveOut was tested under Wine only, and Firefox in the CI has no sound output (its
         AudioContext stays suspended, so tests/audio-browser-check.mjs checks only the writes there);

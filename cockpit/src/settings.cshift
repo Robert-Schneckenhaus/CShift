@@ -18,7 +18,7 @@ struct Settings
     string NtfyToken;       // access token of the ntfy server (empty: none)
     bool PushReminders;     // reminders also go to the phone
     List<string> Mode;      // tags of the tools Claude gets; empty: all
-    bool Dark;
+    ThemeMode Theme;        // light, dark or like the system
     string Path;
 
     static Settings Default()
@@ -37,7 +37,7 @@ struct Settings
             NtfyToken = "",
             PushReminders = true,
             Mode = List<string>.Create(),
-            Dark = false,
+            Theme = ThemeMode.Auto,
             Path = "",
         };
     }
@@ -65,7 +65,10 @@ struct Settings
         s.NtfyToken = JsonStr(doc, "ntfy_token") ?? "";
         s.PushReminders = JsonBool(doc, "push_reminders") ?? true;
         s.Mode = JsonStrings(doc, "mode");
-        s.Dark = JsonBool(doc, "dark") ?? false;
+        if (JsonStr(doc, "theme") is string theme)
+            s.Theme = ThemeModeOf(theme);
+        else if (JsonBool(doc, "dark") ?? false)       // the setting of 0.1/0.2
+            s.Theme = ThemeMode.Dark;
         return s;
     }
 
@@ -88,7 +91,7 @@ struct Settings
         doc.Set("ntfy_token", JsonValue.String(NtfyToken));
         doc.Set("push_reminders", JsonValue.Bool(PushReminders));
         doc.Set("mode", JsonStringArray(Mode));
-        doc.Set("dark", JsonValue.Bool(Dark));
+        doc.Set("theme", JsonValue.String(ThemeModeName(Theme)));
         try File.WriteAllText(Path, doc.ToIndentedString(2));
     }
 

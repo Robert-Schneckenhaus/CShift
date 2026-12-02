@@ -1,0 +1,114 @@
+// The colors of the cockpit: a light and a dark theme of its own (System.Ui's themes with a calmer blue and more
+// contrast for the selected items), and which one applies: chosen by the user, or the one of the system (Windows:
+// "Choose your app mode").
+
+using System;
+using System.Image;
+using System.Ui;
+
+enum ThemeMode : uint8
+{
+    Auto,     // like the system (Windows); light where the system says nothing
+    Light,
+    Dark,
+}
+
+string ThemeModeName(ThemeMode m)
+{
+    switch (m)
+    {
+        case ThemeMode.Light: return "hell";
+        case ThemeMode.Dark: return "dunkel";
+        default: return "auto";
+    }
+}
+
+ThemeMode ThemeModeOf(StringSlice name)
+{
+    if (name == "hell" || name == "light")
+        return ThemeMode.Light;
+    if (name == "dunkel" || name == "dark")
+        return ThemeMode.Dark;
+    return ThemeMode.Auto;
+}
+
+Theme CockpitLight()
+{
+    var t = Theme.Light();
+    t.Accent = Color.FromRgb(37, 99, 199);
+    t.Focus = Color.FromRgb(37, 99, 199);
+    t.Selection = Color.FromRgb(214, 228, 250);
+    return t;
+}
+
+// Dark gray with a little blue in it; the accent is dark enough for white text on it (contrast above 4.5 : 1).
+Theme CockpitDark()
+{
+    return Theme {
+        Background = Color.FromRgb(30, 31, 34),
+        Panel = Color.FromRgb(39, 41, 45),
+        Border = Color.FromRgb(64, 67, 74),
+        Text = Color.FromRgb(230, 231, 234),
+        TextMuted = Color.FromRgb(152, 156, 164),
+        Control = Color.FromRgb(50, 53, 58),
+        ControlHover = Color.FromRgb(61, 65, 72),
+        ControlPressed = Color.FromRgb(43, 45, 50),
+        Accent = Color.FromRgb(46, 104, 200),
+        AccentText = Color.FromRgb(255, 255, 255),
+        Input = Color.FromRgb(24, 25, 28),
+        Focus = Color.FromRgb(110, 162, 250),
+        Selection = Color.FromRgb(44, 72, 116),
+    };
+}
+
+// Whether the dark theme applies: the user's choice, or the system's (`system`: null if it is not known).
+bool WantsDark(ThemeMode mode, Optional<bool> system)
+{
+    switch (mode)
+    {
+        case ThemeMode.Light: return false;
+        case ThemeMode.Dark: return true;
+        default: return system ?? false;
+    }
+}
+
+// The contrast of two colors after WCAG 2 (1 to 21).
+double Contrast(Color a, Color b)
+{
+    double la = Luminance(a);
+    double lb = Luminance(b);
+    return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+}
+
+double Luminance(Color c)
+{
+    return 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+}
+
+double Channel(uint8 v)
+{
+    double x = (double)v / 255.0;
+    return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4);
+}
+
+test "themes are readable"
+{
+    foreach (var t in new Theme[] { CockpitLight(), CockpitDark() })
+    {
+        Assert.True(Contrast(t.Text, t.Background) >= 7.0);
+        Assert.True(Contrast(t.Text, t.Panel) >= 7.0);
+        Assert.True(Contrast(t.AccentText, t.Accent) >= 4.5);
+        Assert.True(Contrast(t.TextMuted, t.Background) >= 4.5);
+        Assert.True(Contrast(t.Text, t.Selection) >= 4.5);
+    }
+}
+
+test "which theme applies"
+{
+    Assert.False(WantsDark(ThemeMode.Auto, null));
+    Assert.True(WantsDark(ThemeMode.Auto, true));
+    Assert.False(WantsDark(ThemeMode.Light, true));
+    Assert.True(WantsDark(ThemeMode.Dark, false));
+    Assert.True(ThemeModeOf("dunkel") == ThemeMode.Dark);
+    Assert.True(ThemeModeOf("") == ThemeMode.Auto);
+}
