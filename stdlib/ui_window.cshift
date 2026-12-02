@@ -112,6 +112,28 @@ struct Window : IDisposable
     /// Changes the text in the title bar.
     void SetTitle(string title) { _UiOs.SetTitle(title); }
 
+    /// Draws the frame of the window (the title bar and the borders) in dark colors, to go with [Theme.Dark], or in
+    /// the light ones again. Windows 10 (20H1) and 11; elsewhere the window manager or the browser draws the frame, and
+    /// it does nothing.
+    void SetDarkFrame(bool dark) { _UiOs.DarkFrame(dark); }
+
+    /// Whether the user chose dark colors for apps in the settings of the system: true or false on Windows (the
+    /// setting "Choose your app mode"), null where it is not known (Linux, the browser, AmigaOS). It can change
+    /// while the program runs; asking costs a look into the registry.
+    ///
+    /// ```
+    /// bool dark = Window.SystemPrefersDark() ?? false;
+    /// ui.SetTheme(dark ? Theme.Dark() : Theme.Light());
+    /// window.SetDarkFrame(dark);
+    /// ```
+    static Optional<bool> SystemPrefersDark()
+    {
+        int theme = _UiOs.SystemTheme();
+        if (theme < 0)
+            return null;
+        return theme == 1;
+    }
+
     /// When `confirm` is true, the user closing the window (its close button, Alt+F4, the close gadget) does not close
     /// it: the next frame's input has [UiInput.CloseRequested], and [Window.Update] stays true. The program can then
     /// ask ("Save the changes?") and close the window with [Window.Close], or do nothing to keep it open. False (the

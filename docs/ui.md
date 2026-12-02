@@ -444,6 +444,18 @@ theme.Accent = Color.FromRgb(200, 60, 120);
 ui.SetTheme(theme);
 ```
 
+`window.SetDarkFrame(true)` draws the title bar and the borders of the window in dark colors as well (Windows 10
+20H1 and 11; elsewhere the window manager or the browser draws the frame, and it does nothing).
+`Window.SystemPrefersDark()` tells whether the user chose dark apps in the settings of the system: `true` or `false` on
+Windows, `null` where it is not known (Linux, the browser, AmigaOS). A program that follows the system asks again now
+and then (every few seconds), since the setting can change while it runs:
+
+```csharp
+bool dark = Window.SystemPrefersDark() ?? false;
+ui.SetTheme(dark ? Theme.Dark() : Theme.Light());
+window.SetDarkFrame(dark);
+```
+
 ## Without a window
 
 `ui.Begin(input, width, height, scale)` starts a frame of any size with a `UiInput` that the program makes, and

@@ -6,6 +6,27 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### User interfaces
+- `Window.SetDarkFrame(dark)`: the title bar and the borders of the window in dark colors (Windows 10 20H1 and 11,
+  `DWMWA_USE_IMMERSIVE_DARK_MODE`); elsewhere it does nothing. `Window.SystemPrefersDark()`: whether the user chose
+  dark apps in the settings of Windows (`null` where it is not known) ([ui.md](docs/ui.md#themes)).
+
+### Processes
+- `Process.ExecutablePath()`: the full path of the running program (Windows: `GetModuleFileNameW`, Linux:
+  `/proc/self/exe`; null on macOS for now, WebAssembly and AmigaOS).
+- `Process.RunCapture` in a thread no longer blocks `Console.ReadLine` and `Process.Run` of the main thread: it held
+  the lock of the pipe's C stream while it waited for output, and their `fflush(NULL)` waited for that lock, so a
+  command that waited for the main thread never ended. The pipe is now read from its file descriptor.
+
+### Network
+- `System.Net.Http` ([stdlib](docs/stdlib.md)): HTTP and HTTPS requests. `Http.Send(request)` with an `HttpRequest`
+  (method, URL, headers, body, time limit) gives an `HttpResponse` (status, headers, body) or an `HttpError`
+  (`InvalidUrl`, `CannotResolve`, `CannotConnect`, `Timeout`, `Failed`, `NotSupported`); `Http.Get`, `Http.Post`,
+  `Http.ParseUrl`, `Http.Escape`. Windows: WinHTTP (TLS, the certificates and the proxy of the system); Linux: libcurl,
+  loaded when the first request is sent. Redirects are followed, compressed bodies decompressed. Nothing global is
+  kept, so requests can be sent from `thread` functions (a window stays responsive). macOS, WebAssembly and AmigaOS
+  report `NotSupported` for now.
+
 ### Containers
 - `SlotMap<T>` ([collections](docs/language/arrays-strings-collections.md#slotmapt-handles-instead-of-references)):
   elements reached by `Handle<T>` (place and generation) instead of references or indices. A handle to a removed

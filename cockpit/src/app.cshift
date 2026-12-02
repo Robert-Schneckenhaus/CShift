@@ -1,0 +1,643 @@
+// The state of the cockpit and what happens in it, for the window and the command line alike: the conversation with
+// Claude and its tool loop (AskClaude, Poll, Confirm), the reminders going off (CheckReminders) and the phone (pushes,
+// the inbox).
+
+using System;
+
+enum Phase : uint8
+{
+    Idle,
+    Waiting,       // a request to Claude is under way
+    Confirming,    // a tool call waits for the user's yes or no
+}
+
+// A line of the conversation as the window shows it.
+struct ChatLine
+{
+    string Who;     // "Du", "Handy", "Claude", "Tool", "Info"
+    string Text;
+}
+
+struct Assistant
+{
+    JsonValue Messages;            // the conversation as the API wants it
+    List<ChatLine> Lines;
+    Phase Phase;
+    Thread<ClaudeReply> Call;
+    Thread<CodeReply> CodeCall;    // the subscription mode: a run of Claude Code
+    bool CodeRunning;
+    string CodeSession;            // the session of Claude Code that the conversation goes on in
+    int64 LogMark;                 // the length of protokoll.log when the run started (its tool calls come after)
+    List<ToolCall> Calls;          // the tool calls of the last reply
+    int Next;                      // the call that runs next
+    JsonValue Results;             // the tool_result blocks so far
+    int Rounds;                    // requests in this turn (a limit against loops)
+    int MessagesAtStart;           // the length of Messages before this turn: restored when it fails
+    string Source;                 // "Fenster" or "Handy": where the answer goes
+    List<ToolInfo> Tools;          // the tools of this conversation (stay the same for the cache)
+    double Cost;                   // US dollars so far (estimated)
+    string LastModel;
+}
+
+// A reminder that went off and waits for the user in the window.
+struct Alarm
+{
+    int Id;
+    string Text;
+    DateTime Due;
+}
+
+struct App
+{
+    Store Store;
+    Toolbox Toolbox;
+    Settings Settings;
+    Assistant Assistant;
+    List<LogEntry> Log;
+    List<Alarm> Alarms;
+    string Folder;
+    string Status;                  // the last message of the program (errors of saving, of the phone)
+    // the phone
+    List<Thread<PushResult>> Pushes;
+    Thread<PollResult> Poll;
+    bool Polling;
+    string InboxSince;
+    DateTime NextPoll;
+    // a reminder went off in this step: the window plays a sound
+    bool Ring;
+    // confirmations asked by the MCP server (Claude Code in the subscription mode, or another MCP client)
+    bool Answers;                   // this process answers them (the window, `cockpit frage`, `cockpit wache`)
+    bool HasExternalConfirm;
+    ConfirmRequest ExternalConfirm;
+    string AnsweredId;
+    DateTime NextAlive;
+    DateTime NextRefresh;
+}
+
+App CreateApp(string folder)
+{
+    var app = App {
+        Toolbox = Toolbox.Builtin(),
+        Log = List<LogEntry>.Create(),
+        Alarms = List<Alarm>.Create(),
+        Folder = folder,
+        Status = "",
+        Pushes = List<Thread<PushResult>>.Create(),
+        InboxSince = DateTime.UtcNow().ToUnixSeconds().ToString(),
+        NextPoll = DateTime.Now(),
+        AnsweredId = "",
+        NextAlive = DateTime.Now(),
+        NextRefresh = DateTime.Now(),
+    };
+    if (folder.Length == 0)
+    {
+        app.Store = Store.Empty();
+        app.Settings = Settings.Default();
+    }
+    else
+    {
+        switch (Store.Load(Path.Combine(folder, "data.json")))
+        {
+            case Store s:
+                app.Store = s;
+                break;
+            case error e:
+                // keep the damaged file: save into data.json only after the user changed something
+                app.Store = Store.Empty();
+                app.Store.Path = Path.Combine(folder, "data.json");
+                File.Copy(app.Store.Path, app.Store.Path + ".kaputt", true);
+                app.Status = "data.json konnte nicht gelesen werden (" + e.Message + "); eine Kopie liegt in data.json.kaputt.";
+                break;
+        }
+        app.Settings = Settings.Load(Path.Combine(folder, "settings.json"));
+        app.Toolbox.LoadSettings(Path.Combine(folder, "tools.json"));
+    }
+    NewConversation(ref app);
+    return app;
+}
+
+void NewConversation(ref App app)
+{
+    app.Assistant = Assistant {
+        Messages = JsonValue.NewArray(),
+        Lines = List<ChatLine>.Create(),
+        Phase = Phase.Idle,
+        Calls = List<ToolCall>.Create(),
+        Results = JsonValue.NewArray(),
+        Tools = app.Toolbox.Select(app.Settings.Mode),
+        Cost = app.Assistant.Cost,
+        Source = "Fenster",
+        CodeSession = "",
+    };
+}
+
+void SaveStore(ref App app)
+{
+    if (app.Store.Save() is error e)
+        app.Status = "Speichern fehlgeschlagen: " + e.Message;
+}
+
+void AddLog(ref App app, string source, ToolCall call, ToolOutcome outcome)
+{
+    app.Log.Add(LogEntry { Time = DateTime.Now(), Source = source, Tool = call.Name, Input = call.Input.ToString(),
+                           Result = outcome.Text, IsError = outcome.IsError });
+    if (app.Log.Count() > 500)
+        app.Log.RemoveAt(0);
+    if (app.Folder.Length > 0)
+    {
+        string line = TimeText(DateTime.Now()) + "\t" + source + "\t" + call.Name + "\t" + call.Input.ToString() + "\t" +
+                      (outcome.IsError ? "FEHLER " : "") + outcome.Text.Replace("\n", " | ") + "\n";
+        if (StreamWriter.Append(Path.Combine(app.Folder, "protokoll.log")) is StreamWriter w)
+        {
+            w.Write(line);
+            w.Dispose();
+        }
+    }
+}
+
+// Runs a tool call (from Claude or from the window), saves and logs it.
+ToolOutcome Execute(ref App app, string source, ToolCall call)
+{
+    var outcome = RunTool(ref app.Store, call, DateTime.Now());
+    if (outcome.Changed)
+        SaveStore(ref app);
+    AddLog(ref app, source, call, outcome);
+    return outcome;
+}
+
+void Say(ref App app, string who, string text)
+{
+    app.Assistant.Lines.Add(ChatLine { Who = who, Text = text });
+}
+
+bool Busy(ref App app)
+{
+    return app.Assistant.Phase != Phase.Idle;
+}
+
+// The user (or the phone) says something to Claude.
+void AskClaude(ref App app, string text, string source)
+{
+    if (text.Trim().Length == 0 || Busy(ref app))
+        return;
+    Say(ref app, source == "Handy" ? "Handy" : "Du", text.Trim().ToString());
+    if (app.Settings.UsesClaudeCode())
+    {
+        app.Assistant.Source = source;
+        StartCodeCall(ref app, text.Trim().ToString());
+        return;
+    }
+    if (app.Settings.EffectiveApiKey().Length == 0)
+    {
+        Say(ref app, "Info", "Kein API-Schlüssel: unter Einstellungen eintragen, ANTHROPIC_API_KEY setzen oder den Abo-Modus (Claude Code) wählen.");
+        return;
+    }
+    app.Assistant.Source = source;
+    app.Assistant.Rounds = 0;
+    app.Assistant.MessagesAtStart = app.Assistant.Messages.Count();
+    app.Assistant.Messages.Add(UserMessage(text.Trim().ToString(), DateTime.Now()));
+    StartCall(ref app);
+}
+
+void StartCall(ref App app)
+{
+    string body = BuildRequest(app.Settings, app.Assistant.Tools, app.Assistant.Messages);
+    app.Assistant.Rounds += 1;
+    app.Assistant.Call = start PostToClaude(app.Settings.EffectiveApiUrl(), app.Settings.EffectiveApiKey(), body);
+    app.Assistant.Phase = Phase.Waiting;
+}
+
+// The subscription mode: one run of Claude Code for the question (in a thread).
+void StartCodeCall(ref App app, string text)
+{
+    if (app.Folder.Length == 0)
+    {
+        Say(ref app, "Info", "Der Abo-Modus braucht einen Datenordner.");
+        return;
+    }
+    var now = DateTime.Now();
+    string question = "[" + WeekdayLong(now.DayOfWeek()) + ", " + now.ToString("dd.MM.yyyy, HH:mm") + " Uhr]\n" + text;
+    switch (PrepareClaudeCode(app.Settings, app.Folder, app.Assistant.Tools, app.Assistant.CodeSession, question))
+    {
+        case string command:
+            app.Assistant.LogMark = FileLength(Path.Combine(app.Folder, "protokoll.log"));
+            app.Assistant.CodeCall = start RunClaudeCode(command, Path.Combine(app.Folder, "claude-fehler.txt"));
+            app.Assistant.CodeRunning = true;
+            app.Assistant.Phase = Phase.Waiting;
+            break;
+        case error e:
+            Say(ref app, "Info", "Claude Code lässt sich nicht vorbereiten: " + e.Message);
+            break;
+    }
+}
+
+int64 FileLength(string path)
+{
+    if (FileStream.OpenRead(path) is not FileStream f)
+        return 0;
+    int64 length = f.Length();
+    f.Close();
+    return length;
+}
+
+// The lines that were appended to protokoll.log since `mark`.
+string ReadLogFrom(string path, int64 mark)
+{
+    if (FileStream.OpenRead(path) is not FileStream f)
+        return "";
+    int64 length = f.Length();
+    if (length <= mark)
+    {
+        f.Close();
+        return "";
+    }
+    f.Seek(mark, SeekOrigin.Begin);
+    var buffer = new uint8[(int)(length - mark)];
+    int got = f.Read(buffer, 0, buffer.Length);
+    f.Close();
+    return string.FromBytes(buffer, 0, got);
+}
+
+void PollCodeCall(ref App app)
+{
+    if (!app.Assistant.CodeRunning || !app.Assistant.CodeCall.IsCompleted())
+        return;
+    app.Assistant.CodeRunning = false;
+    var result = ParseCodeReply(app.Assistant.CodeCall.Join());
+    // what the MCP server did meanwhile: its lines of the log, into the conversation and the log of the window
+    foreach (var line in ReadLogFrom(Path.Combine(app.Folder, "protokoll.log"), app.Assistant.LogMark).Split('\n'))
+    {
+        var parts = line.Split('\t');
+        if (parts.Length < 5)
+            continue;
+        bool failed = parts[4].StartsWith("FEHLER ");
+        string text = (failed ? parts[4][7..] : parts[4]).ToString().Replace(" | ", "\n");
+        app.Log.Add(LogEntry { Time = DateTime.Now(), Source = parts[1].ToString(), Tool = parts[2].ToString(),
+                               Input = parts[3].ToString(), Result = text, IsError = failed });
+        Say(ref app, "Tool", ToolTitle(ref app, parts[2].ToString()) + ": " + Shorten(text, 300));
+    }
+    RefreshStore(ref app);
+    app.Assistant.Phase = Phase.Idle;
+    if (!result.Ok)
+    {
+        Say(ref app, "Info", result.ErrorMessage);
+        Answer(ref app, result.ErrorMessage);
+        return;
+    }
+    if (result.SessionId.Length > 0)
+        app.Assistant.CodeSession = result.SessionId;
+    app.Assistant.LastModel = "Claude Code";
+    string text = result.Text.Trim().Length > 0 ? result.Text.Trim().ToString() : "(keine Antwort)";
+    Say(ref app, "Claude", text);
+    Answer(ref app, text);
+}
+
+// Reloads data.json when another process (the MCP server) changed it.
+void RefreshStore(ref App app)
+{
+    if (app.Store.Path.Length == 0 || !File.Exists(app.Store.Path))
+        return;
+    if (File.GetLastWriteTimeUtc(app.Store.Path) is not DateTime t)
+        return;
+    if (t.CompareTo(app.Store.FileTime) == 0)
+        return;
+    if (Store.Load(app.Store.Path) is Store fresh)
+        app.Store = fresh;
+}
+
+// Confirmations of the MCP server: notices them, and tells it that someone is there to answer.
+void TendConfirmations(ref App app)
+{
+    if (!app.Answers || app.Folder.Length == 0)
+        return;
+    var now = DateTime.Now();
+    if (now.CompareTo(app.NextAlive) >= 0)
+    {
+        WriteAlive(app.Folder);
+        app.NextAlive = now.AddSeconds(5.0);
+    }
+    if (app.HasExternalConfirm)
+        return;
+    if (ReadConfirmRequest(app.Folder) is ConfirmRequest request && request.Id != app.AnsweredId)
+    {
+        app.ExternalConfirm = request;
+        app.HasExternalConfirm = true;
+        // the phone cannot confirm: what Claude Code does for it is refused
+        if (app.Assistant.CodeRunning && app.Assistant.Source == "Handy")
+            AnswerExternal(ref app, false);
+    }
+}
+
+void AnswerExternal(ref App app, bool yes)
+{
+    if (!app.HasExternalConfirm)
+        return;
+    AnswerConfirmRequest(app.Folder, app.ExternalConfirm.Id, yes);
+    if (!yes)
+        Say(ref app, "Info", "Abgelehnt: " + app.ExternalConfirm.Text);
+    app.AnsweredId = app.ExternalConfirm.Id;
+    app.HasExternalConfirm = false;
+}
+
+// Starts answering confirmations (the window, `cockpit frage`, `cockpit wache`); an old request of a server that
+// is gone is removed.
+void StartAnswering(ref App app)
+{
+    app.Answers = true;
+    if (app.Folder.Length > 0)
+        File.Delete(ConfirmRequestPath(app.Folder));
+}
+
+// Whether something waits for the user's yes or no, and what.
+bool WaitsForConfirmation(ref App app)
+{
+    return app.Assistant.Phase == Phase.Confirming || app.HasExternalConfirm;
+}
+
+string ConfirmationText(ref App app)
+{
+    if (app.Assistant.Phase == Phase.Confirming)
+        return DescribeCall(ref app.Store, PendingCall(ref app));
+    return app.ExternalConfirm.Text;
+}
+
+void AnswerConfirmation(ref App app, bool yes)
+{
+    if (app.Assistant.Phase == Phase.Confirming)
+        Confirm(ref app, yes);
+    else
+        AnswerExternal(ref app, yes);
+}
+
+// The turn failed: the conversation goes back to where it was before it, so the next question starts cleanly.
+void FailTurn(ref App app, string message)
+{
+    Say(ref app, "Info", message);
+    var kept = JsonValue.NewArray();
+    for (var i = 0; i < app.Assistant.MessagesAtStart && i < app.Assistant.Messages.Count(); i += 1)
+        kept.Add(app.Assistant.Messages[i]);
+    app.Assistant.Messages = kept;
+    app.Assistant.Phase = Phase.Idle;
+    Answer(ref app, message);
+}
+
+// The end of a turn: an answer for the phone goes back to it.
+void Answer(ref App app, string text)
+{
+    if (app.Assistant.Source == "Handy" && app.Settings.PhoneEnabled())
+        Push(ref app, "Cockpit", text, 3, "speech_balloon");
+}
+
+// Looks whether Claude has answered and goes on with the tool loop. Called for every frame and in the loop of the
+// command line.
+void PollAssistant(ref App app)
+{
+    if (app.Assistant.Phase != Phase.Waiting || app.Assistant.CodeRunning || !app.Assistant.Call.IsCompleted())
+        return;
+    var reply = app.Assistant.Call.Join();
+    if (!reply.Ok)
+    {
+        FailTurn(ref app, "Claude ist nicht erreichbar: " + reply.Error);
+        return;
+    }
+    var parsed = ParseReply(reply.Status, reply.Body);
+    if (!parsed.Ok)
+    {
+        FailTurn(ref app, parsed.ErrorMessage);
+        return;
+    }
+    app.Assistant.Cost += ReplyCost(parsed);
+    app.Assistant.LastModel = parsed.Model;
+    app.Assistant.Messages.Add(AssistantMessage(parsed.Content));
+    var answer = StringBuilder.Create();
+    foreach (var text in parsed.Texts)
+    {
+        Say(ref app, "Claude", text.Trim().ToString());
+        if (answer.Length() > 0)
+            answer.Append("\n");
+        answer.Append(text.Trim());
+    }
+    if (parsed.StopReason == "tool_use" && parsed.Calls.Count() > 0)
+    {
+        app.Assistant.Calls = parsed.Calls;
+        app.Assistant.Next = 0;
+        app.Assistant.Results = JsonValue.NewArray();
+        ContinueCalls(ref app);
+        return;
+    }
+    app.Assistant.Phase = Phase.Idle;
+    if (parsed.StopReason == "refusal")
+        Say(ref app, "Info", "Claude hat diese Anfrage abgelehnt.");
+    else if (parsed.StopReason == "max_tokens")
+        Say(ref app, "Info", "Die Antwort wurde wegen der Längenbegrenzung abgeschnitten.");
+    Answer(ref app, answer.Length() > 0 ? answer.ToString() : "(keine Antwort)");
+}
+
+// Runs the pending tool calls up to the first one that needs the user's yes; when all have run, the results go to
+// Claude.
+void ContinueCalls(ref App app)
+{
+    while (app.Assistant.Next < app.Assistant.Calls.Count())
+    {
+        var call = app.Assistant.Calls[app.Assistant.Next];
+        int index = app.Toolbox.Index(call.Name);
+        if (index < 0 || !app.Toolbox.Tools[index].Enabled)
+        {
+            AddResult(ref app, call, ToolOutcome { IsError = true, Text = "Dieses Tool gibt es nicht oder es ist ausgeschaltet." });
+            continue;
+        }
+        if (NeedsConfirmation(app.Toolbox.Tools[index], call.Input))
+        {
+            app.Assistant.Phase = Phase.Confirming;
+            if (app.Assistant.Source == "Handy")
+            {
+                // the phone cannot confirm yet: refuse, Claude tells the user to do it at the PC
+                AddResult(ref app, call, ToolOutcome { IsError = true, Text = "Abgelehnt: diese Aktion muss am PC bestätigt werden." });
+                continue;
+            }
+            return;
+        }
+        var outcome = Execute(ref app, "Claude", call);
+        Say(ref app, "Tool", ToolTitle(ref app, call.Name) + ": " + Shorten(outcome.Text, 300));
+        AddResult(ref app, call, outcome);
+    }
+    var message = JsonValue.NewObject();
+    message.Set("role", JsonValue.String("user"));
+    message.Set("content", app.Assistant.Results);
+    app.Assistant.Messages.Add(message);
+    if (app.Assistant.Rounds >= 12)
+    {
+        FailTurn(ref app, "Abgebrochen: zu viele Tool-Aufrufe in einer Anfrage.");
+        return;
+    }
+    StartCall(ref app);
+}
+
+void AddResult(ref App app, ToolCall call, ToolOutcome outcome)
+{
+    app.Assistant.Results.Add(ToolResultBlock(call.Id, outcome));
+    app.Assistant.Next += 1;
+}
+
+// The call that waits for the user's yes or no.
+ToolCall PendingCall(ref App app)
+{
+    return app.Assistant.Calls[app.Assistant.Next];
+}
+
+// The user's answer to the confirmation.
+void Confirm(ref App app, bool yes)
+{
+    if (app.Assistant.Phase != Phase.Confirming)
+        return;
+    var call = PendingCall(ref app);
+    if (yes)
+    {
+        var outcome = Execute(ref app, "Claude", call);
+        Say(ref app, "Tool", ToolTitle(ref app, call.Name) + ": " + Shorten(outcome.Text, 300));
+        AddResult(ref app, call, outcome);
+    }
+    else
+    {
+        Say(ref app, "Info", "Abgelehnt: " + DescribeCall(ref app.Store, call));
+        AddResult(ref app, call, ToolOutcome { IsError = true, Text = "Der Nutzer hat diese Aktion abgelehnt." });
+    }
+    app.Assistant.Phase = Phase.Waiting; // ContinueCalls decides what comes next
+    ContinueCalls(ref app);
+}
+
+string ToolTitle(ref App app, string name)
+{
+    int index = app.Toolbox.Index(name);
+    return index >= 0 ? app.Toolbox.Tools[index].Title : name;
+}
+
+// Sends a push message to the phone (in a thread; the result is looked at in PollPhone).
+void Push(ref App app, string title, string message, int priority, string tag)
+{
+    if (!app.Settings.PhoneEnabled())
+        return;
+    string json = PushJson(app.Settings.NtfyTopic.Trim().ToString(), title, message, priority, tag);
+    app.Pushes.Add(start SendPush(app.Settings.NtfyServer, app.Settings.NtfyToken, json));
+}
+
+// The reminders that are due go off: in the window (Alarms, a sound) and on the phone.
+void CheckReminders(ref App app)
+{
+    var now = DateTime.Now();
+    var due = DueReminders(ref app.Store, now);
+    if (due.Count() == 0)
+        return;
+    foreach (var id in due)
+    {
+        var r = FireReminder(ref app.Store, id, now);
+        app.Alarms.Add(Alarm { Id = r.Id, Text = r.Text, Due = r.Due });
+        if (app.Settings.PushReminders)
+            Push(ref app, "Erinnerung", r.Text + " (" + r.Due.ToString("HH:mm") + ")", 4, "alarm_clock");
+    }
+    app.Ring = true;
+    SaveStore(ref app);
+}
+
+// Looks after the threads of the phone: finished pushes, and every 20 seconds the inbox.
+void PollPhone(ref App app)
+{
+    for (var i = app.Pushes.Count() - 1; i >= 0; i -= 1)
+    {
+        if (app.Pushes[i].IsCompleted())
+        {
+            var result = app.Pushes[i].Join();
+            if (!result.Ok)
+                app.Status = "Push ans Handy fehlgeschlagen: " + result.Error;
+            app.Pushes.RemoveAt(i);
+        }
+    }
+    if (app.Polling)
+    {
+        if (!app.Poll.IsCompleted())
+            return;
+        app.Polling = false;
+        var result = app.Poll.Join();
+        if (!result.Ok)
+        {
+            app.Status = "Handy-Eingang: " + result.Error;
+            return;
+        }
+        if (result.LastId.Length > 0)
+            app.InboxSince = result.LastId;
+        foreach (var m in result.Messages)
+            HandlePhoneMessage(ref app, m.Text);
+        return;
+    }
+    if (app.Settings.NtfyInbox.Trim().Length == 0 || DateTime.Now().CompareTo(app.NextPoll) < 0)
+        return;
+    app.NextPoll = DateTime.Now().AddSeconds(20.0);
+    app.Poll = start PollInbox(app.Settings.NtfyServer, app.Settings.NtfyInbox, app.Settings.NtfyToken, app.InboxSince);
+    app.Polling = true;
+}
+
+// A message from the phone: "Notiz: ..." becomes a note directly; everything else goes to Claude.
+void HandlePhoneMessage(ref App app, string text)
+{
+    string lower = Lower(text);
+    if (lower.StartsWith("notiz:"))
+    {
+        var input = JsonValue.NewObject();
+        input.Set("action", JsonValue.String("create"));
+        input.Set("text", JsonValue.String(text[6..].Trim().ToString()));
+        input.Set("tags", JsonStringArray(["handy"]));
+        var outcome = Execute(ref app, "Handy", ToolCall { Name = "notes", Input = input });
+        Say(ref app, "Handy", text);
+        Say(ref app, "Tool", "Notizen: " + outcome.Text);
+        Push(ref app, "Cockpit", outcome.Text, 2, "memo");
+        return;
+    }
+    if (Busy(ref app))
+    {
+        Push(ref app, "Cockpit", "Ich bin gerade beschäftigt – bitte gleich noch einmal senden.", 2, "hourglass");
+        return;
+    }
+    AskClaude(ref app, text, "Handy");
+}
+
+// The next step of everything that runs by itself; true while something waits (the window then asks for frames).
+bool Step(ref App app)
+{
+    PollAssistant(ref app);
+    PollCodeCall(ref app);
+    TendConfirmations(ref app);
+    if (DateTime.Now().CompareTo(app.NextRefresh) >= 0)
+    {
+        RefreshStore(ref app);
+        app.NextRefresh = DateTime.Now().AddSeconds(2.0);
+    }
+    CheckReminders(ref app);
+    PollPhone(ref app);
+    return app.Assistant.Phase == Phase.Waiting || app.Pushes.Count() > 0 || app.Polling;
+}
+
+test "a turn with a tool call, without the network"
+{
+    var app = CreateApp("");
+    app.Assistant.Messages.Add(UserMessage("Merk dir: Milch kaufen", DateTime.Now()));
+    // what Claude would answer: a tool call
+    string reply = "{\"type\":\"message\",\"model\":\"claude-opus-5-5\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_9\",\"name\":\"notes\"," +
+                   "\"input\":{\"action\":\"create\",\"title\":\"Einkauf\",\"text\":\"Milch kaufen\"}}],\"stop_reason\":\"tool_use\",\"usage\":{}}";
+    var parsed = ParseReply(200, reply);
+    app.Assistant.Messages.Add(AssistantMessage(parsed.Content));
+    app.Assistant.Calls = parsed.Calls;
+    app.Assistant.Results = JsonValue.NewArray();
+    var outcome = Execute(ref app, "Claude", app.Assistant.Calls[0]);
+    AddResult(ref app, app.Assistant.Calls[0], outcome);
+    Assert.Equal(1, app.Store.Notes.Count());
+    Assert.Equal("toolu_9", app.Assistant.Results[0]["tool_use_id"].AsString());
+    Assert.Equal(1, app.Log.Count());
+}
+
+test "deleting asks first"
+{
+    var app = CreateApp("");
+    var tool = app.Toolbox.Tools[app.Toolbox.Index("notes")];
+    Assert.True(NeedsConfirmation(tool, J("{\"action\":\"delete\",\"id\":1}")));
+    Assert.False(NeedsConfirmation(tool, J("{\"action\":\"create\",\"text\":\"x\"}")));
+}

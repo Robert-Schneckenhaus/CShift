@@ -18,6 +18,12 @@ extern "C" int usleep(uint32 microseconds);
 
 struct _Os
 {
+    // a WebAssembly module has no path of its own
+    static string ExecutablePath() { return ""; }
+
+    // there are no pipes (popen gives none)
+    static int ReadPipe(void* pipe, uint8* buffer, int count) { return 0; }
+
     // 100 ns units since 1970-01-01 00:00 UTC
     static int64 NowTicks()
     {

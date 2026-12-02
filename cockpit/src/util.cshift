@@ -1,0 +1,256 @@
+// Small helpers: reading fields of JSON values without panics, times as text, tags.
+
+using System;
+
+// A string member of a JSON object, or null if it is missing or not a string.
+Optional<string> JsonStr(JsonValue v, string key)
+{
+    var x = v[key];
+    if (x.IsString())
+        return x.AsString();
+    return null;
+}
+
+// A whole number member of a JSON object (also "12" as a string), or null.
+Optional<int> JsonInt(JsonValue v, string key)
+{
+    var x = v[key];
+    if (x.IsNumber())
+    {
+        double d = x.AsNumber();
+        if (d == Math.Floor(d) && d > -2000000000.0 && d < 2000000000.0)
+            return (int)d;
+        return null;
+    }
+    if (x.IsString())
+    {
+        if (x.AsString().Trim().ParseInt() is int i)
+            return i;
+    }
+    return null;
+}
+
+Optional<bool> JsonBool(JsonValue v, string key)
+{
+    var x = v[key];
+    if (x.IsBool())
+        return x.AsBool();
+    return null;
+}
+
+// The strings of an array member (other elements are skipped); empty if missing.
+List<string> JsonStrings(JsonValue v, string key)
+{
+    var result = List<string>.Create();
+    var x = v[key];
+    if (x.IsArray())
+    {
+        for (var i = 0; i < x.Count(); i += 1)
+        {
+            if (x[i].IsString())
+                result.Add(x[i].AsString());
+        }
+    }
+    return result;
+}
+
+JsonValue JsonStringArray(List<string> items)
+{
+    var a = JsonValue.NewArray();
+    foreach (var s in items)
+        a.Add(JsonValue.String(s));
+    return a;
+}
+
+// A local time as stored and as given to Claude: 2026-12-02T14:30:00 (no zone: the time of this computer).
+string TimeText(DateTime t)
+{
+    return t.ToString("yyyy-MM-dd'T'HH:mm:ss");
+}
+
+// A time as people read it: "Mi 02.12.2026 14:30"; "heute 14:30", "morgen 9:00" when close.
+string TimeShort(DateTime t, DateTime now)
+{
+    string clock = t.ToString("HH:mm");
+    int days = (int)(t.Date().Subtract(now.Date()).TotalDays());
+    if (days == 0)
+        return "heute " + clock;
+    if (days == 1)
+        return "morgen " + clock;
+    if (days == -1)
+        return "gestern " + clock;
+    return WeekdayShort(t.DayOfWeek()) + " " + t.ToString("dd.MM.yyyy") + " " + clock;
+}
+
+string WeekdayShort(DayOfWeek d)
+{
+    switch (d)
+    {
+        case DayOfWeek.Monday: return "Mo";
+        case DayOfWeek.Tuesday: return "Di";
+        case DayOfWeek.Wednesday: return "Mi";
+        case DayOfWeek.Thursday: return "Do";
+        case DayOfWeek.Friday: return "Fr";
+        case DayOfWeek.Saturday: return "Sa";
+        default: return "So";
+    }
+}
+
+string WeekdayLong(DayOfWeek d)
+{
+    switch (d)
+    {
+        case DayOfWeek.Monday: return "Montag";
+        case DayOfWeek.Tuesday: return "Dienstag";
+        case DayOfWeek.Wednesday: return "Mittwoch";
+        case DayOfWeek.Thursday: return "Donnerstag";
+        case DayOfWeek.Friday: return "Freitag";
+        case DayOfWeek.Saturday: return "Samstag";
+        default: return "Sonntag";
+    }
+}
+
+// A time typed by a person or given by Claude: "2026-12-02T14:30", "2026-12-02 14:30", "02.12.2026 14:30",
+// "14:30" (today) or "morgen 9:00"/"heute 18:00"; a date without a time is 9:00.
+Optional<DateTime> ParseTime(StringSlice input, DateTime now)
+{
+    string text = input.Trim().ToString().ToLower();
+    if (text.Length == 0)
+        return null;
+    DateTime day = now.Date();
+    bool dayGiven = false;
+    if (text.StartsWith("heute"))
+    {
+        text = text[5..].Trim().ToString();
+        dayGiven = true;
+    }
+    else if (text.StartsWith("morgen"))
+    {
+        day = day.AddDays(1.0);
+        text = text[6..].Trim().ToString();
+        dayGiven = true;
+    }
+    else if (text.StartsWith("übermorgen"))
+    {
+        day = day.AddDays(2.0);
+        text = text["übermorgen".Length..].Trim().ToString();
+        dayGiven = true;
+    }
+    if (!dayGiven)
+    {
+        if (DateTime.Parse(text.ToUpper()) is DateTime iso)
+        {
+            if (iso.IsUtc)
+                iso = iso.ToLocalTime();
+            if (text.Length <= 10)
+                iso = iso.AddHours(9.0);
+            return iso;
+        }
+        // dd.MM.yyyy [HH:mm]
+        var parts = text.Split(' ');
+        var d = parts[0].Split('.');
+        if (d.Length == 3 && d[0].ParseInt() is int dd && d[1].ParseInt() is int mm && d[2].ParseInt() is int yy)
+        {
+            if (yy < 100)
+                yy += 2000;
+            if (mm < 1 || mm > 12 || dd < 1 || dd > DateTime.DaysInMonth(yy, mm))
+                return null;
+            day = DateTime.Create(yy, mm, dd);
+            text = parts.Length > 1 ? text[(parts[0].Length + 1)..].Trim().ToString() : "";
+            dayGiven = true;
+        }
+    }
+    text = text.Replace("uhr", "").Trim().ToString();
+    if (text.Length == 0)
+    {
+        if (dayGiven)
+            return day.AddHours(9.0);
+        return null;
+    }
+    var hm = text.Split(':');
+    if (hm.Length > 2)
+        return null;
+    if (hm[0].Trim().ParseInt() is not int h)
+        return null;
+    int minute = 0;
+    if (hm.Length == 2)
+    {
+        if (hm[1].Trim().ParseInt() is not int m)
+            return null;
+        minute = m;
+    }
+    if (h < 0 || h > 23 || minute < 0 || minute > 59)
+        return null;
+    return day.AddHours((double)h).AddMinutes((double)minute);
+}
+
+// "a, b,c" as ["a", "b", "c"]: trimmed, lower case, without empty ones and doubles.
+List<string> ParseTags(StringSlice text)
+{
+    var result = List<string>.Create();
+    foreach (var part in text.Split(','))
+    {
+        string tag = part.Trim().ToString().ToLower();
+        if (tag.Length > 0 && !result.Contains(tag))
+            result.Add(tag);
+    }
+    return result;
+}
+
+string TagsText(List<string> tags)
+{
+    return string.Join(", ", tags.ToArray());
+}
+
+// Whether `text` contains `query`, ignoring the case of ASCII letters and of äöü.
+bool ContainsText(StringSlice text, StringSlice query)
+{
+    return Lower(text).Contains(Lower(query));
+}
+
+string Lower(StringSlice text)
+{
+    return text.ToString().ToLower().Replace("Ä", "ä").Replace("Ö", "ö").Replace("Ü", "ü");
+}
+
+// At most `max` characters (bytes) of `text`, with "…" if it was longer; cut at a character boundary.
+string Shorten(StringSlice text, int max)
+{
+    string t = text.ToString().Replace("\n", " ");
+    if (t.Length <= max)
+        return t;
+    int cut = max;
+    while (cut > 0 && ((uint8)t[cut] & 0xC0) == 0x80)
+        cut -= 1;
+    return t[..cut].ToString() + "…";
+}
+
+test "ParseTime"
+{
+    var now = DateTime.Create(2026, 12, 2, 10, 15, 0);
+    Assert.Equal("2026-12-02T14:30:00", TimeText(ParseTime("14:30", now) ?? now));
+    Assert.Equal("2026-12-03T09:00:00", TimeText(ParseTime("morgen 9", now) ?? now));
+    Assert.Equal("2026-12-03T09:00:00", TimeText(ParseTime("morgen", now) ?? now));
+    Assert.Equal("2026-12-24T18:00:00", TimeText(ParseTime("24.12.2026 18:00 Uhr", now) ?? now));
+    Assert.Equal("2026-12-05T08:05:00", TimeText(ParseTime("2026-12-05T08:05", now) ?? now));
+    Assert.Equal("2026-12-05T09:00:00", TimeText(ParseTime("2026-12-05", now) ?? now));
+    Assert.True(ParseTime("irgendwann", now) == null);
+    Assert.True(ParseTime("25:00", now) == null);
+    Assert.True(ParseTime("31.02.2026", now) == null);
+}
+
+test "tags and text"
+{
+    var tags = ParseTags(" Privat, arbeit,,privat ");
+    Assert.Equal(2, tags.Count());
+    Assert.Equal("privat, arbeit", TagsText(tags));
+    Assert.True(ContainsText("Einkaufsliste für Samstag", "SAMSTAG"));
+    Assert.Equal("heute 14:30", TimeShort(DateTime.Create(2026, 12, 2, 14, 30, 0), DateTime.Create(2026, 12, 2, 10, 0, 0)));
+    Assert.Equal("Fr 04.12.2026 08:00", TimeShort(DateTime.Create(2026, 12, 4, 8, 0, 0), DateTime.Create(2026, 12, 2, 10, 0, 0)));
+}
+
+// JSON text as a value (null if it is not valid); for tests and constants.
+JsonValue J(string text)
+{
+    return Json.Parse(text) is JsonValue v ? v : JsonValue.Null();
+}

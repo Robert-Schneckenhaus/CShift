@@ -1,0 +1,181 @@
+// Claude Cockpit: a personal organizer with Claude as its assistant. Without arguments it opens the window
+// (ui.cshift); the command line can do the same things without one:
+//
+//   cockpit                          the window
+//   cockpit frage "Text"             asks Claude (confirmations are asked on the console)
+//   cockpit notizen [Suchbegriff]    lists the notes
+//   cockpit erinnerungen             lists the reminders
+//   cockpit tool <name> '<json>'     runs a tool directly: cockpit tool notes '{"action":"list"}'
+//   cockpit wache                    runs without a window: reminders go off on the console and on the phone, the
+//                                    phone's inbox is read (for a PC without a screen, or a small server)
+//   cockpit tools                    lists the tools with their tags
+
+using System;
+
+void PrintHelp()
+{
+    Console.WriteLine("Claude Cockpit " + CockpitVersion);
+    Console.WriteLine("  cockpit                          öffnet das Fenster");
+    Console.WriteLine("  cockpit frage \"Text\"             fragt Claude");
+    Console.WriteLine("  cockpit notizen [Suchbegriff]    zeigt die Notizen");
+    Console.WriteLine("  cockpit erinnerungen             zeigt die Erinnerungen");
+    Console.WriteLine("  cockpit tool <name> '<json>'     ruft ein Tool direkt auf");
+    Console.WriteLine("  cockpit tools                    zeigt die Tools und ihre Tags");
+    Console.WriteLine("  cockpit wache                    ohne Fenster: Erinnerungen und Handy-Eingang");
+    Console.WriteLine("  cockpit mcp [tools]              die Tools als MCP-Server (für Claude Code, Claude Desktop)");
+    Console.WriteLine("Daten: " + DataFolder());
+}
+
+const string CockpitVersion = "0.2";
+
+extern "C" int fflush(void* file);
+
+// writes out what the C library holds back (the console of the watch mode may be a file or a pipe)
+void FlushConsole()
+{
+    unsafe
+    {
+        fflush(null);
+    }
+}
+
+string JoinArgs(string[] args, int from)
+{
+    var parts = List<string>.Create();
+    for (var i = from; i < args.Length; i += 1)
+        parts.Add(args[i]);
+    return string.Join(" ", parts.ToArray());
+}
+
+// Prints the lines of the conversation from `from` on; returns the new count.
+int PrintLines(ref App app, int from)
+{
+    for (var i = from; i < app.Assistant.Lines.Count(); i += 1)
+    {
+        var line = app.Assistant.Lines[i];
+        if (line.Who == "Du")
+            continue;
+        Console.WriteLine(line.Who + ": " + line.Text);
+    }
+    return app.Assistant.Lines.Count();
+}
+
+int Ask(string question)
+{
+    var app = CreateApp(DataFolder());
+    StartAnswering(ref app);
+    AskClaude(ref app, question, "Fenster");
+    int shown = PrintLines(ref app, 0);
+    while (Busy(ref app) || app.Pushes.Count() > 0)
+    {
+        Step(ref app);
+        shown = PrintLines(ref app, shown);
+        if (WaitsForConfirmation(ref app))
+        {
+            Console.Write("Bestätigen: " + ConfirmationText(ref app) + "? [j/n] ");
+            string answer = (Console.ReadLine() ?? "n").Trim().ToString().ToLower();
+            AnswerConfirmation(ref app, answer == "j" || answer == "ja" || answer == "y");
+        }
+        Thread.Sleep(50);
+    }
+    PrintLines(ref app, shown);
+    if (app.Status.Length > 0)
+        Console.WriteErrorLine(app.Status);
+    if (app.Assistant.Cost > 0.0 && !app.Settings.UsesClaudeCode())
+        Console.WriteLine($"(Kosten etwa ${app.Assistant.Cost:F4}, Modell {app.Assistant.LastModel})");
+    return 0;
+}
+
+int RunToolCommand(string name, string json)
+{
+    var app = CreateApp(DataFolder());
+    if (Json.Parse(json) is not JsonValue input)
+    {
+        Console.WriteErrorLine("kein gültiges JSON: " + json);
+        return 2;
+    }
+    var outcome = Execute(ref app, "Konsole", ToolCall { Name = name, Input = input });
+    if (outcome.IsError)
+    {
+        Console.WriteErrorLine(outcome.Text);
+        return 1;
+    }
+    Console.WriteLine(outcome.Text);
+    return 0;
+}
+
+int Watch()
+{
+    var app = CreateApp(DataFolder());
+    StartAnswering(ref app);
+    Console.WriteLine("Cockpit wacht (Strg+C beendet). Daten: " + app.Folder);
+    if (app.Settings.PhoneEnabled())
+        Console.WriteLine("Push ans Handy: Thema " + app.Settings.NtfyTopic + (app.Settings.NtfyInbox.Length > 0 ? ", Eingang " + app.Settings.NtfyInbox : ""));
+    int shown = 0;
+    string status = "";
+    while (true)
+    {
+        Step(ref app);
+        foreach (var alarm in app.Alarms)
+            Console.WriteLine(TimeText(DateTime.Now())[..16] + " Erinnerung: " + alarm.Text);
+        app.Alarms.Clear();
+        shown = PrintLines(ref app, shown);
+        if (app.Status != status)
+        {
+            status = app.Status;
+            Console.WriteErrorLine(status);
+        }
+        if (WaitsForConfirmation(ref app))
+            AnswerConfirmation(ref app, false); // nobody can say yes here
+        FlushConsole();
+        Thread.Sleep(Busy(ref app) ? 100 : 1000);
+    }
+    return 0;
+}
+
+int Main(string[] args)
+{
+    if (args.Length == 0)
+        return RunWindow();
+    string command = args[0];
+    if (command == "frage" || command == "ask")
+    {
+        if (args.Length < 2)
+        {
+            PrintHelp();
+            return 2;
+        }
+        return Ask(JoinArgs(args, 1));
+    }
+    if (command == "notizen" || command == "notes")
+    {
+        var app = CreateApp(DataFolder());
+        foreach (var n in SearchNotes(ref app.Store, args.Length > 1 ? JoinArgs(args, 1) : ""))
+            Console.WriteLine(NoteFull(n) + "\n");
+        return 0;
+    }
+    if (command == "erinnerungen" || command == "reminders")
+    {
+        var app = CreateApp(DataFolder());
+        foreach (var r in UpcomingReminders(ref app.Store, false))
+            Console.WriteLine(ReminderLine(r, DateTime.Now()));
+        return 0;
+    }
+    if (command == "tool" && args.Length >= 3)
+        return RunToolCommand(args[1], JoinArgs(args, 2));
+    if (command == "tools")
+    {
+        var app = CreateApp(DataFolder());
+        foreach (var t in app.Toolbox.Tools)
+            Console.WriteLine($"{t.Title} ({t.Name}, {t.Kind}{(t.Enabled ? "" : ", aus")}) [{TagsText(t.Tags)}] – {PermissionLabel(t.Permission)}");
+        return 0;
+    }
+    if ((command == "bild" || command == "screenshot") && args.Length >= 2)
+        return RenderToFile(args[1], args.Length >= 3 ? args[2] : "heute", args.Length >= 4 ? JoinArgs(args, 3) : "");
+    if (command == "mcp")
+        return RunMcpServer(args.Length >= 2 ? args[1] : "");
+    if (command == "wache" || command == "watch")
+        return Watch();
+    PrintHelp();
+    return command == "hilfe" || command == "help" || command == "--help" || command == "-h" ? 0 : 2;
+}

@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["create", "list", "update", "done", "snooze", "delete"],
+      "description": "create: neue Erinnerung; list: anstehende Erinnerungen; update: Text, Zeit oder Wiederholung ändern; done: abhaken; snooze: um minutes Minuten verschieben; delete: löschen"
+    },
+    "id": {"type": "integer", "description": "Nummer der Erinnerung (update, done, snooze, delete)"},
+    "text": {"type": "string", "description": "Woran erinnert wird (create, update)"},
+    "due": {"type": "string", "description": "Zeitpunkt in Ortszeit, Format YYYY-MM-DDTHH:MM (create, update)"},
+    "repeat": {"type": "string", "enum": ["none", "daily", "weekdays", "weekly", "monthly", "yearly"], "description": "Wiederholung (create, update); weekdays = Montag bis Freitag"},
+    "minutes": {"type": "integer", "description": "snooze: um so viele Minuten ab jetzt verschieben"},
+    "include_done": {"type": "boolean", "description": "list: auch abgehakte zeigen"},
+    "tags": {"type": "array", "items": {"type": "string"}, "description": "Schlagworte (create, update)"}
+  },
+  "required": ["action"]
+}

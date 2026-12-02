@@ -1,0 +1,170 @@
+// The built-in tool "Notizen": notes with a title, text and tags; create, list, search, show, change, delete.
+
+using System;
+
+const string NotesSchema = embed("schemas/notes.json");
+
+ToolInfo NotesTool()
+{
+    return ToolInfo {
+        Name = "notes",
+        Title = "Notizen",
+        Description = "Notizen des Nutzers verwalten: anlegen, auflisten, durchsuchen, anzeigen, ändern, löschen. " +
+                      "Jede Notiz hat eine Nummer (id), einen Titel, Text und Schlagworte (tags). Vor update oder " +
+                      "delete die Nummer mit search oder list ermitteln.",
+        Tags = ["notizen", "text", "wissen"],
+        Permission = Permission.ConfirmDelete,
+        Kind = "intern",
+        Enabled = true,
+        Schema = NotesSchema,
+    };
+}
+
+string NoteLine(Note n)
+{
+    string tags = n.Tags.Count() > 0 ? " [" + TagsText(n.Tags) + "]" : "";
+    return $"#{n.Id} {n.Title}{tags} (geändert {n.Updated.ToString("dd.MM.yyyy HH:mm")})";
+}
+
+string NoteFull(Note n)
+{
+    return NoteLine(n) + "\n" + n.Text;
+}
+
+ToolOutcome RunNotes(ref Store store, JsonValue input, DateTime now)
+{
+    string action = JsonStr(input, "action") ?? "";
+    switch (action)
+    {
+        case "create":
+        {
+            string title = (JsonStr(input, "title") ?? "").Trim().ToString();
+            string text = JsonStr(input, "text") ?? "";
+            if (title.Length == 0 && text.Trim().Length == 0)
+                return ToolOutcome { IsError = true, Text = "create braucht einen Titel oder Text." };
+            if (title.Length == 0)
+                title = Shorten(text.Trim(), 40);
+            var tags = List<string>.Create();
+            foreach (var t in JsonStrings(input, "tags"))
+            {
+                string tag = Lower(t.Trim());
+                if (tag.Length > 0 && !tags.Contains(tag))
+                    tags.Add(tag);
+            }
+            var note = Note { Id = store.NewId(), Title = title, Text = text, Tags = tags, Created = now, Updated = now };
+            store.Notes.Add(note);
+            return ToolOutcome { Text = "Angelegt: " + NoteLine(note), Changed = true };
+        }
+        case "list":
+        {
+            if (store.Notes.Count() == 0)
+                return ToolOutcome { Text = "Es gibt noch keine Notizen." };
+            var sb = StringBuilder.Create();
+            sb.Append($"{store.Notes.Count()} Notizen:\n");
+            foreach (var n in store.Notes)
+                sb.Append(NoteLine(n) + "\n");
+            return ToolOutcome { Text = sb.ToString() };
+        }
+        case "search":
+        {
+            string query = (JsonStr(input, "query") ?? "").Trim().ToString();
+            if (query.Length == 0)
+                return ToolOutcome { IsError = true, Text = "search braucht query." };
+            var found = SearchNotes(ref store, query);
+            if (found.Count() == 0)
+                return ToolOutcome { Text = $"Keine Notiz enthält \"{query}\"." };
+            var sb = StringBuilder.Create();
+            foreach (var n in found)
+                sb.Append(NoteLine(n) + "\n  " + Shorten(n.Text, 160) + "\n");
+            return ToolOutcome { Text = sb.ToString() };
+        }
+        case "get":
+        {
+            int index = store.NoteIndex(JsonInt(input, "id") ?? -1);
+            if (index < 0)
+                return ToolOutcome { IsError = true, Text = "Keine Notiz mit dieser Nummer." };
+            return ToolOutcome { Text = NoteFull(store.Notes[index]) };
+        }
+        case "update":
+        {
+            int index = store.NoteIndex(JsonInt(input, "id") ?? -1);
+            if (index < 0)
+                return ToolOutcome { IsError = true, Text = "Keine Notiz mit dieser Nummer." };
+            var note = store.Notes[index];
+            if (JsonStr(input, "title") is string title && title.Trim().Length > 0)
+                note.Title = title.Trim().ToString();
+            if (JsonStr(input, "text") is string text)
+            {
+                if (JsonBool(input, "append") ?? false)
+                    note.Text = note.Text.Length == 0 ? text : note.Text + "\n" + text;
+                else
+                    note.Text = text;
+            }
+            if (input["tags"].IsArray())
+                note.Tags = ParseTags(string.Join(",", JsonStrings(input, "tags").ToArray()));
+            note.Updated = now;
+            store.Notes[index] = note;
+            return ToolOutcome { Text = "Geändert: " + NoteLine(note), Changed = true };
+        }
+        case "delete":
+        {
+            int index = store.NoteIndex(JsonInt(input, "id") ?? -1);
+            if (index < 0)
+                return ToolOutcome { IsError = true, Text = "Keine Notiz mit dieser Nummer." };
+            var note = store.Notes[index];
+            store.Notes.RemoveAt(index);
+            return ToolOutcome { Text = "Gelöscht: " + NoteLine(note), Changed = true };
+        }
+        default:
+            return ToolOutcome { IsError = true, Text = "Unbekannte action: \"" + action + "\" (create, list, search, get, update, delete)." };
+    }
+}
+
+// The notes with `query` in the title, text or tags; the newest first.
+List<Note> SearchNotes(ref Store store, StringSlice query)
+{
+    var found = List<Note>.Create();
+    for (var i = store.Notes.Count() - 1; i >= 0; i -= 1)
+    {
+        var n = store.Notes[i];
+        if (query.Length == 0 || ContainsText(n.Title, query) || ContainsText(n.Text, query) || ContainsText(TagsText(n.Tags), query))
+            found.Add(n);
+    }
+    return found;
+}
+
+string DescribeNotesCall(ref Store store, JsonValue input)
+{
+    string action = JsonStr(input, "action") ?? "";
+    int index = store.NoteIndex(JsonInt(input, "id") ?? -1);
+    string which = index >= 0 ? "\"" + store.Notes[index].Title + "\"" : "#" + (JsonInt(input, "id") ?? 0).ToString();
+    switch (action)
+    {
+        case "delete": return "Notiz " + which + " löschen";
+        case "update": return "Notiz " + which + " ändern";
+        case "create": return "Notiz \"" + (JsonStr(input, "title") ?? Shorten(JsonStr(input, "text") ?? "", 40)) + "\" anlegen";
+        default: return "Notizen: " + action;
+    }
+}
+
+test "notes tool"
+{
+    var store = Store.Empty();
+    var now = DateTime.Create(2026, 12, 2, 10, 0, 0);
+    var created = RunNotes(ref store, J("{\"action\":\"create\",\"title\":\"Geschenke\",\"text\":\"Buch für Anna\",\"tags\":[\"Privat\"]}"), now);
+    Assert.False(created.IsError);
+    Assert.True(created.Changed);
+    Assert.Equal("privat", store.Notes[0].Tags[0]);
+    var found = RunNotes(ref store, J("{\"action\":\"search\",\"query\":\"anna\"}"), now);
+    Assert.True(found.Text.Contains("#1 Geschenke"));
+    var appended = RunNotes(ref store, J("{\"action\":\"update\",\"id\":1,\"text\":\"Schal für Ben\",\"append\":true}"), now);
+    Assert.False(appended.IsError);
+    Assert.Equal("Buch für Anna\nSchal für Ben", store.Notes[0].Text);
+    var missing = RunNotes(ref store, J("{\"action\":\"get\",\"id\":99}"), now);
+    Assert.True(missing.IsError);
+    var wrong = RunNotes(ref store, J("{\"action\":\"fly\"}"), now);
+    Assert.True(wrong.IsError);
+    var deleted = RunNotes(ref store, J("{\"action\":\"delete\",\"id\":1}"), now);
+    Assert.False(deleted.IsError);
+    Assert.Equal(0, store.Notes.Count());
+}

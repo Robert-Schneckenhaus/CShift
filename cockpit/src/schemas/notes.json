@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": ["create", "list", "search", "get", "update", "delete"],
+      "description": "create: neue Notiz; list: alle Notizen (Titel); search: Notizen mit dem Suchbegriff in Titel, Text oder Tags; get: eine Notiz ganz; update: Titel, Text oder Tags ändern; delete: löschen"
+    },
+    "id": {"type": "integer", "description": "Nummer der Notiz (get, update, delete)"},
+    "title": {"type": "string", "description": "Titel (create, update)"},
+    "text": {"type": "string", "description": "Inhalt (create, update). Bei update ersetzt er den alten Text, außer append ist true"},
+    "append": {"type": "boolean", "description": "update: text an den bisherigen Text anhängen statt ihn zu ersetzen"},
+    "tags": {"type": "array", "items": {"type": "string"}, "description": "Schlagworte (create, update: ersetzt die alten)"},
+    "query": {"type": "string", "description": "Suchbegriff (search)"}
+  },
+  "required": ["action"]
+}

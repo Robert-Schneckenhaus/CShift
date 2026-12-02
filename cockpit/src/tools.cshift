@@ -1,0 +1,255 @@
+// The tool collection: every tool has a name for Claude, a title, a description, tags, a permission and a JSON schema
+// of its input. Claude gets the tools whose tags match the active mode (SelectTools). The built-in tools (notes,
+// reminders) live in tool_notes.cshift and tool_reminders.cshift; what the user changed about them (tags, permission,
+// on/off) is kept in tools.json.
+
+using System;
+
+enum Permission : uint8
+{
+    Free,            // runs without asking
+    ConfirmDelete,   // asks before deleting
+    ConfirmAll,      // asks before every call
+}
+
+struct ToolInfo
+{
+    string Name;          // the name Claude calls it by: "notes"
+    string Title;         // the name in the window: "Notizen"
+    string Description;   // what it does (for Claude and the window)
+    List<string> Tags;
+    Permission Permission;
+    string Kind;          // "intern" (built in); later "skript", "programm", "http", "mcp"
+    bool Enabled;
+    string Schema;        // the JSON schema of the input
+}
+
+struct ToolCall
+{
+    string Id;            // tool_use id of Claude ("" when the window calls the tool)
+    string Name;
+    JsonValue Input;
+}
+
+struct ToolOutcome
+{
+    bool IsError;
+    string Text;          // what Claude (or the window) is told
+    bool Changed;         // the data changed: save it
+}
+
+struct LogEntry
+{
+    DateTime Time;
+    string Source;        // "Claude", "Fenster", "Handy"
+    string Tool;
+    string Input;
+    string Result;
+    bool IsError;
+}
+
+struct Toolbox
+{
+    List<ToolInfo> Tools;
+    string Path;          // tools.json; empty: not saved
+
+    static Toolbox Builtin()
+    {
+        var box = Toolbox { Tools = List<ToolInfo>.Create(), Path = "" };
+        box.Tools.Add(NotesTool());
+        box.Tools.Add(RemindersTool());
+        return box;
+    }
+
+    int Index(StringSlice name)
+    {
+        for (var i = 0; i < Tools.Count(); i += 1)
+        {
+            if (Tools[i].Name == name)
+                return i;
+        }
+        return -1;
+    }
+
+    // Reads the user's changes of tools.json (tags, permission, on/off) into the built-in tools.
+    void LoadSettings(string path)
+    {
+        Path = path;
+        if (!File.Exists(path))
+            return;
+        if (File.ReadAllText(path) is not string text)
+            return;
+        if (Json.Parse(text) is not JsonValue doc)
+            return;
+        var list = doc["tools"];
+        for (var i = 0; i < list.Count(); i += 1)
+        {
+            var t = list[i];
+            int index = Index(JsonStr(t, "name") ?? "");
+            if (index < 0)
+                continue;
+            var tool = Tools[index];
+            if (t["tags"].IsArray())
+                tool.Tags = JsonStrings(t, "tags");
+            tool.Enabled = JsonBool(t, "enabled") ?? true;
+            tool.Permission = PermissionOf(JsonStr(t, "permission") ?? "") ?? tool.Permission;
+            Tools[index] = tool;
+        }
+    }
+
+    Error<void> Save()
+    {
+        if (Path.Length == 0)
+            return;
+        var doc = JsonValue.NewObject();
+        var list = JsonValue.NewArray();
+        foreach (var tool in Tools)
+        {
+            var t = JsonValue.NewObject();
+            t.Set("name", JsonValue.String(tool.Name));
+            t.Set("tags", JsonStringArray(tool.Tags));
+            t.Set("enabled", JsonValue.Bool(tool.Enabled));
+            t.Set("permission", JsonValue.String(PermissionName(tool.Permission)));
+            list.Add(t);
+        }
+        doc.Set("tools", list);
+        try File.WriteAllText(Path, doc.ToIndentedString(2));
+    }
+
+    // The tools Claude gets in the mode `tags`: the enabled ones that have one of the tags; all enabled ones when
+    // `tags` is empty. The order stays the same (it is part of the cached prompt).
+    List<ToolInfo> Select(List<string> tags)
+    {
+        var result = List<ToolInfo>.Create();
+        foreach (var tool in Tools)
+        {
+            if (!tool.Enabled)
+                continue;
+            bool match = tags.Count() == 0;
+            foreach (var tag in tags)
+            {
+                if (tool.Tags.Contains(tag))
+                    match = true;
+            }
+            if (match)
+                result.Add(tool);
+        }
+        return result;
+    }
+
+    // All tags of all tools, sorted.
+    List<string> AllTags()
+    {
+        var result = List<string>.Create();
+        foreach (var tool in Tools)
+        {
+            foreach (var tag in tool.Tags)
+            {
+                if (!result.Contains(tag))
+                    result.Add(tag);
+            }
+        }
+        result.Sort();
+        return result;
+    }
+}
+
+string PermissionName(Permission p)
+{
+    switch (p)
+    {
+        case Permission.Free: return "free";
+        case Permission.ConfirmAll: return "confirm_all";
+        default: return "confirm_delete";
+    }
+}
+
+string PermissionLabel(Permission p)
+{
+    switch (p)
+    {
+        case Permission.Free: return "ohne Rückfrage";
+        case Permission.ConfirmAll: return "immer nachfragen";
+        default: return "vor dem Löschen fragen";
+    }
+}
+
+Optional<Permission> PermissionOf(StringSlice name)
+{
+    if (name == "free")
+        return Permission.Free;
+    if (name == "confirm_all")
+        return Permission.ConfirmAll;
+    if (name == "confirm_delete")
+        return Permission.ConfirmDelete;
+    return null;
+}
+
+// The tool as Claude's API wants it: name, description, input_schema.
+JsonValue ToolApiJson(ToolInfo tool)
+{
+    var o = JsonValue.NewObject();
+    o.Set("name", JsonValue.String(tool.Name));
+    o.Set("description", JsonValue.String(tool.Description));
+    o.Set("input_schema", Json.Parse(tool.Schema) is JsonValue schema ? schema : JsonValue.NewObject());
+    return o;
+}
+
+// Whether the call has to be confirmed by the user before it runs.
+bool NeedsConfirmation(ToolInfo tool, JsonValue input)
+{
+    switch (tool.Permission)
+    {
+        case Permission.Free:
+            return false;
+        case Permission.ConfirmAll:
+            return true;
+        default:
+            return (JsonStr(input, "action") ?? "") == "delete";
+    }
+}
+
+// A sentence for the confirmation card: what the call would do.
+string DescribeCall(ref Store store, ToolCall call)
+{
+    if (call.Name == "notes")
+        return DescribeNotesCall(ref store, call.Input);
+    if (call.Name == "reminders")
+        return DescribeRemindersCall(ref store, call.Input);
+    return call.Name + " " + call.Input.ToString();
+}
+
+// Runs a tool call on the store. Unknown tools and invalid input are errors for Claude to read, not panics.
+ToolOutcome RunTool(ref Store store, ToolCall call, DateTime now)
+{
+    if (!call.Input.IsObject())
+        return ToolOutcome { IsError = true, Text = "Die Eingabe muss ein JSON-Objekt sein." };
+    if (call.Name == "notes")
+        return RunNotes(ref store, call.Input, now);
+    if (call.Name == "reminders")
+        return RunReminders(ref store, call.Input, now);
+    return ToolOutcome { IsError = true, Text = "Unbekanntes Tool: " + call.Name };
+}
+
+test "Toolbox.Select by tags"
+{
+    var box = Toolbox.Builtin();
+    Assert.Equal(2, box.Select(List<string>.Create()).Count());
+    Assert.Equal(1, box.Select(["zeit"]).Count());
+    Assert.Equal("reminders", box.Select(["zeit"])[0].Name);
+    Assert.Equal(0, box.Select(["gibtsnicht"]).Count());
+    var notes = box.Tools[box.Index("notes")];
+    notes.Enabled = false;
+    box.Tools[box.Index("notes")] = notes;
+    Assert.Equal(1, box.Select(List<string>.Create()).Count());
+    Assert.True(box.AllTags().Contains("notizen"));
+}
+
+test "every built-in schema is valid JSON"
+{
+    foreach (var tool in Toolbox.Builtin().Tools)
+    {
+        var api = ToolApiJson(tool);
+        Assert.Equal("object", api["input_schema"]["type"].AsString());
+    }
+}

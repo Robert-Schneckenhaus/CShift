@@ -1,0 +1,16 @@
+// The HTTP part of the operating system layer on WebAssembly (see stdlib/os/posix/http.cshift): there is no HTTP client
+// yet, so System.Net.Http reports HttpError.NotSupported.
+
+namespace System.Net;
+
+using System;
+
+struct _Http
+{
+    static bool Supported() { return false; }
+
+    static _HttpResult Send(string method, string url, HttpUrl parts, string headers, string body, int timeout)
+    {
+        return _HttpResult { Code = 6, Message = "there is no HTTP client on this platform" };
+    }
+}

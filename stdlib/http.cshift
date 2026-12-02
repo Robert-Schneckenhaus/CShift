@@ -1,0 +1,335 @@
+// HTTP and HTTPS requests: Http.Send with an HttpRequest gives an HttpResponse. The operating system's part is _Http,
+// with one version per layer: stdlib/os/windows/http.cshift (WinHTTP), stdlib/os/posix/http.cshift (libcurl, loaded
+// when the first request is sent), and the ones of WebAssembly (stdlib/os/wasi/http.cshift) and AmigaOS
+// (stdlib/amiga/http.cshift), which have none. Encryption (TLS), proxies and the certificates of the system are the
+// operating system's: the program needs no library of its own for them.
+
+namespace System.Net;
+
+using System;
+
+//! HTTP and HTTPS requests: [Http.Send] sends an [HttpRequest] and waits for the [HttpResponse]. Windows (WinHTTP),
+//! Linux (libcurl, loaded when the first request is sent: `libcurl4`, present on most systems); on WebAssembly,
+//! AmigaOS and macOS every request is [HttpError.NotSupported] for now.
+
+/// The errors of HTTP requests ([Http.Send]). A response with an error status (404, 500, ...) is not an error: it is
+/// an [HttpResponse] whose [HttpResponse.IsSuccess] is false.
+error HttpError
+{
+    /// The URL is not of the form `http://host[:port]/path` or `https://host[:port]/path`.
+    InvalidUrl = 1,
+    /// The name of the host is unknown (or there is no network).
+    CannotResolve = 2,
+    /// The server cannot be reached, or the encrypted connection (TLS) could not be made: a certificate that is not
+    /// trusted, for example.
+    CannotConnect = 3,
+    /// The server did not answer in time ([HttpRequest.TimeoutMilliseconds]).
+    Timeout = 4,
+    /// Sending the request or receiving the response failed.
+    Failed = 5,
+    /// The platform has no HTTP client yet: WebAssembly, AmigaOS, macOS; or libcurl is missing (Linux).
+    NotSupported = 6
+}
+
+/// A request: the method, the URL, the headers and the body.
+///
+/// ```
+/// var request = HttpRequest.Create("POST", "https://example.com/api");
+/// request.SetHeader("Content-Type", "application/json");
+/// request.Body = "{\"hello\": 1}";
+/// var response = try Http.Send(request);
+/// ```
+///
+/// A request is a value; its headers are a [List] of `"Name: value"` lines, so copies share them (like every list).
+/// It can be passed to a `thread` function (the thread gets its own copy), which keeps a window responsive while a
+/// request waits for its answer.
+struct HttpRequest
+{
+    /// `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, ... (`GET` when empty).
+    string Method;
+    /// `http://` or `https://`, the host, an optional port, the path and the query.
+    string Url;
+    /// The lines `Name: value` of the headers.
+    List<string> Headers;
+    /// The body (UTF-8); empty for none.
+    string Body;
+    /// How long the request may take in all, in milliseconds (0: 60 seconds).
+    int TimeoutMilliseconds;
+
+    /// A request with `method` to `url`, without headers or body.
+    static HttpRequest Create(string method, string url)
+    {
+        return HttpRequest { Method = method, Url = url, Headers = List<string>.Create() };
+    }
+
+    /// Adds a header, or replaces the one of the same name (the case of the name does not matter).
+    /// @panics when the name or the value contains a line break.
+    void SetHeader(StringSlice name, StringSlice value)
+    {
+        if (name.Contains('\n') || name.Contains('\r') || value.Contains('\n') || value.Contains('\r'))
+            Environment.Panic("HttpRequest.SetHeader: a header may not contain a line break");
+        if (!Headers.IsCreated())
+            Headers = List<string>.Create();
+        string prefix = name.ToString().ToLower() + ":";
+        for (var i = 0; i < Headers.Count(); i += 1)
+        {
+            if (Headers[i].ToLower().StartsWith(prefix))
+            {
+                Headers[i] = name + ": " + value;
+                return;
+            }
+        }
+        Headers.Add(name + ": " + value);
+    }
+}
+
+/// The answer of a server: its status, headers and body.
+struct HttpResponse
+{
+    /// The status code: 200 OK, 404 Not Found, ...
+    int Status;
+    /// The headers as the server sent them, one `Name: value` per line (`\r\n`); the status line comes first.
+    string RawHeaders;
+    /// The body, as UTF-8 text.
+    string Body;
+
+    /// Whether the status is 2xx.
+    bool IsSuccess() { return Status >= 200 && Status <= 299; }
+
+    /// The value of the header `name` (the case of the name does not matter); the last one if the server sent it
+    /// several times (after a redirect, the headers of every response are there).
+    Optional<string> Header(StringSlice name)
+    {
+        Optional<string> found = null;
+        string prefix = name.ToString().ToLower() + ":";
+        foreach (var line in RawHeaders.Split('\n'))
+        {
+            var text = line.Trim();
+            if (text.ToString().ToLower().StartsWith(prefix))
+                found = text[prefix.Length..].Trim().ToString();
+        }
+        return found;
+    }
+}
+
+/// The parts of an http or https URL ([Http.ParseUrl]).
+struct HttpUrl
+{
+    /// Whether it is https.
+    bool Secure;
+    /// The name or address of the host (without brackets for an IPv6 address).
+    string Host;
+    /// The port: the one in the URL, else 443 for https and 80 for http.
+    int Port;
+    /// The path with the query (`/a/b?c=d`), at least `/`. A fragment (`#...`) is not part of it.
+    string Path;
+}
+
+/// Sends HTTP requests.
+///
+/// ```
+/// using System;
+/// using System.Net;
+///
+/// var response = try Http.Get("https://example.com/");
+/// if (response.IsSuccess())
+///     Console.WriteLine(response.Body);
+/// ```
+///
+/// A request waits until the response has arrived (or the time is over): in a program with a window, send it from a
+/// `thread` function and look whether the thread is done in the frames (`Thread<T>.IsCompleted`).
+struct Http
+{
+    /// Whether this platform can send requests (Windows; Linux with libcurl).
+    static bool Supported() { return _Http.Supported(); }
+
+    /// Sends `request` and waits for the response. Redirects (301, 302, 303, 307, 308) are followed; a body that the
+    /// server compressed (gzip, deflate) is given decompressed.
+    /// @error HttpError.InvalidUrl the URL is not an http or https URL.
+    /// @error HttpError.CannotResolve the host is unknown.
+    /// @error HttpError.CannotConnect the server cannot be reached, or the TLS connection failed.
+    /// @error HttpError.Timeout the time of the request is over.
+    /// @error HttpError.Failed sending or receiving failed.
+    /// @error HttpError.NotSupported this platform has no HTTP client.
+    static HttpError<HttpResponse> Send(HttpRequest request)
+    {
+        if (ParseUrl(request.Url) is not HttpUrl url)
+            return error("not an http or https URL: '" + request.Url + "'", HttpError.InvalidUrl);
+        if (!_Http.Supported())
+            return error("there is no HTTP client on this platform", HttpError.NotSupported);
+        string method = request.Method.Length == 0 ? "GET" : request.Method.ToUpper();
+        var headers = StringBuilder.Create();
+        foreach (var line in request.Headers)
+        {
+            headers.Append(line);
+            headers.Append("\r\n");
+        }
+        int timeout = request.TimeoutMilliseconds > 0 ? request.TimeoutMilliseconds : 60000;
+        var result = _Http.Send(method, request.Url, url, headers.ToString(), request.Body, timeout);
+        switch (result.Code)
+        {
+            case 0:
+                return HttpResponse { Status = result.Status, RawHeaders = result.Headers, Body = result.Body };
+            case 2:
+                return error("cannot resolve the host of " + request.Url + ": " + result.Message, HttpError.CannotResolve);
+            case 3:
+                return error("cannot connect to " + request.Url + ": " + result.Message, HttpError.CannotConnect);
+            case 4:
+                return error("no answer in time from " + request.Url + ": " + result.Message, HttpError.Timeout);
+            case 6:
+                return error(result.Message, HttpError.NotSupported);
+            default:
+                return error("the request to " + request.Url + " failed: " + result.Message, HttpError.Failed);
+        }
+    }
+
+    /// A `GET` request to `url`.
+    static HttpError<HttpResponse> Get(string url)
+    {
+        return Send(HttpRequest.Create("GET", url));
+    }
+
+    /// A `POST` request to `url` with `body` of the type `contentType` (`application/json`, `text/plain`, ...).
+    static HttpError<HttpResponse> Post(string url, string contentType, string body)
+    {
+        var request = HttpRequest.Create("POST", url);
+        request.SetHeader("Content-Type", contentType);
+        request.Body = body;
+        return Send(request);
+    }
+
+    /// The parts of an http or https URL, or null if it is not one (another scheme, no host, a port that is not a
+    /// number in 1..65535, a space or a line break in it).
+    static Optional<HttpUrl> ParseUrl(StringSlice url)
+    {
+        bool secure;
+        int start;
+        string lower = url.ToString().ToLower();
+        if (lower.StartsWith("https://"))
+        {
+            secure = true;
+            start = 8;
+        }
+        else if (lower.StartsWith("http://"))
+        {
+            secure = false;
+            start = 7;
+        }
+        else
+        {
+            return null;
+        }
+        for (var i = 0; i < url.Length; i += 1)
+        {
+            char c = url[i];
+            if (c == ' ' || c == '\n' || c == '\r' || c == '\t')
+                return null;
+        }
+        var rest = url[start..];
+        int fragment = rest.IndexOf('#');
+        if (fragment >= 0)
+            rest = rest[..fragment];
+        int slash = rest.IndexOf('/');
+        int query = rest.IndexOf('?');
+        int end = slash;
+        if (query >= 0 && (end < 0 || query < end))
+            end = query;
+        var authority = end >= 0 ? rest[..end] : rest;
+        string path = end >= 0 ? rest[end..].ToString() : "/";
+        if (path.StartsWith("?"))
+            path = "/" + path;
+        if (authority.IndexOf('@') >= 0)
+            authority = authority[(authority.LastIndexOf('@') + 1)..];
+        int port = secure ? 443 : 80;
+        string host;
+        if (authority.StartsWith("["))
+        {
+            int close = authority.IndexOf(']');
+            if (close < 0)
+                return null;
+            host = authority[1..close].ToString();
+            var after = authority[(close + 1)..];
+            if (after.Length > 0)
+            {
+                if (!after.StartsWith(":"))
+                    return null;
+                if (_HttpPort(after[1..]) is not int p)
+                    return null;
+                port = p;
+            }
+        }
+        else
+        {
+            int colon = authority.IndexOf(':');
+            if (colon >= 0)
+            {
+                if (_HttpPort(authority[(colon + 1)..]) is not int p)
+                    return null;
+                port = p;
+                host = authority[..colon].ToString();
+            }
+            else
+            {
+                host = authority.ToString();
+            }
+        }
+        if (host.Length == 0)
+            return null;
+        return HttpUrl { Secure = secure, Host = host, Port = port, Path = path };
+    }
+
+    /// `text` for a URL: letters, digits and `-._~` stay, every other byte becomes `%XX` (a query value, a part of
+    /// a path).
+    static string Escape(StringSlice text)
+    {
+        var sb = StringBuilder.Create();
+        string hex = "0123456789ABCDEF";
+        var bytes = text.ToString().AsBytes();
+        for (var i = 0; i < bytes.Length; i += 1)
+        {
+            uint8 b = bytes[i];
+            char c = (char)b;
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+                c == '_' || c == '~')
+            {
+                sb.Append(c);
+            }
+            else
+            {
+                sb.Append('%');
+                sb.Append(hex[(int)(b >> 4)]);
+                sb.Append(hex[(int)(b & 15)]);
+            }
+        }
+        return sb.ToString();
+    }
+}
+
+// a port of a URL: digits, 1..65535
+Optional<int> _HttpPort(StringSlice text)
+{
+    if (text.Length == 0 || text.Length > 5)
+        return null;
+    int port = 0;
+    for (var i = 0; i < text.Length; i += 1)
+    {
+        char c = text[i];
+        if (c < '0' || c > '9')
+            return null;
+        port = port * 10 + (int)(c - '0');
+    }
+    if (port < 1 || port > 65535)
+        return null;
+    return port;
+}
+
+// What the operating system's part gives back: Code 0 (a response), 2 (cannot resolve), 3 (cannot connect),
+// 4 (timeout), 5 (failed), 6 (not supported), with a Message for the errors.
+struct _HttpResult
+{
+    int Code;
+    string Message;
+    int Status;
+    string Headers;
+    string Body;
+}

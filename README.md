@@ -163,7 +163,8 @@ A project is described by a `cshift.json` (sources, output, libraries, per-platf
 imports the header as a namespace ([docs/ffi.md](docs/ffi.md)). Two complete examples with C libraries and VS Code
 tasks: [demo-minifb/](demo-minifb/) (a MiniFB window), [demo-opengl/](demo-opengl/) (OpenGL 3.3 with GLFW) and
 [demo-snake/](demo-snake/) (a game with GLFW and `glDrawPixels`). The last two also run in the browser
-([docs/wasm.md](docs/wasm.md#games-in-the-browser)).
+([docs/wasm.md](docs/wasm.md#games-in-the-browser)). A larger application: [cockpit/](cockpit/README.md), the Claude
+Cockpit, a personal organizer with Claude as its assistant (System.Ui, System.Net.Http, threads; in German).
 
 CShift also runs on the **Amiga**: `--target m68k-amigaos` builds an AmigaOS executable with CShift's own 68000
 backend, AmigaOS libraries are imported from the NDK's SFD files (`using Gfx from "graphics_lib.sfd";`)

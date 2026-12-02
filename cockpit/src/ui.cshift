@@ -1,0 +1,993 @@
+// The window of the cockpit (System.Ui): the navigation on the left (Heute, Notizen, Erinnerungen, Tools, Protokoll,
+// Einstellungen), the view in the middle, the assistant on the right. Everything the user does goes through the same
+// tools as Claude's calls (Execute), so it is logged the same way.
+
+using System;
+using System.Audio;
+using System.Image;
+using System.Ui;
+
+enum View : uint8
+{
+    Today,
+    Notes,
+    Reminders,
+    Tools,
+    Log,
+    Settings,
+}
+
+// What only the window needs: the view, the text boxes, the sound.
+struct UiState
+{
+    View View;
+    string Question;          // the text box of the assistant
+    int ShownLines;           // lines of the conversation in the last frame (to scroll down when new ones come)
+    string Quick;             // "Schnell notieren" on the start page
+    // notes
+    string NoteSearch;
+    int EditId;               // the note in the editor; 0: a new one, -1: none
+    string EditTitle;
+    string EditTags;
+    string EditText;
+    bool ConfirmDeleteNote;
+    // reminders
+    string NewText;
+    string NewTime;
+    int NewRepeat;
+    bool ShowDone;
+    string ReminderError;
+    List<string> RepeatNames;
+    // tools
+    List<string> ToolTags;    // the text boxes of the tags, per tool
+    string ModeText;
+    List<string> PermissionNames;
+    // settings
+    bool EditKey;
+    string KeyText;
+    string MaxTokensText;
+    int EffortIndex;
+    List<string> Efforts;
+    string SettingsNote;
+    int Height;               // the height of the window (pixels at scale 1)
+    // the theme
+    bool ThemeApplied;        // a theme was set (the first frame sets one)
+    bool AppliedDark;         // the dark one is set
+    bool FrameDirty;          // the frame of the window has to follow (Window.SetDarkFrame)
+    Optional<bool> SystemDark;
+    DateTime NextSystemLook;
+    List<string> ThemeNames;
+    // sound
+    AudioOutput Sound;
+    bool SoundOpen;
+    DateTime SoundUntil;
+}
+
+UiState CreateUiState(ref App app)
+{
+    var s = UiState {
+        View = View.Today,
+        Question = "",
+        Quick = "",
+        NoteSearch = "",
+        EditId = -1,
+        EditTitle = "",
+        EditTags = "",
+        EditText = "",
+        NewText = "",
+        NewTime = "",
+        ReminderError = "",
+        RepeatNames = ["einmalig", "täglich", "werktags", "wöchentlich", "monatlich", "jährlich"],
+        ToolTags = List<string>.Create(),
+        ModeText = TagsText(app.Settings.Mode),
+        PermissionNames = ["ohne Rückfrage", "vor dem Löschen fragen", "immer nachfragen"],
+        KeyText = "",
+        MaxTokensText = app.Settings.MaxTokens.ToString(),
+        Efforts = ["low", "medium", "high", "xhigh", "max"],
+        SettingsNote = "",
+        ThemeNames = ["Automatisch (wie Windows)", "Hell", "Dunkel"],
+        NextSystemLook = DateTime.Now(),
+    };
+    s.EffortIndex = Math.Max(0, s.Efforts.IndexOf(app.Settings.Effort));
+    foreach (var tool in app.Toolbox.Tools)
+        s.ToolTags.Add(TagsText(tool.Tags));
+    return s;
+}
+
+// A short chime of three tones (in the buffer of the output at once; closed again after two seconds).
+void Chime(ref UiState s)
+{
+    if (s.SoundOpen)
+        return;
+    if (AudioOutput.Open(22050, 1, 1500) is not AudioOutput output)
+        return;
+    int rate = 22050;
+    double[] tones = [880.0, 1175.0, 1568.0];
+    var samples = new int16[rate];      // one second
+    for (var i = 0; i < samples.Length; i += 1)
+    {
+        int part = i / (rate / 3);
+        if (part > 2)
+            part = 2;
+        double t = (double)(i - part * (rate / 3)) / (double)rate;
+        double envelope = Math.Max(0.0, 1.0 - t * 4.0);
+        samples[i] = (int16)(9000.0 * envelope * Math.Sin(2.0 * Math.PI * tones[part] * (double)i / (double)rate));
+    }
+    output.Write(samples);
+    s.Sound = output;
+    s.SoundOpen = true;
+    s.SoundUntil = DateTime.Now().AddSeconds(2.0);
+}
+
+void TendSound(ref UiState s)
+{
+    if (s.SoundOpen && DateTime.Now().CompareTo(s.SoundUntil) > 0)
+    {
+        s.Sound.Close();
+        s.SoundOpen = false;
+    }
+}
+
+// A labeled text box: the label in a column of a fixed width, the box takes the rest of the row.
+bool Field(Ui ui, string label, string id, ref string text, int width)
+{
+    bool changed;
+    using (ui.Row())
+    {
+        using (ui.Column(width))
+            ui.Label(label);
+        changed = ui.TextBox(id, ref text);
+    }
+    return changed;
+}
+
+bool Choice(Ui ui, string label, string id, ref int selected, List<string> items, int width)
+{
+    bool changed;
+    using (ui.Row())
+    {
+        using (ui.Column(width))
+            ui.Label(label);
+        changed = ui.ComboBox(id, ref selected, items);
+    }
+    return changed;
+}
+
+// Sets the theme that applies now: the user's choice, or the system's (looked at every two seconds).
+void TendTheme(Ui ui, ref App app, ref UiState s)
+{
+    var now = DateTime.Now();
+    if (app.Settings.Theme == ThemeMode.Auto && now.CompareTo(s.NextSystemLook) >= 0)
+    {
+        s.SystemDark = Window.SystemPrefersDark();
+        s.NextSystemLook = now.AddSeconds(2.0);
+    }
+    bool dark = WantsDark(app.Settings.Theme, s.SystemDark);
+    if (s.ThemeApplied && dark == s.AppliedDark)
+        return;
+    ui.SetTheme(dark ? CockpitDark() : CockpitLight());
+    s.AppliedDark = dark;
+    s.ThemeApplied = true;
+    s.FrameDirty = true;
+}
+
+// The user chose a theme: it applies from the next frame on and is saved at once.
+void ChooseTheme(Ui ui, ref App app, ref UiState s, ThemeMode mode)
+{
+    app.Settings.Theme = mode;
+    s.NextSystemLook = DateTime.Now();
+    if (app.Settings.Save() is error e)
+        app.Status = "settings.json: " + e.Message;
+    ui.RequestFrame(0);
+}
+
+// Light and dark in turn (the button of the navigation, Ctrl+D).
+void ToggleTheme(Ui ui, ref App app, ref UiState s)
+{
+    ChooseTheme(ui, ref app, ref s, s.AppliedDark ? ThemeMode.Light : ThemeMode.Dark);
+}
+
+void NavItem(Ui ui, ref UiState s, string label, View view)
+{
+    if (ui.ListItem(label, s.View == view))
+        s.View = view;
+}
+
+void DrawNavigation(Ui ui, ref App app, ref UiState s)
+{
+    ui.Label("Claude Cockpit");
+    ui.Note(WeekdayLong(DateTime.Now().DayOfWeek()) + ", " + DateTime.Now().ToString("dd.MM.yyyy HH:mm"));
+    ui.Separator();
+    NavItem(ui, ref s, "Heute", View.Today);
+    NavItem(ui, ref s, $"Notizen ({app.Store.Notes.Count()})", View.Notes);
+    int open = 0;
+    foreach (var r in app.Store.Reminders)
+    {
+        if (!r.Done)
+            open += 1;
+    }
+    NavItem(ui, ref s, $"Erinnerungen ({open})", View.Reminders);
+    NavItem(ui, ref s, $"Tools ({app.Toolbox.Tools.Count()})", View.Tools);
+    NavItem(ui, ref s, "Protokoll", View.Log);
+    NavItem(ui, ref s, "Einstellungen", View.Settings);
+    ui.Separator();
+    if (app.Settings.UsesClaudeCode())
+        ui.Note("Claude: Abo (Claude Code)");
+    else if (app.Settings.EffectiveApiKey().Length == 0)
+        ui.Note("Kein API-Schlüssel");
+    ui.Note(app.Settings.PhoneEnabled() ? "Handy: " + app.Settings.NtfyTopic : "Handy: nicht eingerichtet");
+    if (app.Settings.Mode.Count() > 0)
+        ui.Note("Modus: " + TagsText(app.Settings.Mode));
+    DrawStatus(ui, ref app);
+    ui.Separator();
+    if (ui.Button(s.AppliedDark ? "Helles Design" : "Dunkles Design"))
+        ToggleTheme(ui, ref app, ref s);
+    ui.Tooltip("Umschalten mit Strg+D. Automatisch wie Windows: unter Einstellungen.");
+}
+
+void DrawToday(Ui ui, ref App app, ref UiState s)
+{
+    var now = DateTime.Now();
+    ui.Label(Greeting(now));
+    using (ui.Row())
+    {
+        ui.TextBox("quick", ref s.Quick);
+        if ((ui.Button("Notieren") || ui.Submitted("quick")) && s.Quick.Trim().Length > 0)
+        {
+            var input = JsonValue.NewObject();
+            input.Set("action", JsonValue.String("create"));
+            input.Set("text", JsonValue.String(s.Quick.Trim().ToString()));
+            Execute(ref app, "Fenster", ToolCall { Name = "notes", Input = input });
+            s.Quick = "";
+            ui.SetFocus("quick");
+        }
+    }
+    ui.Note("Enter legt eine Notiz an. Alles andere: an den Assistenten rechts.");
+
+    var upcoming = UpcomingReminders(ref app.Store, false);
+    using (ui.Panel("Abgelaufen"))
+    {
+        int count = 0;
+        foreach (var r in upcoming)
+        {
+            if (r.Fired)
+            {
+                ReminderRow(ui, ref app, r, now);
+                count += 1;
+            }
+        }
+        if (count == 0)
+            ui.Note("Nichts offen.");
+    }
+    using (ui.Panel("Heute und die nächsten 7 Tage"))
+    {
+        int count = 0;
+        var limit = now.Date().AddDays(8.0);
+        foreach (var r in upcoming)
+        {
+            if (!r.Fired && r.Due.CompareTo(limit) < 0)
+            {
+                ReminderRow(ui, ref app, r, now);
+                count += 1;
+            }
+        }
+        if (count == 0)
+            ui.Note("Keine Erinnerungen.");
+    }
+    using (ui.Panel("Zuletzt geänderte Notizen"))
+    {
+        var notes = SearchNotes(ref app.Store, "");
+        if (notes.Count() == 0)
+            ui.Note("Noch keine Notizen.");
+        for (var i = 0; i < notes.Count() && i < 6; i += 1)
+        {
+            using (ui.Id(notes[i].Id))
+            {
+                if (ui.ListItem(notes[i].Title + "  –  " + Shorten(notes[i].Text, 60), false))
+                {
+                    OpenNote(ref s, notes[i]);
+                    s.View = View.Notes;
+                }
+            }
+        }
+    }
+}
+
+string Greeting(DateTime now)
+{
+    int h = now.Hour();
+    if (h < 5)
+        return "Gute Nacht.";
+    if (h < 11)
+        return "Guten Morgen!";
+    if (h < 18)
+        return "Hallo!";
+    return "Guten Abend!";
+}
+
+// A reminder with its buttons: done, later, delete.
+void ReminderRow(Ui ui, ref App app, Reminder r, DateTime now)
+{
+    using (ui.Id(r.Id))
+    {
+        using (ui.Row())
+        {
+            string repeat = r.Repeat == Repeat.None ? "" : "  (" + RepeatLabel(r.Repeat) + ")";
+            string state = r.Done ? "  ✓" : r.Fired ? "  – abgelaufen" : "";
+            ui.Label(TimeShort(r.Due, now));
+            using (ui.Column(0))
+                ui.Text(r.Text + repeat + state);
+            if (!r.Done && ui.Button("Erledigt"))
+                ReminderAction(ref app, r.Id, "done", 0);
+            ui.Tooltip(r.Repeat == Repeat.None ? "Abhaken" : "Abhaken: kommt zum nächsten Termin wieder");
+            if (!r.Done && ui.Button("+10 Min"))
+                ReminderAction(ref app, r.Id, "snooze", 10);
+            if (ui.Button("Löschen"))
+                ReminderAction(ref app, r.Id, "delete", 0);
+        }
+    }
+}
+
+void ReminderAction(ref App app, int id, string action, int minutes)
+{
+    var input = JsonValue.NewObject();
+    input.Set("action", JsonValue.String(action));
+    input.Set("id", JsonValue.Number(id));
+    if (minutes > 0)
+        input.Set("minutes", JsonValue.Number(minutes));
+    Execute(ref app, "Fenster", ToolCall { Name = "reminders", Input = input });
+}
+
+// Notes are edited in a text box of one line (System.Ui has no text area yet): a paragraph is "¶".
+const string Paragraph = " ¶ ";
+
+void OpenNote(ref UiState s, Note n)
+{
+    s.EditId = n.Id;
+    s.EditTitle = n.Title;
+    s.EditTags = TagsText(n.Tags);
+    s.EditText = n.Text.Replace("\n", Paragraph);
+    s.ConfirmDeleteNote = false;
+}
+
+void DrawNotes(Ui ui, ref App app, ref UiState s)
+{
+    using (ui.Row())
+    {
+        using (ui.Column(300))
+        {
+            using (ui.Row())
+            {
+                ui.TextBox("search", ref s.NoteSearch);
+                if (ui.Button("Neu"))
+                {
+                    s.EditId = 0;
+                    s.EditTitle = "";
+                    s.EditTags = "";
+                    s.EditText = "";
+                    ui.SetFocus("title");
+                }
+            }
+            ui.Note(s.NoteSearch.Length > 0 ? "Suche in Titel, Text und Tags" : "Suchen: oben eintippen");
+            using (ui.Scroll("notes", 0))
+            {
+                foreach (var n in SearchNotes(ref app.Store, s.NoteSearch.Trim()))
+                {
+                    using (ui.Id(n.Id))
+                    {
+                        if (ui.ListItem(n.Title, s.EditId == n.Id))
+                            OpenNote(ref s, n);
+                        ui.Tooltip(Shorten(n.Text, 120));
+                    }
+                }
+            }
+        }
+        using (ui.Column(0))
+        {
+            if (s.EditId < 0)
+            {
+                ui.Note("Links eine Notiz wählen oder mit \"Neu\" anlegen.");
+                return;
+            }
+            int index = app.Store.NoteIndex(s.EditId);
+            if (s.EditId > 0 && index < 0)
+            {
+                s.EditId = -1; // deleted meanwhile (by Claude)
+                return;
+            }
+            Field(ui, "Titel", "title", ref s.EditTitle, 60);
+            Field(ui, "Tags", "tags", ref s.EditTags, 60);
+            Field(ui, "Text", "text", ref s.EditText, 60);
+            ui.Note("Ein Absatz ist \"¶\". Tags mit Komma trennen.");
+            using (ui.Row())
+            {
+                if (ui.Button(s.EditId == 0 ? "Anlegen" : "Speichern") || ui.Submitted("text") || ui.Submitted("title"))
+                    SaveNote(ref app, ref s);
+                if (s.EditId > 0 && ui.Button("Löschen"))
+                    s.ConfirmDeleteNote = true;
+            }
+            if (index >= 0)
+            {
+                var n = app.Store.Notes[index];
+                ui.Separator();
+                ui.Note("Angelegt " + n.Created.ToString("dd.MM.yyyy HH:mm") + ", geändert " + n.Updated.ToString("dd.MM.yyyy HH:mm"));
+                using (ui.Scroll("note-text", 0))
+                    ui.Text(n.Text);
+            }
+            if (s.ConfirmDeleteNote)
+            {
+                using (ui.Modal("delete-note", "Notiz löschen?"))
+                {
+                    ui.Text("\"" + s.EditTitle + "\" wird gelöscht.");
+                    using (ui.Row())
+                    {
+                        if (ui.Button("Löschen"))
+                        {
+                            var input = JsonValue.NewObject();
+                            input.Set("action", JsonValue.String("delete"));
+                            input.Set("id", JsonValue.Number(s.EditId));
+                            Execute(ref app, "Fenster", ToolCall { Name = "notes", Input = input });
+                            s.EditId = -1;
+                            s.ConfirmDeleteNote = false;
+                        }
+                        if (ui.Button("Abbrechen") || ui.Input().Pressed(Key.Escape))
+                            s.ConfirmDeleteNote = false;
+                    }
+                }
+            }
+        }
+    }
+}
+
+void SaveNote(ref App app, ref UiState s)
+{
+    var input = JsonValue.NewObject();
+    input.Set("action", JsonValue.String(s.EditId == 0 ? "create" : "update"));
+    if (s.EditId > 0)
+        input.Set("id", JsonValue.Number(s.EditId));
+    input.Set("title", JsonValue.String(s.EditTitle.Trim().ToString()));
+    input.Set("text", JsonValue.String(s.EditText.Replace(Paragraph, "\n").Replace("¶", "\n")));
+    input.Set("tags", JsonStringArray(ParseTags(s.EditTags)));
+    var outcome = Execute(ref app, "Fenster", ToolCall { Name = "notes", Input = input });
+    if (!outcome.IsError && s.EditId == 0 && app.Store.Notes.Count() > 0)
+        OpenNote(ref s, app.Store.Notes[app.Store.Notes.Count() - 1]);
+    else if (!outcome.IsError)
+        OpenNote(ref s, app.Store.Notes[app.Store.NoteIndex(s.EditId)]);
+}
+
+void DrawReminders(Ui ui, ref App app, ref UiState s)
+{
+    var now = DateTime.Now();
+    using (ui.Panel("Neue Erinnerung"))
+    {
+        Field(ui, "Woran?", "r-text", ref s.NewText, 120);
+        Field(ui, "Wann?", "r-time", ref s.NewTime, 120);
+        Choice(ui, "Wiederholung", "r-repeat", ref s.NewRepeat, s.RepeatNames, 120);
+        ui.Note("Zeit z. B. \"14:30\", \"morgen 9\", \"24.12.2026 18:00\" oder \"2026-12-24T18:00\".");
+        using (ui.Row())
+        {
+            if (ui.Button("Anlegen") || ui.Submitted("r-time") || ui.Submitted("r-text"))
+            {
+                if (s.NewText.Trim().Length == 0)
+                    s.ReminderError = "Bitte eintragen, woran erinnert werden soll.";
+                else if (ParseTime(s.NewTime, now) is not DateTime due)
+                    s.ReminderError = "Die Zeit verstehe ich nicht: \"" + s.NewTime + "\"";
+                else
+                {
+                    var input = JsonValue.NewObject();
+                    input.Set("action", JsonValue.String("create"));
+                    input.Set("text", JsonValue.String(s.NewText.Trim().ToString()));
+                    input.Set("due", JsonValue.String(TimeText(due)));
+                    input.Set("repeat", JsonValue.String(RepeatName((Repeat)(uint8)s.NewRepeat)));
+                    var outcome = Execute(ref app, "Fenster", ToolCall { Name = "reminders", Input = input });
+                    s.ReminderError = outcome.IsError ? outcome.Text : "";
+                    if (!outcome.IsError)
+                    {
+                        s.NewText = "";
+                        s.NewTime = "";
+                        s.NewRepeat = 0;
+                    }
+                }
+            }
+            if (s.ReminderError.Length > 0)
+                ui.Note(s.ReminderError);
+        }
+    }
+    ui.Checkbox("Erledigte zeigen", ref s.ShowDone);
+    using (ui.Scroll("reminders", 0))
+    {
+        var list = UpcomingReminders(ref app.Store, s.ShowDone);
+        if (list.Count() == 0)
+            ui.Note("Keine Erinnerungen.");
+        foreach (var r in list)
+            ReminderRow(ui, ref app, r, now);
+    }
+}
+
+void DrawTools(Ui ui, ref App app, ref UiState s)
+{
+    using (ui.Panel("Modus"))
+    {
+        ui.Text("Claude bekommt die eingeschalteten Tools, die einen der Modus-Tags haben; ohne Modus alle. " +
+                "Vorhandene Tags: " + TagsText(app.Toolbox.AllTags()));
+        using (ui.Row())
+        {
+            ui.TextBox("mode", ref s.ModeText);
+            if (ui.Button("Übernehmen") || ui.Submitted("mode"))
+            {
+                app.Settings.Mode = ParseTags(s.ModeText);
+                s.ModeText = TagsText(app.Settings.Mode);
+                app.Settings.Save();
+                NewConversation(ref app);
+                Say(ref app, "Info", app.Settings.Mode.Count() == 0 ? "Modus: alle Tools." : "Modus: " + TagsText(app.Settings.Mode) + ".");
+            }
+        }
+        ui.Note("Gilt ab dem nächsten Gespräch.");
+    }
+    using (ui.Scroll("tools", 0))
+    {
+        for (var i = 0; i < app.Toolbox.Tools.Count(); i += 1)
+        {
+            var tool = app.Toolbox.Tools[i];
+            using (ui.Id(i))
+            {
+                using (ui.Panel(tool.Title + "  (" + tool.Name + ", " + tool.Kind + ")"))
+                {
+                    ui.Text(tool.Description);
+                    bool changed = false;
+                    string tags = s.ToolTags[i];
+                    if (Field(ui, "Tags", "tags", ref tags, 100))
+                        s.ToolTags[i] = tags;
+                    if (ui.Submitted("tags"))
+                    {
+                        tool.Tags = ParseTags(s.ToolTags[i]);
+                        s.ToolTags[i] = TagsText(tool.Tags);
+                        changed = true;
+                    }
+                    int permission = (int)(uint8)tool.Permission;
+                    int before = permission;
+                    if (Choice(ui, "Rückfrage", "permission", ref permission, s.PermissionNames, 100) && permission != before)
+                    {
+                        tool.Permission = (Permission)(uint8)permission;
+                        changed = true;
+                    }
+                    if (ui.Checkbox("Eingeschaltet", ref tool.Enabled))
+                        changed = true;
+                    if (changed)
+                    {
+                        app.Toolbox.Tools[i] = tool;
+                        if (app.Toolbox.Save() is error e)
+                            app.Status = "tools.json: " + e.Message;
+                        NewConversation(ref app);
+                    }
+                }
+            }
+        }
+        ui.Note("Tags mit Enter übernehmen. Weitere Tools (Skripte, Programme, MCP-Server) folgen.");
+    }
+}
+
+void DrawLog(Ui ui, ref App app, ref UiState s)
+{
+    ui.Text("Jeder Tool-Aufruf, ob von Claude, vom Handy oder hier im Fenster. Dauerhaft in " + Path.Combine(app.Folder, "protokoll.log"));
+    using (ui.Scroll("log", 0))
+    {
+        if (app.Log.Count() == 0)
+            ui.Note("Noch keine Aufrufe in dieser Sitzung.");
+        for (var i = app.Log.Count() - 1; i >= 0; i -= 1)
+        {
+            var e = app.Log[i];
+            using (ui.Id(i))
+            {
+                ui.Label(e.Time.ToString("HH:mm:ss") + "  " + e.Source + " → " + e.Tool + (e.IsError ? "  (Fehler)" : ""));
+                ui.Note(Shorten(e.Input, 160));
+                ui.Text(e.Result);
+                ui.Separator();
+            }
+        }
+    }
+}
+
+void DrawSettings(Ui ui, ref App app, ref UiState s)
+{
+    using (ui.Scroll("settings", 0))
+    {
+        using (ui.Panel("Claude"))
+        {
+            using (ui.Row())
+            {
+                using (ui.Column(170))
+                    ui.Label("Verbindung");
+                int backend = app.Settings.UsesClaudeCode() ? 1 : 0;
+                if (ui.Radio("Claude Code (Abo)", ref backend, 1) || ui.Radio("API-Schlüssel", ref backend, 0))
+                {
+                    app.Settings.Backend = backend == 1 ? "abo" : "api";
+                    NewConversation(ref app);
+                }
+            }
+            if (app.Settings.UsesClaudeCode())
+            {
+                Field(ui, "Befehl", "claude-command", ref app.Settings.ClaudeCommand, 170);
+                ui.Text("Nutzt das Claude-Abo, mit dem Claude Code angemeldet ist (einmal \"claude\" im Terminal starten " +
+                        "und einloggen). Claude Code bekommt nur die Cockpit-Tools, keine Shell und keine Dateien. Jede Frage " +
+                        "startet Claude Code neu: ein paar Sekunden mehr als über die API.");
+            }
+            else
+            {
+                if (s.EditKey)
+                    Field(ui, "API-Schlüssel", "key", ref s.KeyText, 170);
+                else
+                {
+                    string key = app.Settings.EffectiveApiKey();
+                    using (ui.Row())
+                    {
+                        using (ui.Column(170))
+                            ui.Label("API-Schlüssel");
+                        ui.Label(key.Length == 0 ? "nicht gesetzt" : app.Settings.ApiKey.Length == 0 ? "aus ANTHROPIC_API_KEY" :
+                                 key.Length > 8 ? "gesetzt (…" + key[(key.Length - 4)..] + ")" : "gesetzt");
+                        if (ui.Button("Ändern"))
+                        {
+                            s.EditKey = true;
+                            s.KeyText = "";
+                            ui.SetFocus("key");
+                        }
+                    }
+                }
+                ui.Text("Der Schlüssel steht in settings.json im Datenordner. Ohne Eintrag gilt ANTHROPIC_API_KEY.");
+            }
+            Field(ui, "Modell", "model", ref app.Settings.Model, 170);
+            Choice(ui, "Aufwand (effort)", "effort", ref s.EffortIndex, s.Efforts, 170);
+            if (!app.Settings.UsesClaudeCode())
+                Field(ui, "Max. Tokens", "max-tokens", ref s.MaxTokensText, 170);
+        }
+        using (ui.Panel("Handy (ntfy)"))
+        {
+            ui.Text("1. Die App \"ntfy\" aufs Handy laden. 2. Dort das Thema unten abonnieren (Erinnerungen und Antworten). " +
+                    "3. Optional: an das Eingangs-Thema schreiben – \"Notiz: …\" wird eine Notiz, alles andere geht an Claude. " +
+                    "Auf ntfy.sh kann jeder mitlesen, der den Namen eines Themas kennt: lange, zufällige Namen wählen oder einen eigenen Server mit Token.");
+            Field(ui, "Server", "ntfy-server", ref app.Settings.NtfyServer, 170);
+            Field(ui, "Thema (zum Handy)", "ntfy-topic", ref app.Settings.NtfyTopic, 170);
+            Field(ui, "Eingang (vom Handy)", "ntfy-inbox", ref app.Settings.NtfyInbox, 170);
+            Field(ui, "Token (optional)", "ntfy-token", ref app.Settings.NtfyToken, 170);
+            ui.Checkbox("Erinnerungen ans Handy schicken", ref app.Settings.PushReminders);
+            using (ui.Row())
+            {
+                if (ui.Button("Zufällige Themen vorschlagen"))
+                {
+                    string name = RandomTopic();
+                    app.Settings.NtfyTopic = name;
+                    app.Settings.NtfyInbox = name + "-an-cockpit";
+                }
+                if (ui.Button("Testnachricht senden"))
+                {
+                    if (app.Settings.PhoneEnabled())
+                    {
+                        Push(ref app, "Cockpit", "Test: das Handy ist verbunden.", 3, "white_check_mark");
+                        s.SettingsNote = "Gesendet an " + app.Settings.NtfyTopic + ".";
+                    }
+                    else
+                        s.SettingsNote = "Erst Server und Thema eintragen.";
+                }
+            }
+        }
+        using (ui.Panel("Fenster"))
+        {
+            int theme = (int)(uint8)app.Settings.Theme;
+            int before = theme;
+            if (Choice(ui, "Design", "theme", ref theme, s.ThemeNames, 170) && theme != before)
+                ChooseTheme(ui, ref app, ref s, (ThemeMode)(uint8)theme);
+            ui.Note(app.Settings.Theme == ThemeMode.Auto ?
+                    (s.SystemDark == null ? "Das System verrät seine Einstellung nicht: hell." : "Folgt dem App-Modus von Windows.") :
+                    "Wird sofort gespeichert. Strg+D schaltet um.");
+            ui.Text("Daten: " + app.Folder);
+        }
+        using (ui.Row())
+        {
+            if (ui.Button("Speichern"))
+            {
+                if (s.EditKey)
+                {
+                    app.Settings.ApiKey = s.KeyText.Trim().ToString();
+                    s.EditKey = false;
+                    s.KeyText = "";
+                }
+                app.Settings.Effort = s.Efforts[s.EffortIndex];
+                if (s.MaxTokensText.Trim().ParseInt() is int max && max >= 256)
+                    app.Settings.MaxTokens = max;
+                s.MaxTokensText = app.Settings.MaxTokens.ToString();
+                switch (app.Settings.Save())
+                {
+                    case error e:
+                        s.SettingsNote = "Speichern fehlgeschlagen: " + e.Message;
+                        break;
+                    default:
+                        s.SettingsNote = "Gespeichert.";
+                        break;
+                }
+            }
+            if (s.SettingsNote.Length > 0)
+                ui.Note(s.SettingsNote);
+        }
+    }
+}
+
+// A topic name that nobody guesses: "cockpit-" and 16 random letters and digits.
+string RandomTopic()
+{
+    var random = Random.Create();
+    string chars = "abcdefghijkmnpqrstuvwxyz23456789";
+    var sb = StringBuilder.Create();
+    sb.Append("cockpit-");
+    for (var i = 0; i < 16; i += 1)
+        sb.Append(chars[random.Next(chars.Length)]);
+    return sb.ToString();
+}
+
+void DrawAssistant(Ui ui, ref App app, ref UiState s)
+{
+    using (ui.Row())
+    {
+        ui.Label("Assistent");
+        using (ui.Column(0))
+            ui.Note(app.Settings.UsesClaudeCode() ? "über Claude Code (Abo)" : app.Assistant.Cost > 0.0 ? $"etwa ${app.Assistant.Cost:F3}" : "");
+        if (ui.Button("Neues Gespräch") && !Busy(ref app))
+            NewConversation(ref app);
+    }
+    // the conversation takes the height that the rest of the column leaves
+    int height = Math.Max(120, s.Height - (WaitsForConfirmation(ref app) ? 210 : 110));
+    using (ui.Scroll("chat", height))
+    {
+        if (app.Assistant.Lines.Count() == 0)
+        {
+            ui.Note("Zum Beispiel:");
+            ui.Note("\"Erinnere mich morgen um 9 an den Zahnarzt.\"");
+            ui.Note("\"Timer 12 Minuten für die Nudeln.\"");
+            ui.Note("\"Notiere: Geschenkidee für Anna – ein Buch.\"");
+            ui.Note("\"Was steht diese Woche an?\"");
+        }
+        for (var i = 0; i < app.Assistant.Lines.Count(); i += 1)
+        {
+            var line = app.Assistant.Lines[i];
+            using (ui.Id(i))
+            {
+                if (line.Who == "Tool" || line.Who == "Info")
+                    ui.Note(line.Who + ": " + line.Text);
+                else
+                    ui.Text(line.Who + ": " + line.Text);
+                ui.Space(4);
+            }
+        }
+        if (app.Assistant.Phase == Phase.Waiting)
+            ui.Note("Claude denkt nach …");
+    }
+    if (app.Assistant.Lines.Count() != s.ShownLines)
+    {
+        s.ShownLines = app.Assistant.Lines.Count();
+        ui.SetScroll("chat", 0, 1000000);
+    }
+    if (WaitsForConfirmation(ref app))
+    {
+        using (ui.Panel("Bestätigen"))
+        {
+            ui.Text(ConfirmationText(ref app) + "?");
+            using (ui.Row())
+            {
+                if (ui.Button("Ausführen"))
+                    AnswerConfirmation(ref app, true);
+                if (ui.Button("Ablehnen"))
+                    AnswerConfirmation(ref app, false);
+            }
+        }
+    }
+    using (ui.Row())
+    {
+        ui.TextBox("question", ref s.Question);
+        bool send = ui.Button("Senden") || ui.Submitted("question");
+        if (send && !Busy(ref app) && s.Question.Trim().Length > 0)
+        {
+            AskClaude(ref app, s.Question, "Fenster");
+            s.Question = "";
+            ui.SetFocus("question");
+        }
+    }
+    ui.Note(Busy(ref app) ? "…" : "Enter sendet. Spracheingabe folgt.");
+}
+
+void DrawAlarm(Ui ui, ref App app)
+{
+    if (app.Alarms.Count() == 0)
+        return;
+    var alarm = app.Alarms[0];
+    using (ui.Modal("alarm", "Erinnerung"))
+    {
+        ui.Text(alarm.Text);
+        ui.Note("fällig " + TimeShort(alarm.Due, DateTime.Now()));
+        using (ui.Row())
+        {
+            int index = app.Store.ReminderIndex(alarm.Id);
+            bool single = index >= 0 && app.Store.Reminders[index].Repeat == Repeat.None;
+            if (ui.Button("Erledigt"))
+            {
+                if (single)
+                    ReminderAction(ref app, alarm.Id, "done", 0);
+                app.Alarms.RemoveAt(0);
+            }
+            else if (index >= 0 && ui.Button("10 Min später"))
+            {
+                ReminderAction(ref app, alarm.Id, "snooze", 10);
+                app.Alarms.RemoveAt(0);
+            }
+            else if (index >= 0 && ui.Button("1 Std später"))
+            {
+                ReminderAction(ref app, alarm.Id, "snooze", 60);
+                app.Alarms.RemoveAt(0);
+            }
+            else if (ui.Button("Schließen") || ui.Input().Pressed(Key.Escape))
+                app.Alarms.RemoveAt(0);
+        }
+        if (app.Alarms.Count() > 1)
+            ui.Note($"und {app.Alarms.Count() - 1} weitere");
+    }
+}
+
+void DrawStatus(Ui ui, ref App app)
+{
+    var now = DateTime.Now();
+    string next = "keine anstehenden Erinnerungen";
+    foreach (var r in UpcomingReminders(ref app.Store, false))
+    {
+        if (!r.Fired)
+        {
+            next = "nächste Erinnerung: " + TimeShort(r.Due, now) + " – " + Shorten(r.Text, 50);
+            break;
+        }
+    }
+    ui.Separator();
+    ui.Text(next);
+    if (app.Status.Length > 0)
+    {
+        ui.Separator();
+        ui.Text(app.Status);
+        if (ui.Button("OK##status"))
+            app.Status = "";
+    }
+}
+
+void DrawWindow(Ui ui, ref App app, ref UiState s)
+{
+    if (ui.Input().Pressed(Key.D, KeyModifiers.Ctrl))
+        ToggleTheme(ui, ref app, ref s);
+    using (ui.Row())
+    {
+        using (ui.Column(200))
+            DrawNavigation(ui, ref app, ref s);
+        using (ui.Column(0))
+        {
+            switch (s.View)
+            {
+                case View.Today:
+                    DrawToday(ui, ref app, ref s);
+                    break;
+                case View.Notes:
+                    DrawNotes(ui, ref app, ref s);
+                    break;
+                case View.Reminders:
+                    DrawReminders(ui, ref app, ref s);
+                    break;
+                case View.Tools:
+                    DrawTools(ui, ref app, ref s);
+                    break;
+                case View.Log:
+                    DrawLog(ui, ref app, ref s);
+                    break;
+                default:
+                    DrawSettings(ui, ref app, ref s);
+                    break;
+            }
+        }
+        using (ui.Column(380))
+            DrawAssistant(ui, ref app, ref s);
+    }
+    DrawAlarm(ui, ref app);
+}
+
+int RunWindow()
+{
+    var opened = Window.Open("Claude Cockpit", 1240, 780);
+    if (opened is error e)
+    {
+        Console.WriteErrorLine("Das Fenster lässt sich nicht öffnen: " + e.Message);
+        Console.WriteErrorLine("Ohne Fenster: cockpit hilfe");
+        return 1;
+    }
+    var window = opened is Window w ? w : Window { };
+    var ui = Ui.Create();
+    var app = CreateApp(DataFolder());
+    StartAnswering(ref app);
+    var s = CreateUiState(ref app);
+    while (window.Update())
+    {
+        TendTheme(ui, ref app, ref s);
+        if (s.FrameDirty)
+        {
+            window.SetDarkFrame(s.AppliedDark);
+            s.FrameDirty = false;
+        }
+        bool waiting = Step(ref app) || app.HasExternalConfirm;
+        if (app.Ring)
+        {
+            app.Ring = false;
+            Chime(ref s);
+        }
+        TendSound(ref s);
+        ui.Begin(window);
+        s.Height = (int)((double)window.Height() / ui.Scale());
+        DrawWindow(ui, ref app, ref s);
+        ui.RequestFrame(waiting ? 100 : 1000);   // the reminders are looked at every second
+        window.Show(ui);
+    }
+    if (s.SoundOpen)
+        s.Sound.Close();
+    return 0;
+}
+
+// Draws the window into a PNG file without a screen (for screenshots and tests): cockpit bild datei.png [ansicht]
+int RenderToFile(string path, string view, string question)
+{
+    var ui = Ui.Create();
+    var app = CreateApp(DataFolder());
+    var s = CreateUiState(ref app);
+    TendTheme(ui, ref app, ref s);
+    s.View = view == "notizen" ? View.Notes : view == "erinnerungen" ? View.Reminders : view == "tools" ? View.Tools :
+             view == "protokoll" ? View.Log : view == "einstellungen" ? View.Settings : View.Today;
+    if (s.View == View.Notes && app.Store.Notes.Count() > 0)
+        OpenNote(ref s, app.Store.Notes[app.Store.Notes.Count() - 1]);
+    if (question.Length > 0)
+    {
+        // a conversation up to its end or up to a confirmation (with COCKPIT_API_URL: against a stand-in of the API)
+        AskClaude(ref app, question, "Fenster");
+        int waited = 0;
+        while (app.Assistant.Phase == Phase.Waiting && waited < 600)
+        {
+            Step(ref app);
+            Thread.Sleep(50);
+            waited += 1;
+        }
+    }
+    Image image = Image.Create(1, 1);
+    for (var frame = 0; frame < 4; frame += 1)
+    {
+        ui.Begin(UiInput.Create(), 1240, 780, 1.0);
+        s.Height = 780;
+        DrawWindow(ui, ref app, ref s);
+        image = ui.End();
+    }
+    if (image.Save(path) is error e)
+    {
+        Console.WriteErrorLine(e.Message);
+        return 1;
+    }
+    Console.WriteLine("Gezeichnet: " + path);
+    return 0;
+}
+
+test "Ctrl+D switches the theme, and the setting is kept"
+{
+    var app = CreateApp("");
+    app.Settings.Theme = ThemeMode.Light;
+    var s = CreateUiState(ref app);
+    var ui = Ui.Create();
+    TendTheme(ui, ref app, ref s);
+    Assert.False(s.AppliedDark);
+    var input = UiInput.Create();
+    input.AddKey(Key.D, KeyModifiers.Ctrl);
+    ui.Begin(input, 1240, 780, 1.0);
+    s.Height = 780;
+    DrawWindow(ui, ref app, ref s);
+    ui.End();
+    Assert.True(app.Settings.Theme == ThemeMode.Dark);
+    TendTheme(ui, ref app, ref s);
+    Assert.True(s.AppliedDark);
+    Assert.True(s.FrameDirty);                       // the window's frame follows
+    Assert.Equal(CockpitDark().Background.ToArgb(), ui.GetTheme().Background.ToArgb());
+}

@@ -1,0 +1,119 @@
+// The phone, through ntfy (https://ntfy.sh, or a server of your own): the cockpit sends reminders and answers as push
+// messages to a topic that the ntfy app on the phone subscribes to, and reads what the phone writes into a second
+// topic (the inbox). Whoever knows the name of a topic on ntfy.sh can read and write it: choose long, random names,
+// or a server of your own with an access token.
+
+using System;
+using System.Net;
+
+struct PushResult
+{
+    bool Ok;
+    string Error;
+}
+
+// A message from the phone.
+struct PhoneMessage
+{
+    string Id;
+    string Text;
+}
+
+struct PollResult
+{
+    bool Ok;
+    string Error;
+    List<PhoneMessage> Messages;
+    string LastId;            // where the next poll goes on ("" if nothing new)
+}
+
+// The JSON of a push message (ntfy's JSON publishing: the text may contain any characters, unlike headers).
+string PushJson(string topic, string title, string message, int priority, string tag)
+{
+    var o = JsonValue.NewObject();
+    o.Set("topic", JsonValue.String(topic));
+    o.Set("title", JsonValue.String(title));
+    o.Set("message", JsonValue.String(message));
+    o.Set("priority", JsonValue.Number(priority));
+    var tags = JsonValue.NewArray();
+    if (tag.Length > 0)
+        tags.Add(JsonValue.String(tag));
+    o.Set("tags", tags);
+    return o.ToString();
+}
+
+thread PushResult SendPush(string server, string token, string json)
+{
+    var request = HttpRequest.Create("POST", server.Trim().TrimEnd('/').ToString());
+    request.SetHeader("Content-Type", "application/json");
+    if (token.Trim().Length > 0)
+        request.SetHeader("Authorization", "Bearer " + token.Trim());
+    request.Body = json;
+    request.TimeoutMilliseconds = 20000;
+    switch (Http.Send(request))
+    {
+        case HttpResponse r:
+            if (r.IsSuccess())
+                return PushResult { Ok = true };
+            return PushResult { Error = $"ntfy antwortet mit HTTP {r.Status}: {Shorten(r.Body, 120)}" };
+        case error e:
+            return PushResult { Error = e.Message };
+    }
+    return PushResult { Error = "?" };
+}
+
+// The messages that arrived in `topic` since `since` (an id of ntfy, or a Unix time in seconds).
+thread PollResult PollInbox(string server, string topic, string token, string since)
+{
+    string url = server.Trim().TrimEnd('/').ToString() + "/" + Http.Escape(topic.Trim()) + "/json?poll=1&since=" + Http.Escape(since);
+    var request = HttpRequest.Create("GET", url);
+    if (token.Trim().Length > 0)
+        request.SetHeader("Authorization", "Bearer " + token.Trim());
+    request.TimeoutMilliseconds = 20000;
+    switch (Http.Send(request))
+    {
+        case HttpResponse r:
+            if (!r.IsSuccess())
+                return PollResult { Error = $"ntfy antwortet mit HTTP {r.Status}", Messages = List<PhoneMessage>.Create() };
+            return ParsePoll(r.Body);
+        case error e:
+            return PollResult { Error = e.Message, Messages = List<PhoneMessage>.Create() };
+    }
+    return PollResult { Error = "?", Messages = List<PhoneMessage>.Create() };
+}
+
+// ntfy's answer to a poll: one JSON object per line; the events "message" are the messages.
+PollResult ParsePoll(string body)
+{
+    var result = PollResult { Ok = true, Messages = List<PhoneMessage>.Create(), LastId = "" };
+    foreach (var line in body.Split('\n'))
+    {
+        if (line.Trim().Length == 0)
+            continue;
+        if (Json.Parse(line) is not JsonValue o)
+            continue;
+        if ((JsonStr(o, "event") ?? "") != "message")
+            continue;
+        string id = JsonStr(o, "id") ?? "";
+        string text = (JsonStr(o, "message") ?? "").Trim().ToString();
+        if (id.Length > 0)
+            result.LastId = id;
+        if (text.Length > 0)
+            result.Messages.Add(PhoneMessage { Id = id, Text = text });
+    }
+    return result;
+}
+
+test "ntfy JSON"
+{
+    var push = J(PushJson("mein-thema", "Erinnerung", "Zahnarzt anrufen – 10:30", 4, "alarm_clock"));
+    Assert.Equal("mein-thema", push["topic"].AsString());
+    Assert.Equal("Zahnarzt anrufen – 10:30", push["message"].AsString());
+    Assert.Equal(4, push["priority"].AsInt());
+    var poll = ParsePoll("{\"id\":\"a1\",\"time\":1,\"event\":\"open\",\"topic\":\"t\"}\n" +
+                         "{\"id\":\"b2\",\"time\":2,\"event\":\"message\",\"topic\":\"t\",\"message\":\"Notiz: Milch kaufen\"}\n" +
+                         "{\"id\":\"c3\",\"time\":3,\"event\":\"keepalive\",\"topic\":\"t\"}\n");
+    Assert.Equal(1, poll.Messages.Count());
+    Assert.Equal("Notiz: Milch kaufen", poll.Messages[0].Text);
+    Assert.Equal("b2", poll.LastId);
+}

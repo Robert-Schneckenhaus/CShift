@@ -1,0 +1,218 @@
+// Claude's Messages API, called over HTTPS (System.Net.Http): the request with the tools of the active mode, the
+// response with its text and tool calls. The call runs in a thread (PostToClaude), so the window stays responsive.
+
+using System;
+using System.Net;
+
+const string ClaudeUrl = "https://api.anthropic.com/v1/messages";
+const string ClaudeVersion = "2026-10-21";
+const string ClaudeFallbackBeta = "server-side-fallback-2026-07-01";
+
+const string SystemPrompt = "Du bist der Assistent im \"Claude Cockpit\", einem persönlichen Organizer auf dem PC des " +
+    "Nutzers. Mit den Tools verwaltest du seine Notizen und Erinnerungen.\n" +
+    "- Antworte auf Deutsch, kurz und freundlich. Die Antworten werden auch auf dem Handy gelesen und später " +
+    "vorgelesen: keine Tabellen, keine langen Listen, kein Markdown außer einfachen Aufzählungen.\n" +
+    "- Jede Nachricht des Nutzers beginnt mit der aktuellen Ortszeit in eckigen Klammern. Rechne relative " +
+    "Zeitangaben (\"in 20 Minuten\", \"nächsten Dienstag\", \"morgen früh\") damit aus.\n" +
+    "- Fehlt eine Kleinigkeit (z. B. die Uhrzeit), nimm eine sinnvolle Annahme und nenne sie, statt nachzufragen. " +
+    "Frag nur nach, wenn die Absicht unklar ist.\n" +
+    "- Bestätige ausgeführte Aktionen in einem Satz mit dem Wichtigsten (was, wann).\n" +
+    "- Lehnt der Nutzer eine Aktion ab, akzeptiere das und versuche sie nicht auf anderem Weg.";
+
+// What a call of the API gave: the HTTP status and body, or why there is none.
+struct ClaudeReply
+{
+    bool Ok;
+    int Status;
+    string Body;
+    string Error;
+}
+
+// A response, taken apart.
+struct ParsedReply
+{
+    bool Ok;                  // false: an error of the API (ErrorMessage)
+    string ErrorMessage;
+    string StopReason;        // end_turn, tool_use, max_tokens, refusal, ...
+    JsonValue Content;        // the content blocks, to be sent back unchanged
+    List<string> Texts;
+    List<ToolCall> Calls;
+    string Model;             // the model that answered (another one after a fallback)
+    int InputTokens;
+    int OutputTokens;
+    int CacheReadTokens;
+    int CacheWriteTokens;
+}
+
+thread ClaudeReply PostToClaude(string url, string apiKey, string body)
+{
+    var request = HttpRequest.Create("POST", url);
+    request.SetHeader("content-type", "application/json");
+    request.SetHeader("x-api-key", apiKey);
+    request.SetHeader("anthropic-version", ClaudeVersion);
+    request.SetHeader("anthropic-beta", ClaudeFallbackBeta);
+    request.Body = body;
+    request.TimeoutMilliseconds = 300000;
+    switch (Http.Send(request))
+    {
+        case HttpResponse r:
+            return ClaudeReply { Ok = true, Status = r.Status, Body = r.Body };
+        case error e:
+            return ClaudeReply { Ok = false, Error = e.Message };
+    }
+    return ClaudeReply { Ok = false, Error = "?" };
+}
+
+// The body of a request: the model, the system prompt, the tools and the conversation so far.
+string BuildRequest(Settings settings, List<ToolInfo> tools, JsonValue messages)
+{
+    var body = JsonValue.NewObject();
+    body.Set("model", JsonValue.String(settings.Model));
+    body.Set("max_tokens", JsonValue.Number(settings.MaxTokens));
+    var system = JsonValue.NewArray();
+    var block = JsonValue.NewObject();
+    block.Set("type", JsonValue.String("text"));
+    block.Set("text", JsonValue.String(SystemPrompt));
+    system.Add(block);
+    body.Set("system", system);
+    if (tools.Count() > 0)
+    {
+        var list = JsonValue.NewArray();
+        foreach (var tool in tools)
+            list.Add(ToolApiJson(tool));
+        body.Set("tools", list);
+    }
+    body.Set("messages", messages);
+    if (settings.Effort.Length > 0)
+    {
+        var config = JsonValue.NewObject();
+        config.Set("effort", JsonValue.String(settings.Effort));
+        body.Set("output_config", config);
+    }
+    // caches the prompt up to the last message: the next turn reads the conversation from the cache
+    var cache = JsonValue.NewObject();
+    cache.Set("type", JsonValue.String("ephemeral"));
+    body.Set("cache_control", cache);
+    // when a safety classifier declines, the API answers with a fallback model instead of stopping
+    body.Set("fallbacks", JsonValue.String("default"));
+    return body.ToString();
+}
+
+ParsedReply ParseReply(int status, string text)
+{
+    var reply = ParsedReply { Texts = List<string>.Create(), Calls = List<ToolCall>.Create(), Content = JsonValue.NewArray() };
+    if (Json.Parse(text) is not JsonValue doc)
+    {
+        reply.ErrorMessage = $"Antwort der API ist kein JSON (HTTP {status}): {Shorten(text, 200)}";
+        return reply;
+    }
+    if ((JsonStr(doc, "type") ?? "") == "error" || status < 200 || status > 299)
+    {
+        string kind = JsonStr(doc["error"], "type") ?? "";
+        string message = JsonStr(doc["error"], "message") ?? Shorten(text, 200);
+        reply.ErrorMessage = $"API-Fehler (HTTP {status}, {kind}): {message}";
+        if (status == 401)
+            reply.ErrorMessage += " – ist der API-Schlüssel richtig?";
+        return reply;
+    }
+    reply.Ok = true;
+    reply.StopReason = JsonStr(doc, "stop_reason") ?? "";
+    reply.Model = JsonStr(doc, "model") ?? "";
+    reply.Content = doc["content"].IsArray() ? doc["content"] : JsonValue.NewArray();
+    for (var i = 0; i < reply.Content.Count(); i += 1)
+    {
+        var b = reply.Content[i];
+        string type = JsonStr(b, "type") ?? "";
+        if (type == "text")
+        {
+            string t = JsonStr(b, "text") ?? "";
+            if (t.Trim().Length > 0)
+                reply.Texts.Add(t);
+        }
+        else if (type == "tool_use")
+        {
+            reply.Calls.Add(ToolCall { Id = JsonStr(b, "id") ?? "", Name = JsonStr(b, "name") ?? "", Input = b["input"] });
+        }
+    }
+    var usage = doc["usage"];
+    reply.InputTokens = JsonInt(usage, "input_tokens") ?? 0;
+    reply.OutputTokens = JsonInt(usage, "output_tokens") ?? 0;
+    reply.CacheReadTokens = JsonInt(usage, "cache_read_input_tokens") ?? 0;
+    reply.CacheWriteTokens = JsonInt(usage, "cache_creation_input_tokens") ?? 0;
+    return reply;
+}
+
+// A message of the user with the time in front ("[Mittwoch, 02.12.2026, 10:15 Uhr] ..."): the time is not in the
+// system prompt, so the cached part of the prompt stays the same all day.
+JsonValue UserMessage(string text, DateTime now)
+{
+    var m = JsonValue.NewObject();
+    m.Set("role", JsonValue.String("user"));
+    string stamp = "[" + WeekdayLong(now.DayOfWeek()) + ", " + now.ToString("dd.MM.yyyy, HH:mm") + " Uhr]\n";
+    m.Set("content", JsonValue.String(stamp + text));
+    return m;
+}
+
+JsonValue AssistantMessage(JsonValue content)
+{
+    var m = JsonValue.NewObject();
+    m.Set("role", JsonValue.String("assistant"));
+    m.Set("content", content);
+    return m;
+}
+
+JsonValue ToolResultBlock(string id, ToolOutcome outcome)
+{
+    var b = JsonValue.NewObject();
+    b.Set("type", JsonValue.String("tool_result"));
+    b.Set("tool_use_id", JsonValue.String(id));
+    b.Set("content", JsonValue.String(outcome.Text));
+    if (outcome.IsError)
+        b.Set("is_error", JsonValue.Bool(true));
+    return b;
+}
+
+// What a reply cost, roughly, in US dollars (Claude Opus 5.5: $4 / $20 per million tokens, cache reads $0.20,
+// cache writes $5).
+double ReplyCost(ParsedReply r)
+{
+    return ((double)r.InputTokens * 4.0 + (double)r.OutputTokens * 20.0 + (double)r.CacheReadTokens * 0.2 +
+            (double)r.CacheWriteTokens * 5.0) / 1000000.0;
+}
+
+test "BuildRequest"
+{
+    var settings = Settings.Default();
+    var messages = JsonValue.NewArray();
+    messages.Add(UserMessage("Erinnere mich in 10 Minuten an den Tee", DateTime.Create(2026, 12, 2, 10, 15, 0)));
+    var doc = J(BuildRequest(settings, Toolbox.Builtin().Tools, messages));
+    Assert.Equal("claude-opus-5-5", doc["model"].AsString());
+    Assert.Equal(2, doc["tools"].Count());
+    Assert.Equal("notes", doc["tools"][0]["name"].AsString());
+    Assert.Equal("object", doc["tools"][1]["input_schema"]["type"].AsString());
+    Assert.Equal("medium", doc["output_config"]["effort"].AsString());
+    Assert.Equal("default", doc["fallbacks"].AsString());
+    Assert.True(doc["messages"][0]["content"].AsString().StartsWith("[Mittwoch, 02.12.2026, 10:15 Uhr]\n"));
+    Assert.False(doc.Has("thinking"));
+}
+
+test "ParseReply"
+{
+    string body = "{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\"," +
+        "\"content\":[{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"abc\"},{\"type\":\"text\",\"text\":\"Mache ich.\"}," +
+        "{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"reminders\",\"input\":{\"action\":\"create\",\"text\":\"Tee\",\"due\":\"2026-12-02T10:25\"}}]," +
+        "\"stop_reason\":\"tool_use\",\"usage\":{\"input_tokens\":1200,\"output_tokens\":80,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":900}}";
+    var r = ParseReply(200, body);
+    Assert.True(r.Ok);
+    Assert.Equal("tool_use", r.StopReason);
+    Assert.Equal(3, r.Content.Count());          // the thinking block is kept, to be sent back
+    Assert.Equal(1, r.Texts.Count());
+    Assert.Equal(1, r.Calls.Count());
+    Assert.Equal("toolu_1", r.Calls[0].Id);
+    Assert.Equal("Tee", r.Calls[0].Input["text"].AsString());
+    Assert.Equal(1200, r.InputTokens);
+    var e = ParseReply(401, "{\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"invalid x-api-key\"}}");
+    Assert.False(e.Ok);
+    Assert.True(e.ErrorMessage.Contains("authentication_error"));
+    Assert.False(ParseReply(502, "<html>bad gateway</html>").Ok);
+}

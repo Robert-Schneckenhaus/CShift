@@ -1,0 +1,230 @@
+// The subscription mode: instead of the Messages API with a key, the cockpit asks Claude Code (`claude -p`), which is
+// signed in with the user's Claude subscription. Claude Code gets no tools of its own (no shell, no files), only the
+// cockpit's tools through the MCP server `cockpit mcp` (mcp.cshift). Each question is one run of `claude -p`; the
+// conversation goes on with --resume and the session id of the last answer.
+//
+// The MCP server is a process of its own: it reads and writes data.json itself (the window reloads the file when it
+// changes, RefreshStore), and asks for confirmations through two files in the data folder (bestaetigung.json and
+// bestaetigung-<id>.antwort) that the window or `cockpit frage` answers while they wait for Claude Code.
+
+using System;
+
+// What a run of `claude -p` gave.
+struct CodeReply
+{
+    bool Ok;             // false: Claude Code could not be started or answered no JSON (Error)
+    string Error;
+    string Output;       // stdout: the JSON of --output-format json
+    string Stderr;
+}
+
+// The answer of Claude Code, taken apart.
+struct CodeResult
+{
+    bool Ok;
+    string ErrorMessage;
+    string Text;
+    string SessionId;
+    double Cost;          // what the run would cost with the API (with a subscription it is included)
+}
+
+// "C:\Users\a b\x" or '/home/a b/x' for the shell: in double quotes on Windows (cmd.exe), in single quotes elsewhere.
+string ShellQuote(StringSlice text)
+{
+    if (Process.IsWindows())
+        return "\"" + text + "\"";
+    return "'" + text.ToString().Replace("'", "'\\''") + "'";
+}
+
+// The command line of a run: Claude Code in the data folder (so that no CLAUDE.md or settings of a project apply),
+// with the system prompt, the question and the MCP configuration as files, stderr into a file.
+string ClaudeCodeCommand(Settings settings, string folder, List<ToolInfo> tools, string sessionId)
+{
+    var sb = StringBuilder.Create();
+    sb.Append(Process.IsWindows() ? "cd /d " : "cd ");
+    sb.Append(ShellQuote(folder));
+    sb.Append(" && ");
+    sb.Append(settings.ClaudeCommand.Trim().Length > 0 ? settings.ClaudeCommand.Trim().ToString() : "claude");
+    sb.Append(" -p --output-format json --tools \"\" --strict-mcp-config");
+    sb.Append(" --mcp-config " + ShellQuote(Path.Combine(folder, "mcp.json")));
+    sb.Append(" --permission-prompts none");
+    sb.Append(" --system-prompt-file " + ShellQuote(Path.Combine(folder, "system-prompt.txt")));
+    if (tools.Count() > 0)
+    {
+        sb.Append(" --allowedTools");
+        foreach (var tool in tools)
+            sb.Append(" mcp__cockpit__" + tool.Name);
+    }
+    if (settings.Model.Trim().Length > 0)
+        sb.Append(" --model " + ShellQuote(settings.Model.Trim()));
+    if (settings.Effort.Trim().Length > 0)
+        sb.Append(" --effort " + ShellQuote(settings.Effort.Trim()));
+    if (sessionId.Length > 0)
+        sb.Append(" --resume " + ShellQuote(sessionId));
+    sb.Append(" < " + ShellQuote(Path.Combine(folder, "frage.txt")));
+    sb.Append(" 2> " + ShellQuote(Path.Combine(folder, "claude-fehler.txt")));
+    return sb.ToString();
+}
+
+// The MCP configuration for Claude Code: the cockpit itself, started with "mcp" and the names of the tools it offers.
+string McpConfig(string folder, List<ToolInfo> tools)
+{
+    var names = List<string>.Create();
+    foreach (var tool in tools)
+        names.Add(tool.Name);
+    var server = JsonValue.NewObject();
+    server.Set("type", JsonValue.String("stdio"));
+    server.Set("command", JsonValue.String(Process.ExecutablePath() ?? "cockpit"));
+    var args = JsonValue.NewArray();
+    args.Add(JsonValue.String("mcp"));
+    args.Add(JsonValue.String(string.Join(",", names.ToArray())));
+    server.Set("args", args);
+    var env = JsonValue.NewObject();
+    env.Set("COCKPIT_HOME", JsonValue.String(folder));
+    server.Set("env", env);
+    var servers = JsonValue.NewObject();
+    servers.Set("cockpit", server);
+    var config = JsonValue.NewObject();
+    config.Set("mcpServers", servers);
+    return config.ToIndentedString(2);
+}
+
+// Writes the files of a run (the question, the system prompt, the MCP configuration) and gives the command line.
+Error<string> PrepareClaudeCode(Settings settings, string folder, List<ToolInfo> tools, string sessionId, string question)
+{
+    try File.WriteAllText(Path.Combine(folder, "frage.txt"), question);
+    try File.WriteAllText(Path.Combine(folder, "system-prompt.txt"), SystemPrompt + "\n" + CodeModeNote);
+    try File.WriteAllText(Path.Combine(folder, "mcp.json"), McpConfig(folder, tools));
+    return ClaudeCodeCommand(settings, folder, tools, sessionId);
+}
+
+const string CodeModeNote = "- Deine Werkzeuge heißen mcp__cockpit__notes und mcp__cockpit__reminders. Andere Werkzeuge " +
+    "hast du hier nicht. Muss der Nutzer eine Aktion bestätigen, wartet das Werkzeug auf seine Antwort.";
+
+thread CodeReply RunClaudeCode(string command, string stderrPath)
+{
+    var output = Process.RunCapture(command);
+    string stderr = File.ReadAllText(stderrPath) is string e ? e : "";
+    if (output is not string text)
+        return CodeReply { Error = "Claude Code ließ sich nicht starten.", Stderr = stderr };
+    return CodeReply { Ok = true, Output = text, Stderr = stderr };
+}
+
+CodeResult ParseCodeReply(CodeReply reply)
+{
+    if (!reply.Ok)
+        return CodeResult { ErrorMessage = reply.Error };
+    // the JSON is the last line that is an object (a wrapper may print something before it)
+    Optional<JsonValue> found = null;
+    foreach (var line in reply.Output.Split('\n'))
+    {
+        var t = line.Trim();
+        if (t.StartsWith("{") && Json.Parse(t) is JsonValue v && v.IsObject())
+            found = v;
+    }
+    if (found is not JsonValue doc)
+    {
+        string why = reply.Stderr.Trim().Length > 0 ? reply.Stderr.Trim().ToString() : reply.Output.Trim().ToString();
+        if (why.Length == 0)
+            why = "keine Ausgabe – ist Claude Code installiert (\"claude --version\") und angemeldet (\"claude\")?";
+        return CodeResult { ErrorMessage = "Claude Code: " + Shorten(why, 400) };
+    }
+    var result = CodeResult {
+        Text = JsonStr(doc, "result") ?? "",
+        SessionId = JsonStr(doc, "session_id") ?? "",
+        Cost = doc["total_cost_usd"].IsNumber() ? doc["total_cost_usd"].AsNumber() : 0.0,
+    };
+    bool isError = JsonBool(doc, "is_error") ?? false;
+    string subtype = JsonStr(doc, "subtype") ?? "";
+    if (isError || (subtype.Length > 0 && subtype != "success"))
+    {
+        string message = result.Text.Length > 0 ? result.Text : subtype;
+        if (doc["api_error_status"].IsNumber())
+            message += $" (HTTP {doc["api_error_status"].AsInt()})";
+        result.ErrorMessage = "Claude Code meldet einen Fehler: " + message;
+        return result;
+    }
+    result.Ok = true;
+    return result;
+}
+
+// ---- confirmations between the MCP server and the window ----
+
+// A confirmation that the MCP server asks for.
+struct ConfirmRequest
+{
+    string Id;
+    string Text;
+}
+
+string ConfirmRequestPath(string folder) { return Path.Combine(folder, "bestaetigung.json"); }
+string ConfirmAnswerPath(string folder, string id) { return Path.Combine(folder, "bestaetigung-" + id + ".antwort"); }
+string AlivePath(string folder) { return Path.Combine(folder, "aktiv.txt"); }
+
+// The window (or `cockpit frage`) is there to answer confirmations: it writes the time into aktiv.txt every few
+// seconds.
+void WriteAlive(string folder)
+{
+    File.WriteAllText(AlivePath(folder), DateTime.UtcNow().ToUnixSeconds().ToString());
+}
+
+bool SomeoneAnswers(string folder)
+{
+    if (File.ReadAllText(AlivePath(folder)) is not string text)
+        return false;
+    if (text.Trim().ParseInt64() is not int64 seconds)
+        return false;
+    return DateTime.UtcNow().ToUnixSeconds() - seconds < 15;
+}
+
+Optional<ConfirmRequest> ReadConfirmRequest(string folder)
+{
+    if (!File.Exists(ConfirmRequestPath(folder)))
+        return null;
+    if (File.ReadAllText(ConfirmRequestPath(folder)) is not string text)
+        return null;
+    if (Json.Parse(text) is not JsonValue doc)
+        return null;
+    string id = JsonStr(doc, "id") ?? "";
+    if (id.Length == 0)
+        return null;
+    return ConfirmRequest { Id = id, Text = JsonStr(doc, "text") ?? "?" };
+}
+
+void AnswerConfirmRequest(string folder, string id, bool yes)
+{
+    File.WriteAllText(ConfirmAnswerPath(folder, id), yes ? "ja" : "nein");
+}
+
+test "the command line of Claude Code"
+{
+    var settings = Settings.Default();
+    var tools = Toolbox.Builtin().Tools;
+    string command = ClaudeCodeCommand(settings, "/home/a b/cockpit", tools, "abc-123");
+    if (!Process.IsWindows())
+    {
+        Assert.True(command.StartsWith("cd '/home/a b/cockpit' && claude -p --output-format json --tools \"\""));
+        Assert.True(command.Contains(" --allowedTools mcp__cockpit__notes mcp__cockpit__reminders "));
+        Assert.True(command.Contains(" --resume 'abc-123'"));
+        Assert.True(command.EndsWith(" < '/home/a b/cockpit/frage.txt' 2> '/home/a b/cockpit/claude-fehler.txt'"));
+        Assert.Equal("'it'\\''s'", ShellQuote("it's"));
+    }
+    var config = J(McpConfig("/x", tools));
+    Assert.Equal("mcp", config["mcpServers"]["cockpit"]["args"][0].AsString());
+    Assert.Equal("notes,reminders", config["mcpServers"]["cockpit"]["args"][1].AsString());
+    Assert.Equal("/x", config["mcpServers"]["cockpit"]["env"]["COCKPIT_HOME"].AsString());
+}
+
+test "the answer of Claude Code"
+{
+    var ok = ParseCodeReply(CodeReply { Ok = true, Output = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Erledigt.\",\"session_id\":\"s1\",\"total_cost_usd\":0.01}\n" });
+    Assert.True(ok.Ok);
+    Assert.Equal("Erledigt.", ok.Text);
+    Assert.Equal("s1", ok.SessionId);
+    var failed = ParseCodeReply(CodeReply { Ok = true, Output = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Not logged in\",\"session_id\":\"s2\"}" });
+    Assert.False(failed.Ok);
+    Assert.True(failed.ErrorMessage.Contains("Not logged in"));
+    var nothing = ParseCodeReply(CodeReply { Ok = true, Output = "", Stderr = "claude: command not found" });
+    Assert.False(nothing.Ok);
+    Assert.True(nothing.ErrorMessage.Contains("command not found"));
+}

@@ -1,0 +1,137 @@
+// Standard library: System.Net.Http against a small server on this computer (plain HTTP on 127.0.0.1).
+// skip-target: wasm32 (WebAssembly has no HTTP client)
+// expect-stdout: get: 200 hello GET /hi?x=1
+// expect-stdout: type: text/plain
+// expect-stdout: post: 201 got POST {"a":1} as application/json
+// expect-stdout: missing: 404
+// expect-stdout: invalid: InvalidUrl
+// expect-stdout: refused: CannotConnect
+// expect-stdout: url: true api.example.com 443 /v1/messages?x=1
+// expect-stdout: url: false localhost 8080 /
+// expect-stdout: url: false ::1 81 /?q
+// expect-stdout: not urls: true true true true true
+// expect-stdout: escape: a%20b%26c%3D%C3%A4~
+// expect-stdout: header: 1 accept: application/json
+// expect-stdout: response: text/plain true true
+
+using System;
+using System.Net;
+
+// Answers `count` requests: the method, the path and the body go back in the body of the response.
+thread void Serve(TcpListener listener, int count)
+{
+    for (var n = 0; n < count; n += 1)
+    {
+        if (listener.Accept() is not TcpConnection client)
+            return;
+        var text = "";
+        var buffer = new uint8[4096];
+        while (true)
+        {
+            int got = client.Read(buffer, 0, buffer.Length) is int g ? g : 0;
+            if (got == 0)
+                break;
+            text += string.FromBytes(buffer, 0, got);
+            int end = text.IndexOf("\r\n\r\n");
+            if (end >= 0)
+            {
+                int length = 0;
+                foreach (var line in text[..end].Split('\n'))
+                {
+                    var l = line.Trim().ToString().ToLower();
+                    if (l.StartsWith("content-length:"))
+                        length = l[15..].Trim().ParseInt() is int v ? v : 0;
+                }
+                if (text.Length >= end + 4 + length)
+                    break;
+            }
+        }
+        int head = text.IndexOf("\r\n\r\n");
+        var first = text[..text.IndexOf("\r\n")].Split(' ');
+        string path = first[1].ToString();
+        string body = text[(head + 4)..].ToString();
+        string type = "";
+        foreach (var line in text[..head].Split('\n'))
+        {
+            var l = line.Trim().ToString();
+            if (l.ToLower().StartsWith("content-type:"))
+                type = l[13..].Trim().ToString();
+        }
+        string answer;
+        int status = 200;
+        if (path == "/missing")
+        {
+            status = 404;
+            answer = "no";
+        }
+        else if (first[0].ToString() == "POST")
+        {
+            status = 201;
+            answer = "got POST " + body + " as " + type;
+        }
+        else
+        {
+            answer = "hello " + first[0] + " " + path;
+        }
+        client.WriteText($"HTTP/1.1 {status} X\r\nContent-Type: text/plain\r\nContent-Length: {answer.Length}\r\nConnection: close\r\n\r\n{answer}");
+        client.Close();
+    }
+}
+
+void ShowUrl(string url)
+{
+    if (Http.ParseUrl(url) is HttpUrl u)
+        Console.WriteLine($"url: {u.Secure} {u.Host} {u.Port} {u.Path}");
+}
+
+void Parsing()
+{
+    ShowUrl("https://api.example.com/v1/messages?x=1#top");
+    ShowUrl("http://localhost:8080");
+    ShowUrl("HTTP://[::1]:81?q");
+    Console.WriteLine($"not urls: {Http.ParseUrl("ftp://example.com/") == null} {Http.ParseUrl("https://") == null} " +
+                      $"{Http.ParseUrl("https://host:0/") == null} {Http.ParseUrl("https://host:99999/") == null} " +
+                      $"{Http.ParseUrl("https://a b/") == null}");
+    Console.WriteLine("escape: " + Http.Escape("a b&c=ä~"));
+    var request = HttpRequest.Create("GET", "https://example.com/");
+    request.SetHeader("Accept", "text/plain");
+    request.SetHeader("accept", "application/json");
+    Console.WriteLine($"header: {request.Headers.Count()} {request.Headers[0]}");
+    var response = HttpResponse { Status = 200, RawHeaders = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-A: 1\r\n\r\n" };
+    Console.WriteLine($"response: {response.Header("content-type") ?? ""} {response.Header("missing") == null} {response.IsSuccess()}");
+}
+
+int Main()
+{
+    Parsing();
+    if (!Http.Supported())
+        return 0;
+    var listener = TcpListener.Start("127.0.0.1", 0) is TcpListener l ? l : TcpListener { };
+    int port = listener.Port();
+    var server = start Serve(listener, 3);
+    string root = $"http://127.0.0.1:{port}";
+
+    switch (Http.Get(root + "/hi?x=1"))
+    {
+        case HttpResponse r:
+            Console.WriteLine($"get: {r.Status} {r.Body}");
+            Console.WriteLine("type: " + (r.Header("Content-Type") ?? "?"));
+            break;
+        case error e:
+            Console.WriteLine("get failed: " + e.Message);
+            break;
+    }
+    if (Http.Post(root + "/p", "application/json", "{\"a\":1}") is HttpResponse p)
+        Console.WriteLine($"post: {p.Status} {p.Body}");
+    if (Http.Get(root + "/missing") is HttpResponse m)
+        Console.WriteLine($"missing: {m.Status}");
+    server.Join();
+    listener.Stop();
+
+    if (Http.Get("gopher://x/") is HttpError a)
+        Console.WriteLine("invalid: " + (a == HttpError.InvalidUrl ? "InvalidUrl" : "?"));
+    // the port is closed now: nobody listens
+    if (Http.Get(root + "/") is HttpError b)
+        Console.WriteLine("refused: " + (b == HttpError.CannotConnect ? "CannotConnect" : "other"));
+    return 0;
+}

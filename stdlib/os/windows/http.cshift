@@ -1,0 +1,136 @@
+// The HTTP part of the operating system layer on Windows for System.Net.Http (stdlib/http.cshift), with WinHTTP: TLS,
+// the certificates of Windows and the proxy of the system (WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, Windows 8.1 and later;
+// before that the proxy set with netsh). Nothing global is kept, so a request can be sent from any thread. WinHTTP
+// follows redirects by itself and decompresses gzip and deflate (WINHTTP_OPTION_DECOMPRESSION, Windows 8.1 and later).
+
+namespace System.Net;
+
+using System;
+
+link "winhttp";
+
+extern "C" void* WinHttpOpen(uint16* agent, uint32 accessType, uint16* proxy, uint16* bypass, uint32 flags);
+extern "C" void* WinHttpConnect(void* session, uint16* host, uint16 port, uint32 reserved);
+extern "C" void* WinHttpOpenRequest(void* connection, uint16* verb, uint16* path, uint16* version, uint16* referrer, void* acceptTypes, uint32 flags);
+extern "C" int WinHttpSetTimeouts(void* handle, int resolve, int connect, int send, int receive);
+extern "C" int WinHttpSetOption(void* handle, uint32 option, void* buffer, uint32 length);
+extern "C" int WinHttpSendRequest(void* request, uint16* headers, uint32 headersLength, void* body, uint32 bodyLength, uint32 totalLength, nuint context);
+extern "C" int WinHttpReceiveResponse(void* request, void* reserved);
+extern "C" int WinHttpQueryHeaders(void* request, uint32 info, uint16* name, void* buffer, uint32* length, uint32* index);
+extern "C" int WinHttpQueryDataAvailable(void* request, uint32* available);
+extern "C" int WinHttpReadData(void* request, void* buffer, uint32 toRead, uint32* read);
+extern "C" int WinHttpCloseHandle(void* handle);
+extern "C" uint32 GetLastError();
+
+const uint32 _WinHttpAutomaticProxy = 4u;      // WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+const uint32 _WinHttpDefaultProxy = 0u;        // WINHTTP_ACCESS_TYPE_DEFAULT_PROXY
+const uint32 _WinHttpFlagSecure = 0x00800000u;
+const uint32 _WinHttpOptionDecompression = 118u;
+const uint32 _WinHttpQueryStatusCode = 19u;
+const uint32 _WinHttpQueryRawHeadersCrlf = 22u;
+const uint32 _WinHttpQueryFlagNumber = 0x20000000u;
+
+// An error of WinHTTP (GetLastError) as a code of _HttpResult and a message.
+_HttpResult _WinHttpError(string what)
+{
+    uint32 e = GetLastError();
+    // 12002 timeout, 12007 name not resolved, 12029 cannot connect, 12175 secure failure, 12030 connection aborted
+    int code = e == 12007u ? 2 : e == 12029u || e == 12175u || e == 12038u || e == 12044u || e == 12045u ? 3 :
+               e == 12002u ? 4 : 5;
+    return _HttpResult { Code = code, Message = what + " failed (WinHTTP error " + e.ToString() + ")" };
+}
+
+struct _Http
+{
+    static bool Supported() { return true; }
+
+    static _HttpResult Send(string method, string url, HttpUrl parts, string headers, string body, int timeout)
+    {
+        unsafe
+        {
+            var agent = _OsWide("CShift");
+            void* session = WinHttpOpen(&agent[0], _WinHttpAutomaticProxy, null, null, 0u);
+            if (session == null)
+                session = WinHttpOpen(&agent[0], _WinHttpDefaultProxy, null, null, 0u);
+            if (session == null)
+                return _WinHttpError("WinHttpOpen");
+            WinHttpSetTimeouts(session, timeout, Math.Min(timeout, 30000), timeout, timeout);
+            uint32 decompression = 3u; // WINHTTP_DECOMPRESSION_FLAG_GZIP | _DEFLATE
+            WinHttpSetOption(session, _WinHttpOptionDecompression, &decompression, 4u);
+            var host = _OsWide(parts.Host);
+            void* connection = WinHttpConnect(session, &host[0], (uint16)parts.Port, 0u);
+            if (connection == null)
+            {
+                var failed = _WinHttpError("WinHttpConnect");
+                WinHttpCloseHandle(session);
+                return failed;
+            }
+            var verb = _OsWide(method);
+            var path = _OsWide(parts.Path);
+            void* request = WinHttpOpenRequest(connection, &verb[0], &path[0], null, null, null,
+                                               parts.Secure ? _WinHttpFlagSecure : 0u);
+            if (request == null)
+            {
+                var failed = _WinHttpError("WinHttpOpenRequest");
+                WinHttpCloseHandle(connection);
+                WinHttpCloseHandle(session);
+                return failed;
+            }
+            var result = _WinHttpExchange(request, headers, body);
+            WinHttpCloseHandle(request);
+            WinHttpCloseHandle(connection);
+            WinHttpCloseHandle(session);
+            return result;
+        }
+    }
+}
+
+// Sends the request and reads the status, the headers and the body.
+_HttpResult _WinHttpExchange(void* request, string headers, string body)
+{
+    unsafe
+    {
+        var wideHeaders = _OsWide(headers);
+        uint16* headerText = headers.Length > 0 ? &wideHeaders[0] : null;
+        uint32 headerLength = headers.Length > 0 ? 0xFFFFFFFFu : 0u; // -1: NUL-terminated
+        var bodyBytes = body.AsBytes();
+        void* bodyData = bodyBytes.Length > 0 ? (void*)body.CStr() : null;
+        uint32 bodyLength = (uint32)bodyBytes.Length;
+        if (WinHttpSendRequest(request, headerText, headerLength, bodyData, bodyLength, bodyLength, 0u) == 0)
+            return _WinHttpError("WinHttpSendRequest");
+        if (WinHttpReceiveResponse(request, null) == 0)
+            return _WinHttpError("WinHttpReceiveResponse");
+        uint32 status = 0u;
+        uint32 size = 4u;
+        WinHttpQueryHeaders(request, _WinHttpQueryStatusCode | _WinHttpQueryFlagNumber, null, &status, &size, null);
+        string raw = "";
+        uint32 rawSize = 0u;
+        WinHttpQueryHeaders(request, _WinHttpQueryRawHeadersCrlf, null, null, &rawSize, null); // asks for the size
+        if (rawSize > 0u)
+        {
+            var wide = new uint16[(int)(rawSize / 2u) + 1];
+            if (WinHttpQueryHeaders(request, _WinHttpQueryRawHeadersCrlf, null, &wide[0], &rawSize, null) != 0)
+                raw = _OsUtf8(&wide[0]);
+        }
+        var received = List<uint8>.Create();
+        var chunk = new uint8[16384];
+        while (true)
+        {
+            uint32 available = 0u;
+            if (WinHttpQueryDataAvailable(request, &available) == 0)
+                return _WinHttpError("WinHttpQueryDataAvailable");
+            if (available == 0u)
+                break;
+            if (available > (uint32)chunk.Length)
+                available = (uint32)chunk.Length;
+            uint32 read = 0u;
+            if (WinHttpReadData(request, &chunk[0], available, &read) == 0)
+                return _WinHttpError("WinHttpReadData");
+            if (read == 0u)
+                break;
+            for (var i = 0; i < (int)read; i += 1)
+                received.Add(chunk[i]);
+        }
+        return _HttpResult { Code = 0, Status = (int)status, Headers = raw, Body = string.FromBytes(received.ToArray()) };
+    }
+}

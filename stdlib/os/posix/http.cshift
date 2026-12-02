@@ -1,0 +1,191 @@
+// The HTTP part of the operating system layer on POSIX systems for System.Net.Http (stdlib/http.cshift), with libcurl:
+// it is loaded with dlopen for each request, so programs that send none neither link nor need it, and a request can be
+// sent from any thread (nothing global is kept; dlopen counts the loads). TLS, the certificates and the proxies
+// (https_proxy, no_proxy) are libcurl's. macOS: not yet (curl_easy_setopt is variadic, and the variadic arguments of
+// Apple's arm64 ABI are passed differently from fixed ones), so the requests report NotSupported there.
+
+namespace System.Net;
+
+using System;
+
+extern "C" void* dlopen(char* file, int mode);
+extern "C" void* dlsym(void* handle, char* name);
+extern "C" int dlclose(void* handle);
+
+// the options and infos of libcurl that are used (curl.h)
+const int _CurlOptWriteData = 10001;
+const int _CurlOptUrl = 10002;
+const int _CurlOptPostFields = 10015;
+const int _CurlOptHttpHeader = 10023;
+const int _CurlOptHeaderData = 10029;
+const int _CurlOptCustomRequest = 10036;
+const int _CurlOptAcceptEncoding = 10102;
+const int _CurlOptWriteFunction = 20011;
+const int _CurlOptHeaderFunction = 20079;
+const int _CurlOptFollowLocation = 52;
+const int _CurlOptNoSignal = 99;
+const int _CurlOptTimeoutMs = 155;
+const int _CurlOptConnectTimeoutMs = 156;
+const int _CurlOptPostFieldSizeLarge = 30120;
+const int _CurlInfoResponseCode = 0x200002;
+
+// A growing block of bytes that libcurl's callbacks append to.
+struct _HttpBuffer
+{
+    uint8* Data;
+    nuint Length;
+    nuint Capacity;
+}
+
+// libcurl's write and header callback: appends size * count bytes to the buffer. Returning less than given makes
+// libcurl stop with an error.
+nuint _HttpAppend(uint8* data, nuint size, nuint count, void* user)
+{
+    unsafe
+    {
+        var buffer = (_HttpBuffer*)user;
+        nuint n = size * count;
+        if (buffer->Length + n > buffer->Capacity)
+        {
+            nuint capacity = buffer->Capacity * 2;
+            if (capacity < buffer->Length + n)
+                capacity = buffer->Length + n + 4096;
+            var grown = (uint8*)Memory.Allocate(capacity);
+            for (nuint i = 0; i < buffer->Length; i += 1)
+                grown[i] = buffer->Data[i];
+            if (buffer->Data != null)
+                Memory.Free(buffer->Data);
+            buffer->Data = grown;
+            buffer->Capacity = capacity;
+        }
+        for (nuint i = 0; i < n; i += 1)
+            buffer->Data[buffer->Length + i] = data[i];
+        buffer->Length += n;
+        return n;
+    }
+}
+
+// the bytes of a buffer as a string (invalid UTF-8 stays as it is); frees the buffer
+string _HttpTake(ref _HttpBuffer buffer)
+{
+    unsafe
+    {
+        if (buffer.Data == null)
+            return "";
+        var bytes = new uint8[(int)buffer.Length];
+        for (var i = 0; i < bytes.Length; i += 1)
+            bytes[i] = buffer.Data[i];
+        Memory.Free(buffer.Data);
+        buffer.Data = null;
+        buffer.Length = 0u;
+        buffer.Capacity = 0u;
+        return string.FromBytes(bytes);
+    }
+}
+
+void* _HttpSym(void* lib, string name, ref bool ok)
+{
+    unsafe
+    {
+        void* p = dlsym(lib, name.CStr());
+        if (p == null)
+            ok = false;
+        return p;
+    }
+}
+
+struct _Http
+{
+    static bool Supported() { return !Process.IsMacOS(); }
+
+    static _HttpResult Send(string method, string url, HttpUrl parts, string headers, string body, int timeout)
+    {
+        if (Process.IsMacOS())
+            return _HttpResult { Code = 6, Message = "HTTP requests are not supported on macOS yet" };
+        unsafe
+        {
+            void* lib = dlopen("libcurl.so.4".CStr(), 2); // RTLD_NOW
+            if (lib == null)
+                lib = dlopen("libcurl.so".CStr(), 2);
+            if (lib == null)
+                lib = dlopen("libcurl-gnutls.so.4".CStr(), 2);
+            if (lib == null)
+                return _HttpResult { Code = 6, Message = "libcurl is missing (install libcurl4)" };
+            bool ok = true;
+            var init = (Func<void*>)_HttpSym(lib, "curl_easy_init", ref ok);
+            // curl_easy_setopt and curl_easy_getinfo are variadic; on x86-64 and arm64 Linux, a pointer or a long
+            // after the fixed arguments is passed like a fixed argument
+            var setPointer = (Func<void*, int, void*, int>)_HttpSym(lib, "curl_easy_setopt", ref ok);
+            var setLong = (Func<void*, int, nint, int>)_HttpSym(lib, "curl_easy_setopt", ref ok);
+            var setInt64 = (Func<void*, int, int64, int>)_HttpSym(lib, "curl_easy_setopt", ref ok);
+            var setFunction = (Func<void*, int, Func<uint8*, nuint, nuint, void*, nuint>, int>)_HttpSym(lib, "curl_easy_setopt", ref ok);
+            var perform = (Func<void*, int>)_HttpSym(lib, "curl_easy_perform", ref ok);
+            var getLong = (Func<void*, int, nint*, int>)_HttpSym(lib, "curl_easy_getinfo", ref ok);
+            var cleanup = (Action<void*>)_HttpSym(lib, "curl_easy_cleanup", ref ok);
+            var strerror = (Func<int, char*>)_HttpSym(lib, "curl_easy_strerror", ref ok);
+            var append = (Func<void*, char*, void*>)_HttpSym(lib, "curl_slist_append", ref ok);
+            var freeList = (Action<void*>)_HttpSym(lib, "curl_slist_free_all", ref ok);
+            if (!ok)
+            {
+                dlclose(lib);
+                return _HttpResult { Code = 6, Message = "libcurl is too old (a function is missing)" };
+            }
+            void* curl = init();
+            if (curl == null)
+            {
+                dlclose(lib);
+                return _HttpResult { Code = 5, Message = "curl_easy_init failed" };
+            }
+            setPointer(curl, _CurlOptUrl, url.CStr());
+            setLong(curl, _CurlOptNoSignal, 1);
+            setLong(curl, _CurlOptFollowLocation, 1);
+            setLong(curl, _CurlOptTimeoutMs, (nint)timeout);
+            setLong(curl, _CurlOptConnectTimeoutMs, (nint)Math.Min(timeout, 30000));
+            setPointer(curl, _CurlOptAcceptEncoding, "".CStr()); // every encoding libcurl can decompress
+            if (method != "GET" && method != "POST")
+                setPointer(curl, _CurlOptCustomRequest, method.CStr());
+            if (body.Length > 0 || method == "POST")
+            {
+                setInt64(curl, _CurlOptPostFieldSizeLarge, (int64)body.Length);
+                setPointer(curl, _CurlOptPostFields, body.CStr());
+            }
+            void* list = null;
+            foreach (var line in headers.Split('\n'))
+            {
+                var text = line.Trim();
+                if (text.Length > 0)
+                    list = append(list, text.CStr());
+            }
+            // a body without Content-Type would be sent as a form; "Expect: 100-continue" waits a second for large
+            // bodies on some servers
+            if (!headers.ToLower().Contains("expect:"))
+                list = append(list, "Expect:".CStr());
+            setPointer(curl, _CurlOptHttpHeader, list);
+            var received = _HttpBuffer { };
+            var headerBuffer = _HttpBuffer { };
+            setFunction(curl, _CurlOptWriteFunction, _HttpAppend);
+            setPointer(curl, _CurlOptWriteData, &received);
+            setFunction(curl, _CurlOptHeaderFunction, _HttpAppend);
+            setPointer(curl, _CurlOptHeaderData, &headerBuffer);
+            int code = perform(curl);
+            nint status = 0;
+            getLong(curl, _CurlInfoResponseCode, &status);
+            string message = code == 0 ? "" : string.FromCStr(strerror(code));
+            cleanup(curl);
+            if (list != null)
+                freeList(list);
+            dlclose(lib);
+            string responseHeaders = _HttpTake(ref headerBuffer);
+            string responseBody = _HttpTake(ref received);
+            if (code != 0)
+            {
+                // CURLE_COULDNT_RESOLVE_PROXY 5, _HOST 6, COULDNT_CONNECT 7, OPERATION_TIMEDOUT 28,
+                // SSL_CONNECT_ERROR 35, PEER_FAILED_VERIFICATION 60, SSL_CACERT_BADFILE 77
+                int kind = code == 5 || code == 6 ? 2 : code == 7 || code == 35 || code == 60 || code == 77 ? 3 :
+                           code == 28 ? 4 : 5;
+                return _HttpResult { Code = kind, Message = message };
+            }
+            return _HttpResult { Code = 0, Status = (int)status, Headers = responseHeaders, Body = responseBody };
+        }
+    }
+}

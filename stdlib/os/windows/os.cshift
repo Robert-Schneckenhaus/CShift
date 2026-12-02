@@ -59,8 +59,35 @@ unsafe string _OsUtf8(uint16* wide)
 // 100 ns units from 1601-01-01 (FILETIME) to 1970-01-01
 const int64 _FileTimeEpoch = 116444736000000000;
 
+extern "C" uint32 GetModuleFileNameW(void* module, uint16* name, uint32 size);
+extern "C" int _fileno(void* file);
+extern "C" int _read(int fd, void* buffer, uint32 count);
+
 struct _Os
 {
+    // reads what a pipe of popen has (up to `count` bytes) from its file descriptor, without the lock of the stream;
+    // 0 at its end
+    static int ReadPipe(void* pipe, uint8* buffer, int count)
+    {
+        unsafe
+        {
+            return _read(_fileno(pipe), buffer, (uint32)count);
+        }
+    }
+
+    // the path of the running program (GetModuleFileNameW), "" if it is unknown
+    static string ExecutablePath()
+    {
+        unsafe
+        {
+            var wide = new uint16[32768];
+            uint32 n = GetModuleFileNameW(null, &wide[0], 32767u);
+            if (n == 0u)
+                return "";
+            return _OsUtf8(&wide[0]);
+        }
+    }
+
     // 100 ns units since 1970-01-01 00:00 UTC
     static int64 NowTicks()
     {
