@@ -1,0 +1,100 @@
+# Claude Cockpit
+
+Ein persönlicher Organizer mit Claude als Assistent, geschrieben in CShift. Version 0.1: Notizen und Erinnerungen,
+Claude mit Tool-Aufrufen, Push aufs Handy über ntfy. Das Konzept und der Fahrplan stehen in [KONZEPT.md](KONZEPT.md).
+
+![Die Startseite](docs/heute.png)
+
+## Was geht schon
+
+- **Fenster** mit Heute-Ansicht, Notizen, Erinnerungen, Tools, Protokoll und Einstellungen; rechts der Assistent.
+- **Claude** (Messages API, Modell `claude-opus-5-5`) bedient die Tools selbst: „Erinnere mich morgen um 9 an den
+  Zahnarzt“, „Timer 12 Minuten“, „Notiere: …“, „Was steht diese Woche an?“. Vor dem Löschen fragt das Cockpit nach
+  (pro Tool einstellbar). Der Aufruf läuft in einem Thread, das Fenster bleibt bedienbar.
+- **Tools mit Tags:** jedes Tool hat Tags, eine Rückfrage-Stufe und lässt sich abschalten. Ein *Modus* (z. B.
+  `zeit`) legt fest, welche Tools Claude bekommt.
+- **Erinnerungen** einmalig oder wiederkehrend (täglich, werktags, wöchentlich, monatlich, jährlich), mit Dialog, Ton
+  und Push aufs Handy; erledigen, um 10 Minuten oder eine Stunde verschieben.
+- **Handy (ntfy):** Erinnerungen und Antworten kommen als Push. Was man in den Eingangskanal schreibt, landet im
+  Cockpit: `Notiz: …` wird direkt eine Notiz, alles andere beantwortet Claude per Push.
+- **Protokoll** aller Tool-Aufrufe (Fenster, Claude, Handy), auch in `protokoll.log`.
+- **Kommandozeile** für alles ohne Fenster, und `cockpit wache` als Dienst ohne Bildschirm.
+
+## Bauen und starten
+
+Es braucht `cshiftc` aus diesem Repository (die Standardbibliothek mit `System.Net.Http` ist neuer als Release 0.41):
+
+```
+cshiftc run cockpit                 # Linux
+cshiftc build cockpit               # Windows: cockpit\bin\cockpit.exe
+```
+
+Den API-Schlüssel unter *Einstellungen* eintragen oder `ANTHROPIC_API_KEY` setzen.
+
+```
+cockpit                              Fenster
+cockpit frage "Erinnere mich in 20 Minuten an den Tee"
+cockpit notizen [Suchbegriff]
+cockpit erinnerungen
+cockpit tool notes '{"action":"list"}'
+cockpit tools
+cockpit wache                        ohne Fenster: Erinnerungen und Handy-Eingang
+cockpit bild datei.png [ansicht]     das Fenster als Bild (ohne Bildschirm)
+```
+
+## Daten
+
+Alles liegt in einem Ordner: `%APPDATA%\ClaudeCockpit` (Windows), `~/.config/claude-cockpit` (Linux), oder dort, wo
+`COCKPIT_HOME` hinzeigt.
+
+| Datei | Inhalt |
+|---|---|
+| `data.json` | Notizen und Erinnerungen (wird bei jeder Änderung über eine Zwischendatei geschrieben) |
+| `settings.json` | API-Schlüssel, Modell, Aufwand, ntfy, Modus, Design |
+| `tools.json` | Tags, Rückfrage-Stufe und An/Aus der Tools |
+| `protokoll.log` | jeder Tool-Aufruf, eine Zeile, tabulatorgetrennt |
+
+## Handy einrichten
+
+1. Die App **ntfy** installieren (Android, iOS) – oder einen eigenen ntfy-Server betreiben.
+2. Im Cockpit unter *Einstellungen → Handy* auf „Zufällige Themen vorschlagen“, speichern.
+3. In der ntfy-App das Thema abonnieren, „Testnachricht senden“.
+4. Zum Schreiben ans Cockpit in der ntfy-App an das Eingangs-Thema senden.
+
+Auf ntfy.sh kann jeder ein Thema lesen und beschreiben, der seinen Namen kennt. Darum lange zufällige Namen, oder
+ein eigener Server mit Zugangstoken. Das Handy erreicht das Cockpit nur, solange es läuft (Fenster oder `wache`).
+
+## Aufbau
+
+| Datei | Inhalt |
+|---|---|
+| `src/store.cshift` | Notizen, Erinnerungen, Wiederholungen, `data.json` |
+| `src/tools.cshift` | Tool-Registry: Tags, Rückfrage, Auswahl nach Modus, Aufruf |
+| `src/tool_notes.cshift`, `src/tool_reminders.cshift` | die beiden Tools (JSON-Schemas in `src/schemas/`) |
+| `src/claude.cshift` | Messages API: Anfrage, Antwort, Kosten |
+| `src/app.cshift` | Zustand, Tool-Schleife mit Rückfragen, Erinnerungen, Handy |
+| `src/phone.cshift` | ntfy: Push und Eingang |
+| `src/ui.cshift` | das Fenster (System.Ui) |
+| `src/main.cshift` | Kommandozeile |
+
+Die eingebauten Funktionen sind Tools im selben Format wie spätere eigene: Was das Fenster tut, geht durch dieselben
+Tool-Aufrufe wie bei Claude und steht im selben Protokoll.
+
+## Tests
+
+```
+cockpit/tests/run.sh cshiftc
+```
+
+Das Skript führt die Unit-Tests aus (`test`-Blöcke in den Quellen). Danach läuft ein ganzes Gespräch mit Tool-Aufrufen,
+Rückfrage und Ablehnung gegen `tests/fake_claude.py`, einen nachgebauten API-Server auf 127.0.0.1. Zuletzt wird die
+Handy-Anbindung gegen `tests/fake_ntfy.py` geprüft. Dafür braucht es weder einen Schlüssel noch Internet.
+
+## Grenzen von 0.1
+
+- Notizen werden im Fenster einzeilig bearbeitet (Absatz = `¶`), weil `System.Ui` noch kein mehrzeiliges Textfeld hat.
+- Noch keine Spracheingabe: dafür fehlt `System.Audio` die Mikrofon-Aufnahme.
+- Unter Windows öffnet sich neben dem Fenster eine Konsole (CShift baut noch keine Programme für das GUI-Subsystem).
+- Der API-Schlüssel steht im Klartext in `settings.json` (später: Windows-Anmeldeinformationsverwaltung).
+- Rückfragen lassen sich vom Handy aus noch nicht bestätigen; das Cockpit lehnt solche Aktionen dann ab.
+- Windows-Build: kompiliert und linkt (WinHTTP, Win32), wurde aber noch nicht auf einem echten Windows gestartet.

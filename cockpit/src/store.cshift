@@ -1,0 +1,318 @@
+// The data of the cockpit: notes and reminders, kept in data.json in the data folder (DataFolder). Every change is
+// saved at once (Store.Save), so nothing is lost when the program ends.
+
+using System;
+
+struct Note
+{
+    int Id;
+    string Title;
+    string Text;
+    List<string> Tags;
+    DateTime Created;
+    DateTime Updated;
+}
+
+// How a reminder comes back after it went off.
+enum Repeat : uint8
+{
+    None,
+    Daily,
+    Weekdays,    // Monday to Friday
+    Weekly,
+    Monthly,
+    Yearly
+}
+
+struct Reminder
+{
+    int Id;
+    string Text;
+    DateTime Due;        // the next time it goes off (local time)
+    Repeat Repeat;
+    bool Fired;          // went off and does not come back (Repeat.None); shown as "abgelaufen" until done
+    bool Done;           // ticked off by the user
+    List<string> Tags;
+    DateTime Created;
+}
+
+struct Store
+{
+    List<Note> Notes;
+    List<Reminder> Reminders;
+    int NextId;
+    string Path;        // data.json; empty: kept in memory only (tests)
+
+    static Store Empty()
+    {
+        return Store { Notes = List<Note>.Create(), Reminders = List<Reminder>.Create(), NextId = 1, Path = "" };
+    }
+
+    int NewId()
+    {
+        int id = NextId;
+        NextId += 1;
+        return id;
+    }
+
+    // The note with `id`, as an index into Notes; -1 if there is none.
+    int NoteIndex(int id)
+    {
+        for (var i = 0; i < Notes.Count(); i += 1)
+        {
+            if (Notes[i].Id == id)
+                return i;
+        }
+        return -1;
+    }
+
+    int ReminderIndex(int id)
+    {
+        for (var i = 0; i < Reminders.Count(); i += 1)
+        {
+            if (Reminders[i].Id == id)
+                return i;
+        }
+        return -1;
+    }
+
+    // Loads data.json from `path`; an empty store if the file does not exist yet.
+    static Error<Store> Load(string path)
+    {
+        var store = Empty();
+        store.Path = path;
+        if (!File.Exists(path))
+            return store;
+        var text = try File.ReadAllText(path);
+        var doc = try Json.Parse(text);
+        store.NextId = JsonInt(doc, "next_id") ?? 1;
+        var notes = doc["notes"];
+        for (var i = 0; i < notes.Count(); i += 1)
+        {
+            var n = notes[i];
+            store.Notes.Add(Note {
+                Id = JsonInt(n, "id") ?? store.NewId(),
+                Title = JsonStr(n, "title") ?? "",
+                Text = JsonStr(n, "text") ?? "",
+                Tags = JsonStrings(n, "tags"),
+                Created = StoredTime(n, "created"),
+                Updated = StoredTime(n, "updated"),
+            });
+        }
+        var reminders = doc["reminders"];
+        for (var i = 0; i < reminders.Count(); i += 1)
+        {
+            var r = reminders[i];
+            store.Reminders.Add(Reminder {
+                Id = JsonInt(r, "id") ?? store.NewId(),
+                Text = JsonStr(r, "text") ?? "",
+                Due = StoredTime(r, "due"),
+                Repeat = RepeatOf(JsonStr(r, "repeat") ?? "") ?? Repeat.None,
+                Fired = JsonBool(r, "fired") ?? false,
+                Done = JsonBool(r, "done") ?? false,
+                Tags = JsonStrings(r, "tags"),
+                Created = StoredTime(r, "created"),
+            });
+        }
+        foreach (var n in store.Notes)
+            store.NextId = Math.Max(store.NextId, n.Id + 1);
+        foreach (var r in store.Reminders)
+            store.NextId = Math.Max(store.NextId, r.Id + 1);
+        return store;
+    }
+
+    JsonValue ToJson()
+    {
+        var doc = JsonValue.NewObject();
+        doc.Set("version", JsonValue.Number(1));
+        doc.Set("next_id", JsonValue.Number(NextId));
+        var notes = JsonValue.NewArray();
+        foreach (var n in Notes)
+            notes.Add(NoteJson(n));
+        doc.Set("notes", notes);
+        var reminders = JsonValue.NewArray();
+        foreach (var r in Reminders)
+            reminders.Add(ReminderJson(r));
+        doc.Set("reminders", reminders);
+        return doc;
+    }
+
+    // Writes data.json: first into data.json.tmp, then moved over the old file, so a crash leaves one of them whole.
+    Error<void> Save()
+    {
+        if (Path.Length == 0)
+            return;
+        string tmp = Path + ".tmp";
+        try File.WriteAllText(tmp, ToJson().ToIndentedString(2));
+        try File.Move(tmp, Path, true);
+    }
+}
+
+DateTime StoredTime(JsonValue v, string key)
+{
+    if (JsonStr(v, key) is string s)
+    {
+        if (DateTime.Parse(s) is DateTime t)
+            return t.IsUtc ? t.ToLocalTime() : t;
+    }
+    return DateTime.Now();
+}
+
+JsonValue NoteJson(Note n)
+{
+    var o = JsonValue.NewObject();
+    o.Set("id", JsonValue.Number(n.Id));
+    o.Set("title", JsonValue.String(n.Title));
+    o.Set("text", JsonValue.String(n.Text));
+    o.Set("tags", JsonStringArray(n.Tags));
+    o.Set("created", JsonValue.String(TimeText(n.Created)));
+    o.Set("updated", JsonValue.String(TimeText(n.Updated)));
+    return o;
+}
+
+JsonValue ReminderJson(Reminder r)
+{
+    var o = JsonValue.NewObject();
+    o.Set("id", JsonValue.Number(r.Id));
+    o.Set("text", JsonValue.String(r.Text));
+    o.Set("due", JsonValue.String(TimeText(r.Due)));
+    o.Set("repeat", JsonValue.String(RepeatName(r.Repeat)));
+    o.Set("fired", JsonValue.Bool(r.Fired));
+    o.Set("done", JsonValue.Bool(r.Done));
+    o.Set("tags", JsonStringArray(r.Tags));
+    o.Set("created", JsonValue.String(TimeText(r.Created)));
+    return o;
+}
+
+string RepeatName(Repeat r)
+{
+    switch (r)
+    {
+        case Repeat.Daily: return "daily";
+        case Repeat.Weekdays: return "weekdays";
+        case Repeat.Weekly: return "weekly";
+        case Repeat.Monthly: return "monthly";
+        case Repeat.Yearly: return "yearly";
+        default: return "none";
+    }
+}
+
+// German, for the window
+string RepeatLabel(Repeat r)
+{
+    switch (r)
+    {
+        case Repeat.Daily: return "täglich";
+        case Repeat.Weekdays: return "werktags";
+        case Repeat.Weekly: return "wöchentlich";
+        case Repeat.Monthly: return "monatlich";
+        case Repeat.Yearly: return "jährlich";
+        default: return "einmalig";
+    }
+}
+
+Optional<Repeat> RepeatOf(StringSlice name)
+{
+    string n = name.Trim().ToString().ToLower();
+    if (n == "" || n == "none" || n == "einmalig")
+        return Repeat.None;
+    if (n == "daily" || n == "täglich")
+        return Repeat.Daily;
+    if (n == "weekdays" || n == "werktags")
+        return Repeat.Weekdays;
+    if (n == "weekly" || n == "wöchentlich")
+        return Repeat.Weekly;
+    if (n == "monthly" || n == "monatlich")
+        return Repeat.Monthly;
+    if (n == "yearly" || n == "jährlich")
+        return Repeat.Yearly;
+    return null;
+}
+
+// The next time after `due` that a repeating reminder goes off, later than `now` (missed times are skipped).
+DateTime NextDue(DateTime due, Repeat repeat, DateTime now)
+{
+    var next = due;
+    int guard = 0;
+    while (next.CompareTo(now) <= 0 && guard < 100000)
+    {
+        guard += 1;
+        switch (repeat)
+        {
+            case Repeat.Daily:
+                next = next.AddDays(1.0);
+                break;
+            case Repeat.Weekdays:
+                next = next.AddDays(1.0);
+                while (next.DayOfWeek() == DayOfWeek.Saturday || next.DayOfWeek() == DayOfWeek.Sunday)
+                    next = next.AddDays(1.0);
+                break;
+            case Repeat.Weekly:
+                next = next.AddDays(7.0);
+                break;
+            case Repeat.Monthly:
+                next = next.AddMonths(1);
+                break;
+            case Repeat.Yearly:
+                next = next.AddYears(1);
+                break;
+            default:
+                return due;
+        }
+    }
+    return next;
+}
+
+// The data folder: $COCKPIT_HOME, else %APPDATA%\ClaudeCockpit on Windows, $XDG_CONFIG_HOME/claude-cockpit or
+// ~/.config/claude-cockpit elsewhere. Created if it does not exist.
+string DataFolder()
+{
+    string folder;
+    if (Process.GetEnv("COCKPIT_HOME") is string home && home.Length > 0)
+        folder = home;
+    else if (Process.IsWindows())
+        folder = Path.Combine(Process.GetEnv("APPDATA") ?? ".", "ClaudeCockpit");
+    else if (Process.GetEnv("XDG_CONFIG_HOME") is string xdg && xdg.Length > 0)
+        folder = Path.Combine(xdg, "claude-cockpit");
+    else
+        folder = Path.Combine(Path.Combine(Process.GetEnv("HOME") ?? ".", ".config"), "claude-cockpit");
+    if (!Directory.Exists(folder))
+        Directory.Create(folder);
+    return folder;
+}
+
+test "NextDue"
+{
+    var now = DateTime.Create(2026, 12, 4, 10, 0, 0);                    // a Friday
+    var due = DateTime.Create(2026, 12, 4, 9, 0, 0);
+    Assert.Equal("2026-12-05T09:00:00", TimeText(NextDue(due, Repeat.Daily, now)));
+    Assert.Equal("2026-12-07T09:00:00", TimeText(NextDue(due, Repeat.Weekdays, now)));
+    Assert.Equal("2026-12-11T09:00:00", TimeText(NextDue(due, Repeat.Weekly, now)));
+    Assert.Equal("2027-01-04T09:00:00", TimeText(NextDue(due, Repeat.Monthly, now)));
+    Assert.Equal("2027-12-04T09:00:00", TimeText(NextDue(due, Repeat.Yearly, now)));
+    // missed for weeks: the next one in the future
+    Assert.Equal("2026-12-05T09:00:00", TimeText(NextDue(DateTime.Create(2026, 11, 1, 9, 0, 0), Repeat.Daily, now)));
+}
+
+test "Store round trip"
+{
+    var store = Store.Empty();
+    store.Notes.Add(Note { Id = store.NewId(), Title = "Ideen", Text = "Zeile 1\nZeile 2 – äöü", Tags = ["privat"],
+                           Created = DateTime.Create(2026, 12, 1, 8, 0, 0), Updated = DateTime.Create(2026, 12, 1, 8, 5, 0) });
+    store.Reminders.Add(Reminder { Id = store.NewId(), Text = "Altpapier", Due = DateTime.Create(2026, 12, 8, 7, 0, 0),
+                                   Repeat = Repeat.Weekly, Tags = List<string>.Create(), Created = DateTime.Create(2026, 12, 1, 8, 0, 0) });
+    string folder = Path.Combine(Directory.GetCurrentDirectory(), "store-test");
+    Directory.Create(folder);
+    store.Path = Path.Combine(folder, "data.json");
+    if (store.Save() is error e)
+        Assert.Fail(e.Message);
+    var loaded = Store.Load(store.Path) is Store l ? l : Store.Empty();
+    Directory.Delete(folder, true);
+    Assert.Equal(1, loaded.Notes.Count());
+    Assert.Equal("Zeile 1\nZeile 2 – äöü", loaded.Notes[0].Text);
+    Assert.Equal("privat", loaded.Notes[0].Tags[0]);
+    Assert.Equal(1, loaded.Reminders.Count());
+    Assert.True(loaded.Reminders[0].Repeat == Repeat.Weekly);
+    Assert.Equal("2026-12-08T07:00:00", TimeText(loaded.Reminders[0].Due));
+    Assert.Equal(3, loaded.NextId);
+}

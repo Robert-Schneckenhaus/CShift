@@ -1,0 +1,108 @@
+// The settings of the cockpit (settings.json in the data folder): the Claude API key and model, the phone (ntfy)
+// and the active mode (the tags of the tools Claude gets).
+
+using System;
+
+struct Settings
+{
+    string ApiKey;          // empty: taken from ANTHROPIC_API_KEY
+    string ApiUrl;          // empty: Claude's API (another one for tests: COCKPIT_API_URL)
+    string Model;
+    string Effort;          // low, medium, high, xhigh, max
+    int MaxTokens;
+    string NtfyServer;      // https://ntfy.sh or a server of your own
+    string NtfyTopic;       // the phone gets reminders and answers here
+    string NtfyInbox;       // the phone writes to the cockpit here (empty: off)
+    string NtfyToken;       // access token of the ntfy server (empty: none)
+    bool PushReminders;     // reminders also go to the phone
+    List<string> Mode;      // tags of the tools Claude gets; empty: all
+    bool Dark;
+    string Path;
+
+    static Settings Default()
+    {
+        return Settings {
+            ApiKey = "",
+            ApiUrl = "",
+            Model = "claude-opus-5-5",
+            Effort = "medium",
+            MaxTokens = 16000,
+            NtfyServer = "https://ntfy.sh",
+            NtfyTopic = "",
+            NtfyInbox = "",
+            NtfyToken = "",
+            PushReminders = true,
+            Mode = List<string>.Create(),
+            Dark = false,
+            Path = "",
+        };
+    }
+
+    static Settings Load(string path)
+    {
+        var s = Default();
+        s.Path = path;
+        if (!File.Exists(path))
+            return s;
+        if (File.ReadAllText(path) is not string text)
+            return s;
+        if (Json.Parse(text) is not JsonValue doc)
+            return s;
+        s.ApiKey = JsonStr(doc, "api_key") ?? "";
+        s.ApiUrl = JsonStr(doc, "api_url") ?? "";
+        s.Model = JsonStr(doc, "model") ?? s.Model;
+        s.Effort = JsonStr(doc, "effort") ?? s.Effort;
+        s.MaxTokens = JsonInt(doc, "max_tokens") ?? s.MaxTokens;
+        s.NtfyServer = JsonStr(doc, "ntfy_server") ?? s.NtfyServer;
+        s.NtfyTopic = JsonStr(doc, "ntfy_topic") ?? "";
+        s.NtfyInbox = JsonStr(doc, "ntfy_inbox") ?? "";
+        s.NtfyToken = JsonStr(doc, "ntfy_token") ?? "";
+        s.PushReminders = JsonBool(doc, "push_reminders") ?? true;
+        s.Mode = JsonStrings(doc, "mode");
+        s.Dark = JsonBool(doc, "dark") ?? false;
+        return s;
+    }
+
+    Error<void> Save()
+    {
+        if (Path.Length == 0)
+            return;
+        var doc = JsonValue.NewObject();
+        doc.Set("api_key", JsonValue.String(ApiKey));
+        if (ApiUrl.Length > 0)
+            doc.Set("api_url", JsonValue.String(ApiUrl));
+        doc.Set("model", JsonValue.String(Model));
+        doc.Set("effort", JsonValue.String(Effort));
+        doc.Set("max_tokens", JsonValue.Number(MaxTokens));
+        doc.Set("ntfy_server", JsonValue.String(NtfyServer));
+        doc.Set("ntfy_topic", JsonValue.String(NtfyTopic));
+        doc.Set("ntfy_inbox", JsonValue.String(NtfyInbox));
+        doc.Set("ntfy_token", JsonValue.String(NtfyToken));
+        doc.Set("push_reminders", JsonValue.Bool(PushReminders));
+        doc.Set("mode", JsonStringArray(Mode));
+        doc.Set("dark", JsonValue.Bool(Dark));
+        try File.WriteAllText(Path, doc.ToIndentedString(2));
+    }
+
+    // The key that is used: the one of the settings, else the environment variable.
+    string EffectiveApiKey()
+    {
+        if (ApiKey.Trim().Length > 0)
+            return ApiKey.Trim().ToString();
+        return Process.GetEnv("ANTHROPIC_API_KEY") ?? "";
+    }
+
+    string EffectiveApiUrl()
+    {
+        if (ApiUrl.Trim().Length > 0)
+            return ApiUrl.Trim().ToString();
+        if (Process.GetEnv("COCKPIT_API_URL") is string url && url.Length > 0)
+            return url;
+        return ClaudeUrl;
+    }
+
+    bool PhoneEnabled()
+    {
+        return NtfyServer.Trim().Length > 0 && NtfyTopic.Trim().Length > 0;
+    }
+}

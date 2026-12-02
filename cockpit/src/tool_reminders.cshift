@@ -1,0 +1,241 @@
+// The built-in tool "Erinnerungen": reminders at a time, once or repeating; create, list, change, tick off, snooze,
+// delete. The scheduler (DueReminders, FireReminder) makes them go off.
+
+using System;
+
+const string RemindersSchema = embed("schemas/reminders.json");
+
+ToolInfo RemindersTool()
+{
+    return ToolInfo {
+        Name = "reminders",
+        Title = "Erinnerungen",
+        Description = "Erinnerungen des Nutzers verwalten: zu einer Uhrzeit, einmalig oder wiederkehrend. Zur fälligen " +
+                      "Zeit meldet sich das Cockpit am PC und per Push auf dem Handy. Zeiten immer als Ortszeit " +
+                      "YYYY-MM-DDTHH:MM angeben; relative Angaben (\"in 20 Minuten\", \"morgen früh\") selbst anhand " +
+                      "der aktuellen Zeit ausrechnen. Für Timer (\"in 10 Minuten\") ebenfalls create benutzen.",
+        Tags = ["zeit", "erinnerungen", "planung"],
+        Permission = Permission.ConfirmDelete,
+        Kind = "intern",
+        Enabled = true,
+        Schema = RemindersSchema,
+    };
+}
+
+string ReminderLine(Reminder r, DateTime now)
+{
+    string state = r.Done ? " (erledigt)" : r.Fired ? " (abgelaufen)" : "";
+    string repeat = r.Repeat == Repeat.None ? "" : ", " + RepeatLabel(r.Repeat);
+    string tags = r.Tags.Count() > 0 ? " [" + TagsText(r.Tags) + "]" : "";
+    return $"#{r.Id} {TimeText(r.Due)[..16]} ({TimeShort(r.Due, now)}{repeat}): {r.Text}{tags}{state}";
+}
+
+// The reminders that are not done, the next one first.
+List<Reminder> UpcomingReminders(ref Store store, bool includeDone)
+{
+    var list = List<Reminder>.Create();
+    foreach (var r in store.Reminders)
+    {
+        if (includeDone || !r.Done)
+            list.Add(r);
+    }
+    // sort by time (insertion sort: the lists are short)
+    for (var i = 1; i < list.Count(); i += 1)
+    {
+        var x = list[i];
+        var j = i - 1;
+        while (j >= 0 && list[j].Due.CompareTo(x.Due) > 0)
+        {
+            list[j + 1] = list[j];
+            j -= 1;
+        }
+        list[j + 1] = x;
+    }
+    return list;
+}
+
+ToolOutcome RunReminders(ref Store store, JsonValue input, DateTime now)
+{
+    string action = JsonStr(input, "action") ?? "";
+    switch (action)
+    {
+        case "create":
+        {
+            string text = (JsonStr(input, "text") ?? "").Trim().ToString();
+            if (text.Length == 0)
+                return ToolOutcome { IsError = true, Text = "create braucht text." };
+            if (ParseTime(JsonStr(input, "due") ?? "", now) is not DateTime due)
+                return ToolOutcome { IsError = true, Text = "create braucht due im Format YYYY-MM-DDTHH:MM." };
+            if (RepeatOf(JsonStr(input, "repeat") ?? "") is not Repeat repeat)
+                return ToolOutcome { IsError = true, Text = "repeat muss none, daily, weekdays, weekly, monthly oder yearly sein." };
+            var r = Reminder { Id = store.NewId(), Text = text, Due = due, Repeat = repeat, Tags = ParseTags(string.Join(",", JsonStrings(input, "tags").ToArray())), Created = now };
+            store.Reminders.Add(r);
+            string warning = due.CompareTo(now) < 0 ? " Achtung: der Zeitpunkt liegt in der Vergangenheit, die Erinnerung meldet sich sofort." : "";
+            return ToolOutcome { Text = "Angelegt: " + ReminderLine(r, now) + warning, Changed = true };
+        }
+        case "list":
+        {
+            var list = UpcomingReminders(ref store, JsonBool(input, "include_done") ?? false);
+            if (list.Count() == 0)
+                return ToolOutcome { Text = "Keine anstehenden Erinnerungen." };
+            var sb = StringBuilder.Create();
+            foreach (var r in list)
+                sb.Append(ReminderLine(r, now) + "\n");
+            return ToolOutcome { Text = sb.ToString() };
+        }
+        case "update":
+        {
+            int index = store.ReminderIndex(JsonInt(input, "id") ?? -1);
+            if (index < 0)
+                return ToolOutcome { IsError = true, Text = "Keine Erinnerung mit dieser Nummer." };
+            var r = store.Reminders[index];
+            if (JsonStr(input, "text") is string text && text.Trim().Length > 0)
+                r.Text = text.Trim().ToString();
+            if (JsonStr(input, "due") is string dueText)
+            {
+                if (ParseTime(dueText, now) is not DateTime due)
+                    return ToolOutcome { IsError = true, Text = "due im Format YYYY-MM-DDTHH:MM angeben." };
+                r.Due = due;
+                r.Fired = false;
+                r.Done = false;
+            }
+            if (JsonStr(input, "repeat") is string repeatText)
+            {
+                if (RepeatOf(repeatText) is not Repeat repeat)
+                    return ToolOutcome { IsError = true, Text = "repeat muss none, daily, weekdays, weekly, monthly oder yearly sein." };
+                r.Repeat = repeat;
+            }
+            if (input["tags"].IsArray())
+                r.Tags = ParseTags(string.Join(",", JsonStrings(input, "tags").ToArray()));
+            store.Reminders[index] = r;
+            return ToolOutcome { Text = "Geändert: " + ReminderLine(r, now), Changed = true };
+        }
+        case "done":
+        {
+            int index = store.ReminderIndex(JsonInt(input, "id") ?? -1);
+            if (index < 0)
+                return ToolOutcome { IsError = true, Text = "Keine Erinnerung mit dieser Nummer." };
+            CompleteReminder(ref store, index, now);
+            return ToolOutcome { Text = "Erledigt: " + ReminderLine(store.Reminders[index], now), Changed = true };
+        }
+        case "snooze":
+        {
+            int index = store.ReminderIndex(JsonInt(input, "id") ?? -1);
+            if (index < 0)
+                return ToolOutcome { IsError = true, Text = "Keine Erinnerung mit dieser Nummer." };
+            int minutes = JsonInt(input, "minutes") ?? 10;
+            if (minutes < 1)
+                minutes = 1;
+            SnoozeReminder(ref store, index, minutes, now);
+            return ToolOutcome { Text = "Verschoben: " + ReminderLine(store.Reminders[index], now), Changed = true };
+        }
+        case "delete":
+        {
+            int index = store.ReminderIndex(JsonInt(input, "id") ?? -1);
+            if (index < 0)
+                return ToolOutcome { IsError = true, Text = "Keine Erinnerung mit dieser Nummer." };
+            var r = store.Reminders[index];
+            store.Reminders.RemoveAt(index);
+            return ToolOutcome { Text = "Gelöscht: " + ReminderLine(r, now), Changed = true };
+        }
+        default:
+            return ToolOutcome { IsError = true, Text = "Unbekannte action: \"" + action + "\" (create, list, update, done, snooze, delete)." };
+    }
+}
+
+// Ticks a reminder off. A repeating one moves to its next time instead.
+void CompleteReminder(ref Store store, int index, DateTime now)
+{
+    var r = store.Reminders[index];
+    if (r.Repeat != Repeat.None)
+    {
+        r.Due = NextDue(r.Due, r.Repeat, now);
+        r.Fired = false;
+    }
+    else
+    {
+        r.Done = true;
+    }
+    store.Reminders[index] = r;
+}
+
+void SnoozeReminder(ref Store store, int index, int minutes, DateTime now)
+{
+    var r = store.Reminders[index];
+    r.Due = now.AddMinutes((double)minutes);
+    r.Fired = false;
+    r.Done = false;
+    store.Reminders[index] = r;
+}
+
+// The ids of the reminders that are due at `now` and have not gone off yet.
+List<int> DueReminders(ref Store store, DateTime now)
+{
+    var ids = List<int>.Create();
+    foreach (var r in store.Reminders)
+    {
+        if (!r.Done && !r.Fired && r.Due.CompareTo(now) <= 0)
+            ids.Add(r.Id);
+    }
+    return ids;
+}
+
+// A reminder went off: a repeating one moves to its next time, a single one is marked as fired (it stays in the
+// list until it is ticked off). Returns the reminder as it was when it went off.
+Reminder FireReminder(ref Store store, int id, DateTime now)
+{
+    int index = store.ReminderIndex(id);
+    var fired = store.Reminders[index];
+    var r = fired;
+    if (r.Repeat != Repeat.None)
+        r.Due = NextDue(r.Due, r.Repeat, now);
+    else
+        r.Fired = true;
+    store.Reminders[index] = r;
+    return fired;
+}
+
+string DescribeRemindersCall(ref Store store, JsonValue input)
+{
+    string action = JsonStr(input, "action") ?? "";
+    int index = store.ReminderIndex(JsonInt(input, "id") ?? -1);
+    string which = index >= 0 ? "\"" + store.Reminders[index].Text + "\"" : "#" + (JsonInt(input, "id") ?? 0).ToString();
+    switch (action)
+    {
+        case "delete": return "Erinnerung " + which + " löschen";
+        case "update": return "Erinnerung " + which + " ändern";
+        case "create": return "Erinnerung \"" + (JsonStr(input, "text") ?? "") + "\" um " + (JsonStr(input, "due") ?? "?") + " anlegen";
+        default: return "Erinnerungen: " + action;
+    }
+}
+
+test "reminders tool and scheduler"
+{
+    var store = Store.Empty();
+    var now = DateTime.Create(2026, 12, 2, 10, 0, 0);
+    var a = RunReminders(ref store, J("{\"action\":\"create\",\"text\":\"Zahnarzt anrufen\",\"due\":\"2026-12-02T10:30\"}"), now);
+    Assert.False(a.IsError);
+    var b = RunReminders(ref store, J("{\"action\":\"create\",\"text\":\"Altpapier\",\"due\":\"2026-12-02T10:20\",\"repeat\":\"weekly\"}"), now);
+    Assert.False(b.IsError);
+    var bad = RunReminders(ref store, J("{\"action\":\"create\",\"text\":\"x\",\"due\":\"bald\"}"), now);
+    Assert.True(bad.IsError);
+    var list = RunReminders(ref store, J("{\"action\":\"list\"}"), now);
+    Assert.True(list.Text.IndexOf("Altpapier") < list.Text.IndexOf("Zahnarzt"));   // sorted by time
+
+    Assert.Equal(0, DueReminders(ref store, now).Count());
+    var later = DateTime.Create(2026, 12, 2, 10, 45, 0);
+    var due = DueReminders(ref store, later);
+    Assert.Equal(2, due.Count());
+    foreach (var id in due)
+        FireReminder(ref store, id, later);
+    Assert.Equal(0, DueReminders(ref store, later).Count());
+    Assert.True(store.Reminders[0].Fired);                                   // the single one stays, fired
+    Assert.Equal("2026-12-09T10:20:00", TimeText(store.Reminders[1].Due));    // the weekly one moved on
+
+    var snoozed = RunReminders(ref store, J("{\"action\":\"snooze\",\"id\":1,\"minutes\":15}"), later);
+    Assert.False(snoozed.IsError);
+    Assert.Equal("2026-12-02T11:00:00", TimeText(store.Reminders[0].Due));
+    Assert.False(store.Reminders[0].Fired);
+    RunReminders(ref store, J("{\"action\":\"done\",\"id\":1}"), later);
+    Assert.True(store.Reminders[0].Done);
+}

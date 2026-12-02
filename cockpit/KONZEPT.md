@@ -1,7 +1,22 @@
-# Claude Cockpit – Konzept (Entwurf v0.1)
+# Claude Cockpit – Konzept (v0.2)
 
 Ein Desktop-Tool (zuerst Windows), in dem ein Sprachassistent auf Basis von Claude Termine, Erinnerungen, Timer,
 Notizen, Todos und Listen verwaltet und eine erweiterbare, getaggte Toolsammlung nutzt – alles in einer Oberfläche.
+
+---
+
+## 0. Entscheidungen (2.12.2026)
+
+| Frage | Entscheidung | Folge |
+|---|---|---|
+| Assistent für eigene Tools oder Fernsteuerung von Claude Code? | **beides** | Kern: Assistent über die Messages API mit eigenen Tools. Claude Code wird später ein Tool (Sitzung in einem Projekt starten, Ergebnis abholen). |
+| Termine/Todos eigen oder synchronisiert? | **nur in der App** | eigene Datenhaltung (`data.json`), kein Kalender-Sync; Export (iCal, Markdown) später, damit nichts eingesperrt ist |
+| Handy? | **ja** | über **ntfy**: Push für Erinnerungen und Antworten, ein Eingangs-Thema für Nachrichten ans Cockpit – ohne eigene Handy-App |
+| Technik | **CShift**, die Sprache wird erweitert, wo nötig | erste Erweiterung: `System.Net.Http` (WinHTTP/libcurl) in der Standardbibliothek |
+| Erste Tools | **Notizen, Erinnerung** | beide fertig in 0.1; weitere später |
+
+Stand der Umsetzung: siehe [README.md](README.md). Was die Sprache als Nächstes braucht: mehrzeiliges Textfeld,
+Mikrofon-Eingabe, GUI-Subsystem unter Windows, HTTP unter macOS ([Todo.md](../Todo.md)).
 
 ---
 
@@ -125,7 +140,7 @@ das Skript, schlägt Tags/Schema vor, testet es im Probelauf, **du gibst es frei
 - **Prompt-Caching** für Systemprompt + Toolliste (stabile Reihenfolge), damit jede Sprachanfrage billig und schnell
   bleibt.
 
-### 3.1 Technologie-Optionen
+### 3.1 Technologie-Optionen (entschieden: CShift)
 
 | Option | Vorteile | Nachteile |
 |---|---|---|
@@ -134,8 +149,8 @@ das Skript, schlägt Tags/Schema vor, testet es im Probelauf, **du gibst es frei
 | C: .NET (WinUI 3/WPF) + C# | sehr gute Windows-Integration, offizielles C#-SDK | Windows-gebunden |
 | D: **CShift + System.Ui** | Eigenes Ökosystem, „Dogfooding“ für die Sprache | Es fehlen noch TLS/HTTPS, Mikrofon-Eingabe, Toasts, JSON-Schema-Tooling → viel Infrastrukturarbeit vor dem ersten Nutzen |
 
-Pragmatisch: Cockpit mit A bauen, und Option D als Langfrist-Ziel bzw. Antrieb für fehlende CShift-Bibliotheken
-(HTTPS über WinHTTP per C-Interop, Mikrofon über waveIn) sehen.
+Entschieden ist D: Das Cockpit treibt die fehlenden CShift-Bibliotheken voran. HTTPS ist erledigt (WinHTTP unter
+Windows, libcurl unter Linux). Als Nächstes folgen Mikrofon (waveIn/ALSA) und ein mehrzeiliges Textfeld.
 
 ---
 
@@ -196,18 +211,18 @@ Pragmatisch: Cockpit mit A bauen, und Option D als Langfrist-Ziel bzw. Antrieb f
 
 ## 6. Vorgeschlagener Fahrplan
 
-| Phase | Inhalt | Ergebnis |
+| Phase | Inhalt | Stand |
 |---|---|---|
-| **0 – Entscheidungen** | Fragen aus Kapitel 5 klären, Tech-Stack festlegen | dieses Dokument v1.0 |
-| **1 – Text-Kern** | Tray-App, Oberfläche (Heute/Todos/Notizen/Listen), SQLite, Claude mit internen Tools per Texteingabe, Protokoll | nutzbar ohne Sprache |
-| **2 – Zeit** | Erinnerungen, Timer, Termine, Windows-Toasts, Scheduler | ersetzt Wecker/Notizzettel |
-| **3 – Sprache** | Push-to-Talk, whisper.cpp, TTS, Bestätigungskarten | Sprachassistent |
-| **4 – Toolsammlung** | Tool-Registry, Tags, Rechte, Skript-/exe-/MCP-Tools, Tag-Vorfilter + Tool Search | erweiterbar |
-| **5 – Wachstum** | Claude erzeugt Tools, Routinen, Briefing, Kalender-Sync, Handy-Push | „Cockpit“ |
+| **0 – Entscheidungen** | Fragen aus Kapitel 5 klären, Tech-Stack festlegen | ✅ Kapitel 0 |
+| **1 – Text-Kern** | Oberfläche, Datenhaltung, Claude mit internen Tools per Texteingabe, Protokoll | ✅ 0.1 (JSON statt SQLite) |
+| **2 – Zeit** | Erinnerungen, Timer, Wiederholungen, Scheduler, Handy-Push | ✅ 0.1 (Erinnerungen/Timer); offen: Termine mit Dauer, Windows-Toasts, Tray |
+| **3 – Sprache** | Push-to-Talk, Mikrofon in `System.Audio`, whisper.cpp, TTS | offen |
+| **4 – Toolsammlung** | Tool-Registry, Tags, Rechte ✅; offen: Skript-/exe-/MCP-Tools, Tool Search bei vielen Tools, Claude Code als Tool | teilweise |
+| **5 – Wachstum** | Todos, Listen, Claude erzeugt Tools, Routinen, Briefing, Export | offen |
 
 ---
 
-## 7. Offene Fragen an dich
+## 7. Offene Fragen an dich (beantwortet: Kapitel 0)
 
 1. Assistent für eigene Tools (a) oder Fernsteuerung von Claude Code (b) – oder beides?
 2. Sollen Termine/Todos im Cockpit leben oder mit Google/Outlook/… synchronisiert werden? Welche Dienste nutzt du?

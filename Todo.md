@@ -54,6 +54,16 @@ the git log.
         keyboard (Enter on "Choose file..." does not open it: browsers need a click there), folders on phones (no
         `webkitdirectory`).
 
+- [ ] **`System.Net.Http`, the next steps** (the HTTP client of the Claude Cockpit, [cockpit/](cockpit/README.md)):
+      - checking WinHTTP on a real Windows (the cross build links; it was not run, as Wine does not start here);
+      - macOS: `curl_easy_setopt` is variadic, and Apple's arm64 ABI passes variadic arguments on the stack, so the
+        dlopen way of Linux does not work there (a small C wrapper, or NSURLSession);
+      - streaming responses (server-sent events) for answers that appear while they are written, binary bodies
+        (`uint8[]`), and WebAssembly through `fetch` of the page.
+- [ ] **What the Claude Cockpit needs next** ([cockpit/KONZEPT.md](cockpit/KONZEPT.md)): a multi-line text box in
+      `System.Ui` (notes are edited in one line for now), input from the microphone (`AudioInput`: waveIn, ALSA
+      capture) for speech, and programs for the GUI subsystem of Windows (a `cshift.json` key; now a console window
+      opens next to the window).
 - [ ] **`System.Audio`, the next steps** (0.38 has `AudioOutput` on Windows, Linux and in the browser):
       - checking on real machines: waveOut was tested under Wine only, and Firefox in the CI has no sound output (its
         AudioContext stays suspended, so tests/audio-browser-check.mjs checks only the writes there);
