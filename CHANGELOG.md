@@ -6,6 +6,23 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Projects
+- `cshiftc new game2d` ([cli.md](docs/cli.md#new-game2d)): a 2D game with a window, after a few questions (the name,
+  the folder, the graphics library, sound, the size of the picture; Enter takes the default, options such as
+  `--audio system` or `--yes` answer them in advance). The game draws a picture of pixels that
+  [MiniFB](https://github.com/emoon/minifb) shows; a rectangle moves with the arrow keys. It builds for Windows and
+  Linux (`cshiftc build`) and for the browser (`cshiftc publish`, one HTML file), and a GitHub workflow builds all
+  three. Sound comes from `System.Audio`.
+- `cSources` and `cFlags` in `cshift.json` ([build.md](docs/build.md)): C sources that clang compiles and links with
+  the program, also from libraries and per platform. The objects are kept in `obj/c/<target>/` and only compiled again
+  when a source, a header or the options change. A library can bring its C code instead of prebuilt libraries per
+  platform (`deps/minifb` of `new game2d` does).
+
+### WebAssembly
+- MiniFB in the browser: `web/cshift.js` provides its functions on the `<canvas>` (`mfb_open_ex`, `mfb_update_ex`,
+  the key and mouse buffers and callbacks, the timers), and `mfb_update_ex` suspends the program until the next frame
+  like `glfwPollEvents` ([wasm.md](docs/wasm.md#minifb)).
+
 ### User interfaces
 - `Window.SetDarkFrame(dark)`: the title bar and the borders of the window in dark colors (Windows 10 20H1 and 11,
   `DWMWA_USE_IMMERSIVE_DARK_MODE`); elsewhere it does nothing. `Window.SystemPrefersDark()`: whether the user chose

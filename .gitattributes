@@ -15,3 +15,6 @@ tests/projects/embed/data/** -text
 # shell
 *.cshift linguist-language=C#
 *.csh linguist-language=C#
+
+# The template of "cshiftc new game2d", which cshc embeds: the same bytes on every checkout.
+templates/game2d/** text eol=lf

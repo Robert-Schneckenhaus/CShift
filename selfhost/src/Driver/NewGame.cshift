@@ -1,0 +1,335 @@
+// cshc new game2d [folder] [options]: a 2D game with a window. It asks for the name, the folder, the graphics library
+// and the sound (Enter takes the default in brackets; options answer a question in advance, --yes takes every default)
+// and copies templates/game2d, which is embedded in cshc: the program (project/), and the graphics library as a CShift
+// library with its C sources (minifb/ -> deps/minifb).
+
+namespace CShift.Driver;
+
+using System;
+
+const string GameMain = embed("../../../templates/game2d/project/src/main.cshift");
+const string GameSound = embed("../../../templates/game2d/project/src/Sound.cshift");
+const string GameProjectFile = embed("../../../templates/game2d/project/cshift.json");
+const string GameReadme = embed("../../../templates/game2d/project/README.md");
+const string GameIgnore = embed("../../../templates/game2d/project/gitignore");
+const string GameAttributes = embed("../../../templates/game2d/project/gitattributes");
+const string GameWorkflow = embed("../../../templates/game2d/project/workflow/build.yml");
+
+const string MiniFbProjectFile = embed("../../../templates/game2d/minifb/cshift.json");
+const string MiniFbLicense = embed("../../../templates/game2d/minifb/LICENSE");
+const string MiniFbReadme = embed("../../../templates/game2d/minifb/README.md");
+const ReadOnlySlice<string> MiniFbSourceNames = embed_filenames("../../../templates/game2d/minifb/src/*.cshift");
+const ReadOnlySlice<string> MiniFbSourceTexts = embed("../../../templates/game2d/minifb/src/*.cshift");
+const ReadOnlySlice<string> MiniFbIncludeNames = embed_filenames("../../../templates/game2d/minifb/c/include/*.h");
+const ReadOnlySlice<string> MiniFbIncludeTexts = embed("../../../templates/game2d/minifb/c/include/*.h");
+const ReadOnlySlice<string> MiniFbCNames = embed_filenames("../../../templates/game2d/minifb/c/src/*.c");
+const ReadOnlySlice<string> MiniFbCTexts = embed("../../../templates/game2d/minifb/c/src/*.c");
+const ReadOnlySlice<string> MiniFbHNames = embed_filenames("../../../templates/game2d/minifb/c/src/*.h");
+const ReadOnlySlice<string> MiniFbHTexts = embed("../../../templates/game2d/minifb/c/src/*.h");
+const ReadOnlySlice<string> MiniFbWindowsNames = embed_filenames("../../../templates/game2d/minifb/c/src/windows/*");
+const ReadOnlySlice<string> MiniFbWindowsTexts = embed("../../../templates/game2d/minifb/c/src/windows/*");
+const ReadOnlySlice<string> MiniFbX11Names = embed_filenames("../../../templates/game2d/minifb/c/src/x11/*");
+const ReadOnlySlice<string> MiniFbX11Texts = embed("../../../templates/game2d/minifb/c/src/x11/*");
+
+// The answers that make a game project.
+struct GameSettings
+{
+    string Name;
+    string Folder;
+    string Graphics;    // "minifb"
+    string Audio;       // "none" or "system"
+    int Width;
+    int Height;
+}
+
+// True once the standard input has ended: every question takes its default from then on, so a default that does not
+// work must end 'new game2d' instead of being asked for again.
+bool InputEnded;
+
+// The answer to a question: a line of the standard input, or 'fallback' for an empty line, at the end of the input and
+// without questions (--yes).
+string AskLine(string question, string fallback, bool interactive)
+{
+    if (!interactive || InputEnded)
+        return fallback;
+    Console.Write(question + " [" + fallback + "]: ");
+    var line = Console.ReadLine();
+    if (line is string text)
+    {
+        string answer = text.Trim().ToString();
+        return answer.Length > 0 ? answer : fallback;
+    }
+    Console.WriteLine("");
+    InputEnded = true;
+    return fallback;
+}
+
+// One of 'choices' (each "key|text"): by its number or its key; the key of the choice.
+string AskChoice(string question, ReadOnlySlice<string> choices, int fallback, bool interactive)
+{
+    if (!interactive)
+        return choices[fallback].Split('|')[0].ToString();
+    Console.WriteLine(question);
+    for (var i = 0; i < choices.Length; i += 1)
+    {
+        var parts = choices[i].Split('|');
+        Console.WriteLine("  " + (i + 1).ToString() + ") " + parts[1].ToString());
+    }
+    while (true)
+    {
+        string answer = AskLine("Choice", (fallback + 1).ToString(), true).ToLower();
+        for (var i = 0; i < choices.Length; i += 1)
+        {
+            string key = choices[i].Split('|')[0].ToString();
+            if (answer == (i + 1).ToString() || answer == key)
+                return key;
+        }
+        Console.WriteLine("Please answer with a number from 1 to " + choices.Length.ToString() + ".");
+    }
+}
+
+// "320x200" -> the width and the height (each 16 to 4096).
+bool ParseSize(string text, ref int width, ref int height)
+{
+    var parts = text.ToLower().Replace(" ", "").Split('x');
+    if (parts.Length != 2)
+        return false;
+    var w = parts[0].ParseInt();
+    var h = parts[1].ParseInt();
+    if (w is int wv && h is int hv && wv >= 16 && wv <= 4096 && hv >= 16 && hv <= 4096)
+    {
+        width = wv;
+        height = hv;
+        return true;
+    }
+    return false;
+}
+
+// Why a folder cannot take the new project; "" if it can (it does not exist, or it is empty).
+string FolderProblem(string folder)
+{
+    if (File.Exists(folder))
+        return "'" + folder + "' is a file";
+    if (Directory.Exists(folder) && Directory.GetEntries(folder).Count() > 0)
+        return "the folder '" + folder + "' already exists and is not empty";
+    return "";
+}
+
+const ReadOnlySlice<string> GraphicsChoices = ["minifb|MiniFB - a window that shows a picture of pixels (Windows, Linux, browser)"];
+const ReadOnlySlice<string> AudioChoices = ["none|None", "system|System.Audio - sound output of the standard library (Windows, Linux, browser)"];
+
+// cshc new game2d [folder] [--name <name>] [--graphics minifb] [--audio none|system] [--size <w>x<h>] [--yes]
+int NewGame2d(string[] args, int first)
+{
+    var s = GameSettings { Name = "", Folder = "", Graphics = "", Audio = "" };
+    string size = "";
+    bool interactive = true;
+    for (var i = first; i < args.Length; i += 1)
+    {
+        string a = args[i];
+        bool hasValue = i + 1 < args.Length;
+        if ((a == "-y" || a == "--yes"))
+            interactive = false;
+        else if (a == "--name" && hasValue)
+        {
+            i += 1;
+            s.Name = args[i];
+        }
+        else if ((a == "--graphics" || a == "--lib") && hasValue)
+        {
+            i += 1;
+            s.Graphics = args[i].ToLower();
+        }
+        else if (a == "--audio" && hasValue)
+        {
+            i += 1;
+            s.Audio = args[i].ToLower();
+        }
+        else if (a == "--size" && hasValue)
+        {
+            i += 1;
+            size = args[i];
+        }
+        else if (a.Length > 0 && a[0] == '-')
+        {
+            Console.WriteErrorLine("error: unknown option '" + a + "' for 'new game2d' (or a value is missing)");
+            return 2;
+        }
+        else if (s.Folder.Length == 0)
+            s.Folder = a;
+        else
+        {
+            Console.WriteErrorLine("error: 'new game2d' takes one folder, not '" + a + "' as well");
+            return 2;
+        }
+    }
+    if (s.Graphics.Length > 0 && s.Graphics != "minifb")
+    {
+        Console.WriteErrorLine("error: unknown graphics library '" + s.Graphics + "' (there is: minifb)");
+        return 2;
+    }
+    if (s.Audio.Length > 0 && s.Audio != "none" && s.Audio != "system")
+    {
+        Console.WriteErrorLine("error: unknown audio choice '" + s.Audio + "' (none or system)");
+        return 2;
+    }
+    if (size.Length > 0 && !ParseSize(size, ref s.Width, ref s.Height))
+    {
+        Console.WriteErrorLine("error: the size '" + size + "' is not <width>x<height> (16 to 4096 each, e.g. 320x180)");
+        return 2;
+    }
+
+    if (interactive)
+        Console.WriteLine("A new 2D game. Press Enter to take the answer in [brackets].\n");
+
+    // the name: from the folder if one is given
+    if (s.Name.Length == 0 && s.Folder.Length > 0)
+    {
+        string trimmed = s.Folder.Replace("\\", "/");
+        while (trimmed.Length > 1 && trimmed[trimmed.Length - 1] == '/')
+            trimmed = trimmed.Substring(0, trimmed.Length - 1);
+        s.Name = Path.GetFileName(trimmed);
+    }
+    while (s.Name.Length == 0 || !ValidProjectName(s.Name))
+    {
+        if (s.Name.Length > 0)
+        {
+            Console.WriteErrorLine("'" + s.Name + "' is not a valid project name (letters, digits, '_', '-' and '.')");
+            if (!interactive)
+                return 2;
+        }
+        s.Name = AskLine("Project name", "game", interactive);
+    }
+
+    // the folder: <current folder>/<name> by default
+    if (s.Folder.Length == 0)
+    {
+        while (true)
+        {
+            s.Folder = AskLine("Project folder", Path.Combine(Directory.GetCurrentDirectory(), s.Name), interactive);
+            string problem = FolderProblem(s.Folder);
+            if (problem.Length == 0)
+                break;
+            Console.WriteErrorLine(problem);
+            if (!interactive || InputEnded)
+                return 1;
+        }
+    }
+    else if (FolderProblem(s.Folder).Length > 0)
+    {
+        Console.WriteErrorLine("error: " + FolderProblem(s.Folder));
+        return 1;
+    }
+
+    if (s.Graphics.Length == 0)
+        s.Graphics = AskChoice("Graphics library:", GraphicsChoices, 0, interactive);
+    if (s.Audio.Length == 0)
+        s.Audio = AskChoice("Audio:", AudioChoices, 0, interactive);
+    if (s.Width == 0)
+    {
+        while (true)
+        {
+            string answer = AskLine("Size of the picture in pixels (width x height; the window scales it up)", "320x180", interactive);
+            if (ParseSize(answer, ref s.Width, ref s.Height))
+                break;
+            Console.WriteErrorLine("'" + answer + "' is not <width>x<height> (16 to 4096 each, e.g. 320x180)");
+        }
+    }
+
+    var created = CreateGame2d(s);
+    if (created is error createdError)
+    {
+        Console.WriteErrorLine("error: " + createdError.Message);
+        return 1;
+    }
+    if (interactive)
+        Console.WriteLine("");
+    // the folder as the user would type it: relative to the current one if it is below it
+    string relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), s.Folder);
+    string where = relative.StartsWith("..") || IsAbsolutePath(relative) ? s.Folder : relative;
+    Console.WriteLine("Created the game '" + s.Name + "' in " + s.Folder + "\n  cd " + where + "\n  " + CompilerName() +
+                      " run          the game in a window\n  " + CompilerName() + " publish      bin/" + s.Name + ".html, the game for the browser");
+    return 0;
+}
+
+// The template text with the placeholders filled in, and the lines between "//#if audio" and "//#endif" kept only with
+// sound.
+string FillTemplate(string text, GameSettings s, int scale)
+{
+    bool audio = s.Audio == "system";
+    var result = StringBuilder.Create();
+    bool keep = true;
+    foreach (var rawLine in text.Replace("\r\n", "\n").Split('\n'))
+    {
+        string line = rawLine.ToString();
+        string marker = line.Trim().ToString();
+        if (marker == "//#if audio")
+        {
+            keep = audio;
+            continue;
+        }
+        if (marker == "//#endif")
+        {
+            keep = true;
+            continue;
+        }
+        if (keep)
+            result.Append(line + "\n");
+    }
+    string filled = result.ToString();
+    // Split leaves an empty part after the last line break
+    if (filled.EndsWith("\n\n") && !text.EndsWith("\n\n"))
+        filled = filled.Substring(0, filled.Length - 1);
+    string soundRow = audio ? "| `src/Sound.cshift` | the sound: beeps through `System.Audio` of the standard library |\n" : "";
+    return filled.Replace("{{NAME}}", s.Name).Replace("{{WIDTH}}", s.Width.ToString()).Replace("{{HEIGHT}}", s.Height.ToString())
+                 .Replace("{{SCALE}}", scale.ToString()).Replace("{{SOUND_ROW}}", soundRow);
+}
+
+Error<void> WriteTemplateFile(string folder, string relative, string text)
+{
+    string path = Path.Combine(folder, relative);
+    string dir = Path.GetDirectory(path);
+    if (dir.Length > 0 && !Directory.Exists(dir) && !Directory.Create(dir))
+        return error("cannot create '" + dir + "'");
+    var wrote = File.WriteAllText(path, text.Replace("\r\n", "\n"));
+    if (wrote is error e)
+        return error("cannot write '" + path + "': " + e.Message);
+    return;
+}
+
+Error<void> WriteTemplateFiles(string folder, string relativeDir, ReadOnlySlice<string> names, ReadOnlySlice<string> texts)
+{
+    for (var i = 0; i < names.Length; i += 1)
+        try WriteTemplateFile(folder, relativeDir + "/" + names[i], texts[i]);
+    return;
+}
+
+Error<void> CreateGame2d(GameSettings s)
+{
+    if (!Directory.Exists(s.Folder) && !Directory.Create(s.Folder))
+        return error("cannot create '" + s.Folder + "'");
+    // the window: the picture as large as fits into 1024 x 768, at least once
+    int scale = Math.Max(1, Math.Min(1024 / s.Width, 768 / s.Height));
+    string f = s.Folder;
+    try WriteTemplateFile(f, "cshift.json", FillTemplate(GameProjectFile, s, scale));
+    try WriteTemplateFile(f, "README.md", FillTemplate(GameReadme, s, scale));
+    try WriteTemplateFile(f, ".gitignore", GameIgnore);
+    try WriteTemplateFile(f, ".gitattributes", GameAttributes);
+    try WriteTemplateFile(f, ".github/workflows/build.yml", FillTemplate(GameWorkflow, s, scale));
+    try WriteTemplateFile(f, "src/main.cshift", FillTemplate(GameMain, s, scale));
+    if (s.Audio == "system")
+        try WriteTemplateFile(f, "src/Sound.cshift", GameSound);
+
+    // the graphics library (only MiniFB for now)
+    string lib = "deps/minifb";
+    try WriteTemplateFile(f, lib + "/cshift.json", MiniFbProjectFile);
+    try WriteTemplateFile(f, lib + "/LICENSE", MiniFbLicense);
+    try WriteTemplateFile(f, lib + "/README.md", MiniFbReadme);
+    try WriteTemplateFiles(f, lib + "/src", MiniFbSourceNames, MiniFbSourceTexts);
+    try WriteTemplateFiles(f, lib + "/c/include", MiniFbIncludeNames, MiniFbIncludeTexts);
+    try WriteTemplateFiles(f, lib + "/c/src", MiniFbCNames, MiniFbCTexts);
+    try WriteTemplateFiles(f, lib + "/c/src", MiniFbHNames, MiniFbHTexts);
+    try WriteTemplateFiles(f, lib + "/c/src/windows", MiniFbWindowsNames, MiniFbWindowsTexts);
+    try WriteTemplateFiles(f, lib + "/c/src/x11", MiniFbX11Names, MiniFbX11Texts);
+    return;
+}

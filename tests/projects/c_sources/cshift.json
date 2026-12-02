@@ -1,0 +1,12 @@
+{
+	"name": "c_sources",
+	"sources": ["src"],
+	"dependencies": ["lib"],
+	"cSources": ["c"],
+	"cFlags": ["-DBASE=40"],
+	"platforms": {
+		"windows": { "cFlags": ["-DEXTRA=2"] },
+		"linux": { "cFlags": ["-DEXTRA=2"] },
+		"macos": { "cFlags": ["-DEXTRA=2"] }
+	}
+}

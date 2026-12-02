@@ -1,0 +1,61 @@
+# Builds the game with the latest release of CShift: the program for Windows and for Linux, and the page for the
+# browser (one HTML file). Each is kept as an artifact of the run (Actions -> the run -> Artifacts).
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: cshift-*-linux-x64-standalone
+            compiler: ./cshiftc
+            artifact: {{NAME}}-linux-x64
+            files: bin/{{NAME}}
+          - os: windows-latest
+            asset: cshift-*-windows-x64-standalone.exe
+            compiler: ./cshiftc.exe
+            artifact: {{NAME}}-windows-x64
+            files: bin/{{NAME}}.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # the compiler of the latest release: one file with clang and the C library (Windows) inside
+      - name: Download CShift
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo Robert-Schneckenhaus/CShift --pattern "${{ matrix.asset }}" --output "${{ matrix.compiler }}"
+          chmod +x "${{ matrix.compiler }}"
+          "${{ matrix.compiler }}" --version
+
+      # MiniFB draws with X11 on Linux
+      - name: X11 headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libx11-dev
+
+      - name: Build
+        shell: bash
+        run: ${{ matrix.compiler }} build
+
+      - name: Build the page for the browser
+        if: runner.os == 'Linux'
+        run: ${{ matrix.compiler }} publish
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.files }}
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: {{NAME}}-web
+          path: bin/{{NAME}}.html

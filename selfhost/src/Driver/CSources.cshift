@@ -1,0 +1,115 @@
+// C sources of a project ("cSources" in cshift.json): clang compiles them into obj/c/<target>/ and the program links
+// the objects. A library brings its C code this way (deps/minifb of 'cshiftc new game2d'), so that no prebuilt library
+// per platform is needed.
+
+namespace CShift.Driver;
+
+using System;
+
+// The time a file was last written, in ticks; 0 if it does not exist.
+int64 WriteTicks(string path)
+{
+    if (File.GetLastWriteTimeUtc(path) is DateTime time)
+        return time.Ticks;
+    return 0;
+}
+
+// The newest header (.h) in the directories of the C sources and in the include paths (not their subdirectories): a
+// change in it compiles every C source again.
+int64 NewestHeaderTicks(BuildOptions o)
+{
+    var dirs = List<string>.Create();
+    foreach (var source in o.CSources)
+    {
+        string dir = Path.GetDirectory(source);
+        if (!dirs.Contains(dir))
+            dirs.Add(dir);
+    }
+    foreach (var inc in o.IncludePaths)
+    {
+        if (!dirs.Contains(inc))
+            dirs.Add(inc);
+    }
+    int64 newest = 0;
+    foreach (var dir in dirs)
+    {
+        foreach (var name in Directory.GetEntries(dir.Length > 0 ? dir : "."))
+        {
+            if (name.EndsWith(".h"))
+                newest = Math.Max(newest, WriteTicks(Path.Combine(dir, name)));
+        }
+    }
+    return newest;
+}
+
+// The name of a C source's object file in the object folder: its path with the separators replaced, so that two files
+// with the same name in different folders do not collide.
+string CObjectName(string source, string baseDir, string objExt)
+{
+    string relative = Path.GetRelativePath(baseDir.Length > 0 ? baseDir : ".", source).Replace("\\", "/");
+    var name = StringBuilder.Create();
+    foreach (var c in relative)
+    {
+        bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+        name.Append(plain ? c.ToString() : (c == '.' && name.Length() > 0 ? "." : "_"));
+    }
+    return Path.ChangeExtension(name.ToString(), objExt);
+}
+
+// Compiles the C sources that changed; the object files of all of them.
+Error<List<string>> CompileCSources(BuildOptions o, string ccPath, string targetFlag, bool windows)
+{
+    string objExt = windows ? ".obj" : ".o";
+    string baseDir = o.ProjectDir;
+    string target = o.Target.Length > 0 ? o.Target.ToLower() : "host";
+    string objDir = Path.Combine(baseDir.Length > 0 ? baseDir : ".", "obj/c/" + target.Replace("/", "_").Replace("\\", "_"));
+    if (!Directory.Exists(objDir) && !Directory.Create(objDir))
+        return error("cannot create '" + objDir + "'");
+
+    // the options of every file; when they change (another clang, -O, an include path), everything is compiled again
+    var options = StringBuilder.Create();
+    options.Append(" -c" + targetFlag + " -O" + o.Optimize.ToString());
+    if (o.Debug)
+        options.Append(" -g");
+    foreach (var inc in o.IncludePaths)
+        options.Append(" -I\"" + NativePath(inc, windows) + "\"");
+    foreach (var def in o.Defines)
+        options.Append(" -D" + def);
+    foreach (var flag in o.CFlags)
+        options.Append(" " + flag);
+    string optionText = "\"" + ccPath + "\"" + options.ToString();
+    string stampFile = Path.Combine(objDir, "options.txt");
+    bool sameOptions = false;
+    if (File.ReadAllText(stampFile) is string previous)
+        sameOptions = previous == optionText;
+    int64 headers = NewestHeaderTicks(o);
+
+    var objects = List<string>.Create();
+    int compiledCount = 0;
+    foreach (var source in o.CSources)
+    {
+        string obj = Path.Combine(objDir, CObjectName(source, baseDir, objExt));
+        objects.Add(obj);
+        int64 objTicks = WriteTicks(obj);
+        if (sameOptions && objTicks > 0 && objTicks >= WriteTicks(source) && objTicks >= headers)
+            continue;
+        string command = optionText + " \"" + NativePath(source, windows) + "\" -o \"" + NativePath(obj, windows) + "\"";
+        if (o.Verbose)
+            Console.WriteErrorLine(command);
+        if (Process.Run(command) != 0)
+        {
+            File.Delete(obj);
+            return error("compiling the C source '" + source + "' failed");
+        }
+        compiledCount += 1;
+    }
+    if (!sameOptions)
+    {
+        var wrote = File.WriteAllText(stampFile, optionText);
+        if (wrote is error e)
+            return error("cannot write '" + stampFile + "': " + e.Message);
+    }
+    if (compiledCount > 0 && o.FromProject && !o.Run && !o.Test)
+        Console.WriteLine("Compiled " + compiledCount.ToString() + " C source" + (compiledCount == 1 ? "" : "s"));
+    return objects;
+}

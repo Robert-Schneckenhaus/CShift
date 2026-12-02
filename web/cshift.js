@@ -11,7 +11,10 @@
 //     (requestAnimationFrame), the backend saves and restores the functions on the way (selfhost/src/Wasm/Gen.cshift);
 //   * the window of System.Ui (cshift_ui_*, see stdlib/os/wasi/ui.cshift): its frames are drawn on the canvas, the input
 //     of the mouse and the keyboard goes to the program, and cshift_ui_wait suspends it until there is input;
-//   * the sound output of System.Audio (cshift_audio_*, see stdlib/os/wasi/audio.cshift) with Web Audio.
+//   * the sound output of System.Audio (cshift_audio_*, see stdlib/os/wasi/audio.cshift) with Web Audio;
+//   * MiniFB (mfb_*, the library of 'cshiftc new game2d'): the window is the <canvas>, which shows the program's picture
+//     of 32-bit pixels scaled up; mfb_update_ex suspends the program until the next frame, keys and mouse go to its
+//     buffers and callbacks.
 //
 //   import { run } from "./cshift.js";
 //   const program = await run("game.wasm", { canvas, files: { "/data/map.json": "data/map.json" }, onOutput });
@@ -153,6 +156,7 @@ class Program {
         this.downloads = new Set(); // files written in DOWNLOADS: offered as downloads when the program waits
         this.confirmClose = false;
         this.audioState = null; // the sound output of System.Audio (see audio())
+        this.mfbState = null;   // the window of MiniFB (see mfb())
     }
 
     // ---- memory helpers ----
@@ -636,6 +640,263 @@ class Program {
             glfwSetFramebufferSizeCallback: (w, cb) => self.setCallback("framebufferSize", cb),
             glfwSetWindowSizeCallback: (w, cb) => self.setCallback("windowSize", cb),
             glfwGetProcAddress: (name) => self.procAddress(self.cstring(name)),
+        };
+    }
+
+    // ---- MiniFB (templates/game2d/minifb: the functions of MiniFB.h) ----
+    // One window: the canvas. The program draws a picture of 32-bit pixels (0xAARRGGBB) that mfb_update_ex scales to
+    // the canvas (nearest neighbour, or into the viewport); the call suspends the program until the next frame of the
+    // browser, and the events of the frame reach the key and mouse buffers and the callbacks when it is resumed.
+    mfb() {
+        const self = this;
+        const v = () => self.view();
+        const STATE_OK = 0, STATE_EXIT = -1, STATE_INVALID_WINDOW = -2, STATE_INVALID_BUFFER = -3;
+        const WINDOW = 1; // the handle of the one window
+        const state = () => {
+            if (!self.mfbState) {
+                self.mfbState = {
+                    open: false, closed: false, width: 0, height: 0, context: null, picture: null, image: null,
+                    keys: 0, buttons: 0, mouseX: 0, mouseY: 0, scrollX: 0, scrollY: 0, fps: 60, viewport: null,
+                    smooth: false, callbacks: {}, timers: new Map(), nextTimer: 1, active: true, keyNames: new Map(),
+                };
+            }
+            return self.mfbState;
+        };
+        const call = (name, ...args) => self.callback(state().callbacks[name], WINDOW, ...args);
+        const listen = (m) => {
+            const canvas = self.canvas;
+            canvas.tabIndex = canvas.tabIndex >= 0 ? canvas.tabIndex : 0;
+            const key = (e, pressed) => {
+                const code = KEYS[e.code] ?? -1;
+                if (code >= 0 || pressed) e.preventDefault();
+                self.events.push(() => {
+                    if (code >= 0 && code < 512) self.u8()[m.keys + code] = pressed ? 1 : 0;
+                    call("keyboard", code, modsOf(e), pressed ? 1 : 0);
+                    if (pressed && e.key.length === 1 && !e.ctrlKey && !e.metaKey) call("char", e.key.codePointAt(0));
+                });
+            };
+            canvas.addEventListener("keydown", (e) => key(e, true));
+            canvas.addEventListener("keyup", (e) => key(e, false));
+            const position = (e) => {
+                const r = canvas.getBoundingClientRect();
+                return [Math.floor(((e.clientX - r.left) * m.width) / r.width), Math.floor(((e.clientY - r.top) * m.height) / r.height)];
+            };
+            canvas.addEventListener("mousemove", (e) => {
+                const [x, y] = position(e);
+                self.events.push(() => {
+                    m.mouseX = x;
+                    m.mouseY = y;
+                    call("mouseMove", x, y);
+                });
+            });
+            // the buttons of the browser, 0 (left), 1 (middle) and 2 (right), are 1, 3 and 2 in MiniFB
+            const button = (e, pressed) => {
+                canvas.focus();
+                const b = e.button === 0 ? 1 : e.button === 1 ? 3 : e.button === 2 ? 2 : e.button + 1;
+                self.events.push(() => {
+                    if (b < 8) self.u8()[m.buttons + b] = pressed ? 1 : 0;
+                    call("mouseButton", b, modsOf(e), pressed ? 1 : 0);
+                });
+            };
+            canvas.addEventListener("mousedown", (e) => button(e, true));
+            canvas.addEventListener("mouseup", (e) => button(e, false));
+            canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+            canvas.addEventListener("wheel", (e) => {
+                e.preventDefault();
+                const dx = -e.deltaX / 100, dy = -e.deltaY / 100;
+                self.events.push(() => {
+                    m.scrollX += dx;
+                    m.scrollY += dy;
+                    call("mouseScroll", modsOf(e), dx, dy);
+                });
+            }, { passive: false });
+            canvas.addEventListener("focus", () => self.events.push(() => {
+                m.active = true;
+                call("active", 1);
+            }));
+            canvas.addEventListener("blur", () => self.events.push(() => {
+                m.active = false;
+                // no key stays held when the page loses the keyboard
+                self.u8().fill(0, m.keys, m.keys + 512);
+                call("active", 0);
+            }));
+        };
+        const open = (title, width, height) => {
+            const m = state();
+            if (!self.canvas || m.open) return 0;
+            m.open = true;
+            m.width = width;
+            m.height = height;
+            self.pixelRatio = self.options.pixelRatio ?? 1;
+            self.canvas.width = width * self.pixelRatio;
+            self.canvas.height = height * self.pixelRatio;
+            if (self.options.resizeCanvas !== false && !self.canvas.style.width) self.canvas.style.width = width + "px";
+            if (self.options.setTitle !== false && title) document.title = self.cstring(title);
+            m.context = self.canvas.getContext("2d", { alpha: false });
+            m.keys = self.instance.exports.malloc(512);
+            m.buttons = self.instance.exports.malloc(8);
+            self.u8().fill(0, m.keys, m.keys + 512);
+            self.u8().fill(0, m.buttons, m.buttons + 8);
+            listen(m);
+            self.options.onWindow?.(width, height, title ? self.cstring(title) : "");
+            return WINDOW;
+        };
+        // the picture (width x height pixels at buffer) on the canvas
+        const draw = (m, buffer, width, height) => {
+            if (!m.picture || m.picture.width !== width || m.picture.height !== height) {
+                m.picture = new OffscreenCanvas(width, height);
+                m.image = new ImageData(width, height);
+            }
+            // 0xAARRGGBB little-endian is B, G, R, A in memory; the canvas wants R, G, B, A (opaque)
+            const src = self.u8().subarray(buffer, buffer + width * height * 4);
+            const dst = m.image.data;
+            for (let i = 0; i < src.length; i += 4) {
+                dst[i] = src[i + 2];
+                dst[i + 1] = src[i + 1];
+                dst[i + 2] = src[i];
+                dst[i + 3] = 255;
+            }
+            m.picture.getContext("2d").putImageData(m.image, 0, 0);
+            const c = m.context;
+            const r = self.pixelRatio;
+            const [x, y, w, h] = m.viewport ?? [0, 0, m.width, m.height];
+            c.imageSmoothingEnabled = m.smooth;
+            if (m.viewport) {
+                c.fillStyle = "#000";
+                c.fillRect(0, 0, self.canvas.width, self.canvas.height);
+            }
+            c.drawImage(m.picture, x * r, y * r, w * r, h * r);
+        };
+        // a frame of the browser: the program is suspended in the call and continues with the events of the frame
+        const update = (window, buffer, width, height) => {
+            const m = state();
+            if (self.rewinding) {
+                self.instance.exports.__cs_wasm_stop_rewind();
+                self.rewinding = false;
+                m.scrollX = 0;
+                m.scrollY = 0;
+                const events = self.events;
+                self.events = [];
+                for (const e of events) e();
+                return m.closed ? STATE_EXIT : STATE_OK;
+            }
+            if (!m.open || window !== WINDOW) return STATE_INVALID_WINDOW;
+            if (m.closed) return STATE_EXIT;
+            if (buffer !== null) {
+                if (!buffer || width <= 0 || height <= 0) return STATE_INVALID_BUFFER;
+                draw(m, buffer, width, height);
+            }
+            self.instance.exports.__cs_wasm_start_unwind(self.asyncData);
+            self.suspended = true;
+            return STATE_OK;
+        };
+        const unsigned = (ptr, value) => {
+            if (ptr) v().setUint32(ptr, value, true);
+        };
+        const timer = (id) => state().timers.get(id) ?? { start: performance.now(), last: performance.now() };
+        return {
+            mfb_open: (title, width, height) => open(title, width, height),
+            mfb_open_ex: (title, width, height) => open(title, width, height),
+            mfb_update: (window, buffer) => update(window, buffer, state().width, state().height),
+            mfb_update_ex: update,
+            mfb_update_events: (window) => update(window, null, 0, 0),
+            mfb_close() {
+                state().closed = true;
+            },
+            mfb_wait_sync: () => (state().closed ? 0 : 1),
+            mfb_set_target_fps(fps) {
+                state().fps = fps;
+            },
+            mfb_get_target_fps: () => state().fps,
+            mfb_set_title(window, title) {
+                if (self.options.setTitle !== false) document.title = self.cstring(title);
+            },
+            mfb_show_cursor(window, show) {
+                if (self.canvas) self.canvas.style.cursor = show ? "" : "none";
+            },
+            mfb_set_viewport(window, x, y, width, height) {
+                const m = state();
+                if (x + width > m.width || y + height > m.height) return 0;
+                m.viewport = [x, y, width, height];
+                return 1;
+            },
+            mfb_set_viewport_best_fit(window, oldWidth, oldHeight) {
+                const m = state();
+                const scale = Math.min(m.width / oldWidth, m.height / oldHeight);
+                const w = Math.floor(oldWidth * scale), h = Math.floor(oldHeight * scale);
+                m.viewport = [Math.floor((m.width - w) / 2), Math.floor((m.height - h) / 2), w, h];
+                return 1;
+            },
+            mfb_set_stretch_mode(window, mode) {
+                state().smooth = mode === 1;
+                return 1;
+            },
+            mfb_get_window_width: () => state().width,
+            mfb_get_window_height: () => state().height,
+            mfb_get_window_size(window, width, height) {
+                unsigned(width, state().width);
+                unsigned(height, state().height);
+            },
+            mfb_is_window_active: () => (state().active ? 1 : 0),
+            mfb_is_mouse_inside: () => 1,
+            mfb_get_mouse_x: () => state().mouseX,
+            mfb_get_mouse_y: () => state().mouseY,
+            mfb_get_mouse_scroll_x: () => state().scrollX,
+            mfb_get_mouse_scroll_y: () => state().scrollY,
+            mfb_get_mouse_button_buffer: () => state().buttons,
+            mfb_get_key_buffer: () => state().keys,
+            mfb_get_key_name(key) {
+                const m = state();
+                const code = Object.keys(KEYS).find((k) => KEYS[k] === key);
+                const name = code ? code.replace(/^Key|^Digit/, "") : "Unknown";
+                if (!m.keyNames.has(name)) m.keyNames.set(name, self.newCString(name));
+                return m.keyNames.get(name);
+            },
+            mfb_set_active_callback(w, cb) {
+                state().callbacks.active = cb;
+            },
+            mfb_set_resize_callback(w, cb) {
+                state().callbacks.resize = cb;
+            },
+            mfb_set_close_callback(w, cb) {
+                state().callbacks.close = cb;
+            },
+            mfb_set_keyboard_callback(w, cb) {
+                state().callbacks.keyboard = cb;
+            },
+            mfb_set_char_input_callback(w, cb) {
+                state().callbacks.char = cb;
+            },
+            mfb_set_mouse_button_callback(w, cb) {
+                state().callbacks.mouseButton = cb;
+            },
+            mfb_set_mouse_move_callback(w, cb) {
+                state().callbacks.mouseMove = cb;
+            },
+            mfb_set_mouse_scroll_callback(w, cb) {
+                state().callbacks.mouseScroll = cb;
+            },
+            mfb_timer_create() {
+                const m = state();
+                const id = m.nextTimer++;
+                m.timers.set(id, { start: performance.now(), last: performance.now() });
+                return id;
+            },
+            mfb_timer_destroy(id) {
+                state().timers.delete(id);
+            },
+            mfb_timer_reset(id) {
+                const t = timer(id);
+                t.start = t.last = performance.now();
+            },
+            mfb_timer_now: (id) => (performance.now() - timer(id).start) / 1000,
+            mfb_timer_delta(id) {
+                const t = timer(id);
+                const now = performance.now();
+                const delta = (now - t.last) / 1000;
+                t.last = now;
+                return delta;
+            },
         };
     }
 
@@ -1436,7 +1697,7 @@ class Program {
 
     // ---- start and the frames ----
     async start(module) {
-        const env = { ...this.glfw(), ...this.ui(), ...this.audio() };
+        const env = { ...this.glfw(), ...this.ui(), ...this.audio(), ...this.mfb() };
         for (const [name, [, f]] of Object.entries(this.glFunctions())) env[name] = f;
         Object.assign(env, this.options.imports ?? {});
         // a function the program needs but nobody has: an error when it is called

@@ -1,0 +1,332 @@
+namespace MiniFB;
+
+//! [MiniFB](https://github.com/emoon/minifb): a window that shows a picture of 32-bit pixels (`0xAARRGGBB`), with the
+//! keyboard, the mouse and a frame timer. The C library is compiled with the program on Windows and Linux (`cSources`
+//! in `cshift.json`); in the browser (`cshiftc publish`) the page provides these functions, and
+//! [mfb_update_ex] waits for the next frame of the browser.
+//!
+//! ```
+//! mfb_window* window = mfb_open_ex("Game", 640, 480, WindowFlags.Resizable);
+//! var pixels = new uint32[320 * 240];
+//! while (true)
+//! {
+//!     // draw into pixels, then show them
+//!     unsafe
+//!     {
+//!         if (mfb_update_ex(window, &pixels[0], 320, 240) != UpdateState.Ok)
+//!             break;
+//!     }
+//!     mfb_wait_sync(window);
+//! }
+//! ```
+//!
+//! The functions keep the names of the C library, so its documentation (MiniFB.h) applies as it is; those with a text
+//! also take a `string`.
+
+/// A window of MiniFB (opaque: only used through pointers).
+struct mfb_window
+{
+    int _opaque;
+}
+
+/// A timer of MiniFB (opaque: only used through pointers).
+struct mfb_timer
+{
+    int _opaque;
+}
+
+/// The result of [mfb_update_ex] and [mfb_update_events]: `Ok` while the window is open.
+enum UpdateState : int32
+{
+    Ok = 0,
+    Exit = -1,
+    InvalidWindow = -2,
+    InvalidBuffer = -3,
+    InternalError = -4
+}
+
+/// The options of [mfb_open_ex] (combined with `|`).
+enum WindowFlags : uint32
+{
+    None = 0x00,
+    Resizable = 0x01,
+    Fullscreen = 0x02,
+    FullscreenDesktop = 0x04,
+    Borderless = 0x08,
+    AlwaysOnTop = 0x10
+}
+
+/// How the picture is scaled to the window ([mfb_set_stretch_mode]).
+enum StretchMode : int32
+{
+    Nearest = 0,
+    Bilinear = 1
+}
+
+/// The mouse buttons: `Button1` is the left one, `Button2` the right one, `Button3` the middle one.
+enum MouseButton : int32
+{
+    Button0 = 0,
+    Button1 = 1,
+    Button2 = 2,
+    Button3 = 3,
+    Button4 = 4,
+    Button5 = 5,
+    Button6 = 6,
+    Button7 = 7
+}
+
+/// The modifier keys that are held during a key or mouse event (combined with `|`).
+enum KeyMod : int32
+{
+    None = 0x0000,
+    Shift = 0x0001,
+    Control = 0x0002,
+    Alt = 0x0004,
+    Super = 0x0008,
+    CapsLock = 0x0010,
+    NumLock = 0x0020
+}
+
+/// The keys (the codes of MiniFB, which are those of GLFW).
+enum Key : int32
+{
+    Unknown = -1,
+    Space = 32,
+    Apostrophe = 39,
+    Comma = 44,
+    Minus = 45,
+    Period = 46,
+    Slash = 47,
+    Digit0 = 48,
+    Digit1 = 49,
+    Digit2 = 50,
+    Digit3 = 51,
+    Digit4 = 52,
+    Digit5 = 53,
+    Digit6 = 54,
+    Digit7 = 55,
+    Digit8 = 56,
+    Digit9 = 57,
+    Semicolon = 59,
+    Equal = 61,
+    A = 65,
+    B = 66,
+    C = 67,
+    D = 68,
+    E = 69,
+    F = 70,
+    G = 71,
+    H = 72,
+    I = 73,
+    J = 74,
+    K = 75,
+    L = 76,
+    M = 77,
+    N = 78,
+    O = 79,
+    P = 80,
+    Q = 81,
+    R = 82,
+    S = 83,
+    T = 84,
+    U = 85,
+    V = 86,
+    W = 87,
+    X = 88,
+    Y = 89,
+    Z = 90,
+    LeftBracket = 91,
+    Backslash = 92,
+    RightBracket = 93,
+    GraveAccent = 96,
+    World1 = 161,
+    World2 = 162,
+    Escape = 256,
+    Enter = 257,
+    Tab = 258,
+    Backspace = 259,
+    Insert = 260,
+    Delete = 261,
+    Right = 262,
+    Left = 263,
+    Down = 264,
+    Up = 265,
+    PageUp = 266,
+    PageDown = 267,
+    Home = 268,
+    End = 269,
+    CapsLock = 280,
+    ScrollLock = 281,
+    NumLock = 282,
+    PrintScreen = 283,
+    Pause = 284,
+    F1 = 290,
+    F2 = 291,
+    F3 = 292,
+    F4 = 293,
+    F5 = 294,
+    F6 = 295,
+    F7 = 296,
+    F8 = 297,
+    F9 = 298,
+    F10 = 299,
+    F11 = 300,
+    F12 = 301,
+    F13 = 302,
+    F14 = 303,
+    F15 = 304,
+    F16 = 305,
+    F17 = 306,
+    F18 = 307,
+    F19 = 308,
+    F20 = 309,
+    F21 = 310,
+    F22 = 311,
+    F23 = 312,
+    F24 = 313,
+    F25 = 314,
+    Keypad0 = 320,
+    Keypad1 = 321,
+    Keypad2 = 322,
+    Keypad3 = 323,
+    Keypad4 = 324,
+    Keypad5 = 325,
+    Keypad6 = 326,
+    Keypad7 = 327,
+    Keypad8 = 328,
+    Keypad9 = 329,
+    KeypadDecimal = 330,
+    KeypadDivide = 331,
+    KeypadMultiply = 332,
+    KeypadSubtract = 333,
+    KeypadAdd = 334,
+    KeypadEnter = 335,
+    KeypadEqual = 336,
+    LeftShift = 340,
+    LeftControl = 341,
+    LeftAlt = 342,
+    LeftSuper = 343,
+    RightShift = 344,
+    RightControl = 345,
+    RightAlt = 346,
+    RightSuper = 347,
+    Menu = 348
+}
+
+/// Opens a window of `width` x `height` pixels; null if it cannot be opened.
+extern "C" mfb_window* mfb_open(char* title, uint32 width, uint32 height);
+/// Opens a window with [WindowFlags]; null if it cannot be opened.
+extern "C" mfb_window* mfb_open_ex(char* title, uint32 width, uint32 height, WindowFlags flags);
+/// Shows `buffer` (32-bit pixels, the size of the window) and handles the events.
+extern "C" UpdateState mfb_update(mfb_window* window, void* buffer);
+/// Shows `buffer`, a picture of `width` x `height` pixels scaled to the window, and handles the events.
+extern "C" UpdateState mfb_update_ex(mfb_window* window, void* buffer, uint32 width, uint32 height);
+/// Handles the events without showing a new picture.
+extern "C" UpdateState mfb_update_events(mfb_window* window);
+/// Closes the window: the next update returns [UpdateState.Exit].
+extern "C" void mfb_close(mfb_window* window);
+/// Waits until the next frame of [mfb_set_target_fps]; false when the window is closed.
+extern "C" bool mfb_wait_sync(mfb_window* window);
+/// The frames a second that [mfb_wait_sync] waits for (60 by default).
+extern "C" void mfb_set_target_fps(uint32 fps);
+/// The frames a second of [mfb_set_target_fps].
+extern "C" uint32 mfb_get_target_fps();
+
+/// Sets the title of the window.
+extern "C" void mfb_set_title(mfb_window* window, char* title);
+
+// The functions with a text, for a string of CShift: C takes the text followed by a 0 byte (CStr).
+
+/// Opens a window of `width` x `height` pixels; null if it cannot be opened.
+mfb_window* mfb_open(string title, uint32 width, uint32 height)
+{
+    unsafe
+    {
+        return mfb_open(title.CStr(), width, height);
+    }
+}
+
+/// Opens a window with [WindowFlags]; null if it cannot be opened.
+mfb_window* mfb_open_ex(string title, uint32 width, uint32 height, WindowFlags flags)
+{
+    unsafe
+    {
+        return mfb_open_ex(title.CStr(), width, height, flags);
+    }
+}
+
+/// Sets the title of the window.
+void mfb_set_title(mfb_window* window, string title)
+{
+    unsafe
+    {
+        mfb_set_title(window, title.CStr());
+    }
+}
+
+/// The name of a key ("Escape", "A", ...).
+string mfb_key_name(Key key)
+{
+    unsafe
+    {
+        return string.FromCStr(mfb_get_key_name(key));
+    }
+}
+/// Shows or hides the mouse pointer over the window.
+extern "C" void mfb_show_cursor(mfb_window* window, bool show);
+/// Draws the picture into this part of the window only.
+extern "C" bool mfb_set_viewport(mfb_window* window, uint32 offsetX, uint32 offsetY, uint32 width, uint32 height);
+/// Draws the picture as large as fits into the window, keeping its proportions (call it after a resize).
+extern "C" bool mfb_set_viewport_best_fit(mfb_window* window, uint32 oldWidth, uint32 oldHeight);
+/// How the picture is scaled to the window.
+extern "C" bool mfb_set_stretch_mode(mfb_window* window, StretchMode mode);
+/// The width of the window in pixels.
+extern "C" uint32 mfb_get_window_width(mfb_window* window);
+/// The height of the window in pixels.
+extern "C" uint32 mfb_get_window_height(mfb_window* window);
+/// True while the window has the keyboard focus.
+extern "C" bool mfb_is_window_active(mfb_window* window);
+
+/// The x position of the mouse in the window.
+extern "C" int mfb_get_mouse_x(mfb_window* window);
+/// The y position of the mouse in the window.
+extern "C" int mfb_get_mouse_y(mfb_window* window);
+/// The horizontal turn of the mouse wheel since the last update.
+extern "C" float mfb_get_mouse_scroll_x(mfb_window* window);
+/// The vertical turn of the mouse wheel since the last update.
+extern "C" float mfb_get_mouse_scroll_y(mfb_window* window);
+/// One byte for each [MouseButton]: 1 while it is held.
+extern "C" uint8* mfb_get_mouse_button_buffer(mfb_window* window);
+/// One byte for each [Key] code (512): 1 while the key is held.
+extern "C" uint8* mfb_get_key_buffer(mfb_window* window);
+/// The name of a key ("Escape", "A", ...).
+extern "C" char* mfb_get_key_name(Key key);
+
+/// Called when the window gets or loses the keyboard focus.
+extern "C" void mfb_set_active_callback(mfb_window* window, Action<mfb_window*, bool> callback);
+/// Called with the new width and height when the window changes its size.
+extern "C" void mfb_set_resize_callback(mfb_window* window, Action<mfb_window*, int, int> callback);
+/// Called when the window is about to close: return true to let it close.
+extern "C" void mfb_set_close_callback(mfb_window* window, Func<mfb_window*, bool> callback);
+/// Called for each key that is pressed (true) or released (false).
+extern "C" void mfb_set_keyboard_callback(mfb_window* window, Action<mfb_window*, Key, KeyMod, bool> callback);
+/// Called with the Unicode code point of each character typed.
+extern "C" void mfb_set_char_input_callback(mfb_window* window, Action<mfb_window*, uint32> callback);
+/// Called for each mouse button that is pressed (true) or released (false).
+extern "C" void mfb_set_mouse_button_callback(mfb_window* window, Action<mfb_window*, MouseButton, KeyMod, bool> callback);
+/// Called with the new position when the mouse moves.
+extern "C" void mfb_set_mouse_move_callback(mfb_window* window, Action<mfb_window*, int, int> callback);
+/// Called when the mouse wheel turns.
+extern "C" void mfb_set_mouse_scroll_callback(mfb_window* window, Action<mfb_window*, KeyMod, float, float> callback);
+
+/// A timer that starts now.
+extern "C" mfb_timer* mfb_timer_create();
+/// Frees a timer.
+extern "C" void mfb_timer_destroy(mfb_timer* timer);
+/// Starts the timer again at 0.
+extern "C" void mfb_timer_reset(mfb_timer* timer);
+/// The seconds since the timer started.
+extern "C" double mfb_timer_now(mfb_timer* timer);
+/// The seconds since the last call of `mfb_timer_delta` (or since the start).
+extern "C" double mfb_timer_delta(mfb_timer* timer);

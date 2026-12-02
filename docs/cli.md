@@ -6,6 +6,7 @@ page.
 
 ```
 cshiftc new hello            a new project
+cshiftc new game2d           a 2D game with a window (asks a few questions)
 cshiftc run hello            build it and run it
 cshiftc publish hello        the program for the browser: hello/bin/hello.html
 ```
@@ -16,6 +17,7 @@ cshiftc publish hello        the program for the browser: hello/bin/hello.html
 |---|---|
 | `cshiftc [options] a.cshift b.cshift` | compiles the files into one program, without a project |
 | [`cshiftc new <folder>`](#new) | creates a project: `cshift.json`, `src/main.cshift`, `.gitignore` |
+| [`cshiftc new game2d [folder]`](#new-game2d) | creates a 2D game with a window (MiniFB), after a few questions |
 | [`cshiftc build [project]`](#build-and-run) | builds the project: `bin/<name>` (`.exe` on Windows) |
 | [`cshiftc run [project] [-- args]`](#build-and-run) | builds the project and runs it; the arguments after `--` go to the program |
 | [`cshiftc publish [project \| files]`](#publish) | the program for the browser: one HTML file with everything in it |
@@ -41,6 +43,46 @@ cshiftc run
 
 The project builds an executable from the files in `src/`. The [app template](https://github.com/Robert-Schneckenhaus/cshift-app-template)
 on GitHub is the same project with a CI workflow that builds it.
+
+### new game2d
+
+```
+cshiftc new game2d
+```
+
+A 2D game: a window that shows a picture of pixels which the program draws, on Windows, Linux and in the browser.
+`cshiftc` asks a few questions; Enter takes the answer in brackets:
+
+```
+Project name [game]: quest
+Project folder [C:\Users\me\code\quest]:
+Graphics library:
+  1) MiniFB - a window that shows a picture of pixels (Windows, Linux, browser)
+Choice [1]:
+Audio:
+  1) None
+  2) System.Audio - sound output of the standard library (Windows, Linux, browser)
+Choice [1]: 2
+Size of the picture in pixels (width x height; the window scales it up) [320x180]:
+```
+
+`cshiftc run` in the new folder opens the window: a rectangle that the arrow keys move, Esc or the close button
+quits (with sound, Space beeps). The project:
+
+| | |
+|---|---|
+| `src/main.cshift` | the game loop: input, drawing into an array of 32-bit pixels, `mfb_update_ex` shows it |
+| `src/Sound.cshift` | with System.Audio: beeps made by the program, refilled once a frame |
+| `deps/minifb/` | [MiniFB](https://github.com/emoon/minifb) as a library (`dependencies`): its functions declared in CShift, and its C sources, which `cshiftc` compiles with the program ([`cSources`](build.md)), so no prebuilt library is needed |
+| `.github/workflows/build.yml` | builds the program for Windows and Linux and the page for the browser on GitHub, as artifacts of the run |
+
+`cshiftc build` makes the program for the system it runs on (Linux needs the X11 headers, `libx11-dev`);
+`cshiftc publish` makes `bin/<name>.html` on any system, where the page's runtime provides MiniFB on a `<canvas>`
+([wasm.md](wasm.md#games-in-the-browser)).
+
+The questions can be answered in advance, for scripts: a folder (the name is taken from it), `--name <name>`,
+`--graphics minifb`, `--audio none|system`, `--size <width>x<height>`; `--yes` takes the defaults for the rest. The
+folder must not exist or must be empty. (`cshiftc new ./game2d` makes an ordinary project in a folder named `game2d`.)
 
 ## build and run
 

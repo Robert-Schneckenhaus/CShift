@@ -1,0 +1,1 @@
+the C source 'nope.c' does not exist

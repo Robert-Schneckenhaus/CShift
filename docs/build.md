@@ -38,9 +38,11 @@ FFI, libraries), but not *how* a project is described. This document fills that 
 | `optimize` | 0–3 (like `-O0` … `-O3`) | `2` |
 | `links` | libraries for the linker: a name (`-l<name>`) or a file (`libs/libminifb.a`, `x.o`, `x.lib`; has a path or extension); in addition to `link "name"` in source code | `[]` |
 | `includePaths` | search paths for C headers (`using X from "h.h"`), relative to `cshift.json` | `[]` |
-| `dependencies` | libraries the project uses: folders (or `cshift.json` files) of projects with `"type": "library"`, relative to `cshift.json`. Their `sources`, `links`, `includePaths`, `libraryPaths`, `defines` and `ffiApi` (with their `platforms` entries for the platform that is built) become a part of the project; libraries may have dependencies themselves, one that is reached twice is used once, a cycle is an error ([projects](language/projects.md#libraries)) | `[]` |
+| `dependencies` | libraries the project uses: folders (or `cshift.json` files) of projects with `"type": "library"`, relative to `cshift.json`. Their `sources`, `links`, `includePaths`, `libraryPaths`, `defines`, `ffiApi`, `cSources` and `cFlags` (with their `platforms` entries for the platform that is built) become a part of the project; libraries may have dependencies themselves, one that is reached twice is used once, a cycle is an error ([projects](language/projects.md#libraries)) | `[]` |
 | `defines` | macros used when parsing C headers (`NAME`, `NAME=value`) | `[]` |
 | `libraryPaths` | linker search paths (`-L`) | `[]` |
+| `cSources` | C sources that clang compiles and links with the program: `.c` files, or folders with their `.c` files (also those of subfolders), relative to `cshift.json`. They get `includePaths`, `defines` and `cFlags`; the objects go to `obj/c/<target>/` and are compiled again only when a source, a header next to one or in `includePaths`, or the options change. A library brings its C code this way (also per platform, in `platforms`). Only for the LLVM backend: the m68k backend refuses them, the wasm backend leaves them out like `links` (in the browser the page provides the functions, as for MiniFB and GLFW) | `[]` |
+| `cFlags` | options of clang for the `cSources` (of the whole program, also from libraries), e.g. `"-DNAME=1"` | `[]` |
 | `ffiApi` | path fragments of C headers that belong to the imported API even when they live in system paths (`--ffi-api=`, see [ffi.md](ffi.md)) | `[]` |
 | `target` | the target triple; a 32-bit triple (`i686-linux-gnu`, `m68k-…`, `arm…`) makes pointers, `nint`/`nuint` and sizes 32 bits; `m68k-amigaos` builds an Amiga program ([amiga.md](amiga.md)) | host |
 | `backend` | the code generator: `"llvm"` (LLVM IR, clang), `"m68k"` (CShift's own 68000 backend) or `"wasm"` (CShift's own WebAssembly backend, [wasm.md](wasm.md)); like `--backend` | `m68k` for AmigaOS, else `llvm` |
@@ -48,7 +50,7 @@ FFI, libraries), but not *how* a project is described. This document fills that 
 | `debug` | `true`: debug information for gdb and lldb (like `-g`, see [debugging.md](debugging.md)) | `false` |
 | `unchecked` | `true`: integer overflow wraps around instead of a panic in the whole project (like `--unchecked`; division by zero and index checks stay; `--checked` on the command line overrides it) | `false` |
 | `assets` | files and folders that the program reads at run time, relative to `cshift.json` and inside of the project: `cshiftc publish` puts them into the page, where the program finds them at the same paths ([wasm.md](wasm.md#a-program-for-the-browser-cshiftc-publish)) | `[]` |
-| `platforms` | additions per platform: `{ "windows": {...}, "linux": {...}, "macos": {...} }`, each with `links`, `includePaths`, `libraryPaths` and/or `defines`, appended to the common lists when building for that platform (e.g. `"windows": { "links": ["opengl32"] }, "linux": { "links": ["GL"] }`) | none |
+| `platforms` | additions per platform: `{ "windows": {...}, "linux": {...}, "macos": {...} }`, each with `links`, `includePaths`, `libraryPaths`, `defines`, `cSources` and/or `cFlags`, appended to the common lists when building for that platform (e.g. `"windows": { "links": ["opengl32"] }, "linux": { "links": ["GL"] }`) | none |
 
 Unknown keys produce a warning, invalid values an error naming the file. `$schema` is allowed; the VS Code extension
 ships a schema that validates and auto-completes `cshift.json`.
@@ -57,6 +59,7 @@ ships a schema that validates and auto-completes `cshift.json`.
 
 ```
 cshiftc new <folder>           a new project (cshift.json, src/main.cshift, .gitignore)
+cshiftc new game2d [folder]    a 2D game with a window (MiniFB), after a few questions (cli.md)
 cshiftc build [project]        build it
 cshiftc run   [project]        build and run it; the arguments after -- go to the program:
                                cshiftc run -- input.txt --verbose

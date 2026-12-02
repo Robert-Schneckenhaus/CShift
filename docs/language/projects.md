@@ -56,8 +56,9 @@ the libraries it uses in `dependencies`:
 ```
 
 The sources of a library become a part of the program, together with its `links`, `includePaths`, `libraryPaths`,
-`defines` and `ffiApi` (with the entries of `platforms` for the platform the program is built for, so a library can
-bring prebuilt C libraries for each platform). A library can have dependencies of its own; one that is reached twice
+`defines`, `ffiApi`, `cSources` and `cFlags` (with the entries of `platforms` for the platform the program is built
+for, so a library can bring prebuilt C libraries for each platform, or the C sources that clang compiles with the
+program: `deps/minifb` of `cshiftc new game2d` brings MiniFB this way). A library can have dependencies of its own; one that is reached twice
 is used once, and a cycle is an error. A library is not compiled into a library file: CShift compiles a whole program
 at once (generics are made for the types they are used with), so a library is shared as source code. Give it a
 namespace of its own (`namespace Geometry;`) so its names do not collide with those of the programs that use it.

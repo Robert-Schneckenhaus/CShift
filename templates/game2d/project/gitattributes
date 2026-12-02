@@ -1,0 +1,2 @@
+# GitHub language statistics: CShift (C#-like) counted as C#
+*.cshift linguist-language=C#
