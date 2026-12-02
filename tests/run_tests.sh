@@ -323,6 +323,19 @@ else
         report_fail "cshiftc new" "the generated project does not print Hello, World! ($(head -n 3 "$TMP/proj.err" | tr '\n' ' '))"
     fi
 
+    # "gui": true makes a program of the Windows GUI subsystem (2 in the optional header of the PE file, at offset 0x5C
+    # after the "PE\0\0" that offset 0x3C points to); the project gui itself runs above (its output is redirected)
+    if [ "$(uname -o 2>/dev/null)" = "Msys" ]; then
+        exe="$TMP/proj_gui/bin/gui.exe"
+        if [ ! -f "$exe" ]; then
+            report_fail "gui subsystem" "no $exe"
+        else
+            pe=$(od -An -tu4 -j 60 -N 4 "$exe" | tr -d ' ')
+            subsystem=$(od -An -tu2 -j $((pe + 24 + 68)) -N 2 "$exe" | tr -d ' ')
+            if [ "$subsystem" = "2" ]; then report_ok "gui subsystem"; else report_fail "gui subsystem" "subsystem $subsystem instead of 2"; fi
+        fi
+    fi
+
     # cshiftc new game2d: the answers on the standard input (name, the default folder, MiniFB, System.Audio, an invalid
     # size and then a valid one), and with options; the game passes 'check' (building it natively needs the X11 headers
     # on Linux, running it a window) and becomes a page
@@ -557,7 +570,8 @@ fi
 
 # cshiftc publish (tests/publish/<name>/): the page of a project, run by node with the program, the files and the
 # runtime that the page holds (tests/publish-run.mjs). The output must be expected.txt, the exit code the number in
-# expected-exit.txt (default 0); the program is not left next to the page. Like the extension it does not depend on
+# expected-exit.txt (default 0); the program is not left next to the page. Each line of expected-in-page.txt must be in
+# the page (a page template of the project). Like the extension it does not depend on
 # CSHIFT_TARGET (a page is always WebAssembly), so a pass for WebAssembly leaves it to the native one.
 if [ ${#RUNNER[@]} -gt 0 ]; then
     echo "publish: skipped for ${CSHIFT_TARGET} (done by the native pass)"
@@ -584,11 +598,23 @@ elif [ -n "$NODE" ]; then
                 report_fail "$name" "exit code $code instead of $want_exit: $(head -n 3 "$TMP/publish.run.err" | tr '\n' ' ')"
             elif [ "$(tr -d '\r' < "$TMP/publish.run")" != "$(tr -d '\r' < "$work/expected.txt")" ]; then
                 report_fail "$name" "output differs: $(tr -d '\r' < "$TMP/publish.run" | tr '\n' '|')"
+            elif [ -f "$work/expected-in-page.txt" ] && missing="$(tr -d '\r' < "$work/expected-in-page.txt" | while IFS= read -r text; do
+                     [ -n "$text" ] && ! grep -qF -- "$text" "$page" && echo "$text"; done)" && [ -n "$missing" ]; then
+                report_fail "$name" "the page does not contain: $(echo "$missing" | head -n 1)"
             else
                 report_ok "$name"
             fi
         fi
     done
+    # a page template without a place for the program (--page also works for single files)
+    printf '<html><body>no program</body></html>\n' > "$TMP/no-program.html"
+    if "$COMPILER" publish "$DIR/publish/page_template/src/main.cshift" --page "$TMP/no-program.html" -o "$TMP/no-program-page.html" > /dev/null 2> "$TMP/publish.err"; then
+        report_fail "publish --page" "a template without {{program}} was taken"
+    elif ! grep -qF "has no place for the program" "$TMP/publish.err"; then
+        report_fail "publish --page" "unexpected error: $(head -n 2 "$TMP/publish.err" | tr '\n' ' ')"
+    else
+        report_ok "publish --page"
+    fi
     # System.Ui in the browser: tests/ui/web.cshift from the wasm backend, with web/cshift.js and a canvas that only
     # pretends (tests/ui-web-check.mjs sends it the input)
     check=("$DIR/ui-web-check.mjs" "$TMP/ui-web.wasm")

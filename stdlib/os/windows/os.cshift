@@ -27,6 +27,27 @@ extern "C" int64 _ftelli64(void* file);
 extern "C" int fflush(void* file);
 extern "C" int _read(int fd, void* buffer, uint32 count);
 extern "C" void Sleep(uint32 milliseconds);
+extern "C" void* GetStdHandle(uint32 which);
+extern "C" int AttachConsole(uint32 processId);
+extern "C" void* freopen(char* path, char* mode, void* stream);
+extern "C" void* __acrt_iob_func(uint32 index);
+
+// Called before Main in a program of the GUI subsystem ("gui": true in cshift.json, --gui): Windows gives it no console,
+// so what it writes (and the message of a panic) would be lost. Started from a console (a terminal, 'cshiftc run'), it
+// writes into that one instead; output that is redirected (to a file, a pipe) stays where it goes.
+extern "C" void __cs_gui_console()
+{
+    unsafe
+    {
+        void* output = GetStdHandle(0xFFFFFFF5u);   // STD_OUTPUT_HANDLE (-11)
+        if (output != null && output != (void*)(nint)(-1))
+            return;
+        if (AttachConsole(0xFFFFFFFFu) == 0)         // ATTACH_PARENT_PROCESS
+            return;
+        freopen("CONOUT$".CStr(), "w".CStr(), __acrt_iob_func(1u));
+        freopen("CONOUT$".CStr(), "w".CStr(), __acrt_iob_func(2u));
+    }
+}
 
 // A path (UTF-8) as a NUL-terminated UTF-16 string for the ...W functions of Windows: the ...A ones would read it in the
 // ANSI code page. (The C runtime reads the paths of fopen, remove, mkdir, ... as UTF-8: the runtime of a program sets

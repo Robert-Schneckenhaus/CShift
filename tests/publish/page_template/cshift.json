@@ -1,0 +1,5 @@
+{
+	"name": "page_template",
+	"page": "web/page.html",
+	"assets": ["web/greeting.txt"]
+}

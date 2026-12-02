@@ -119,6 +119,7 @@ cshiftc publish                  the project in this folder  ->  bin/<name>.html
 cshiftc publish demo-snake       ->  demo-snake/bin/demo-snake.html
 cshiftc publish hello.cshift     single files  ->  hello.html
 cshiftc publish -o page.html     another name for the page
+cshiftc publish --page my.html   the program in a page of your own (or "page" in cshift.json)
 ```
 
 `publish` builds the program with the wasm backend and writes **one HTML file** that has everything in it: the
@@ -127,7 +128,8 @@ program, the runtime ([web/cshift.js](../web/cshift.js)) and the files that the 
 
 The page shows the program's console. A program with a window gets a `<canvas>` with the keyboard and the mouse:
 [System.Ui](ui.md#in-the-browser), and GLFW with OpenGL (WebGL 2), game loop and all. The details, and what does not
-work in the browser, are in [WebAssembly](wasm.md#a-program-for-the-browser-cshiftc-publish).
+work in the browser, are in [WebAssembly](wasm.md#a-program-for-the-browser-cshiftc-publish). A project can bring its
+own page, with placeholders where the program goes ([an own page](wasm.md#an-own-page)).
 
 `--target` and `--backend` cannot be changed for `publish` (it always builds `--backend wasm`); `-O0` … `-O3` and
 `-v` can be given.
@@ -200,6 +202,8 @@ can ask about text that is not saved yet. The [VS Code extension](../vscode-exte
 | `--emit-asm` | m68k backend: write the assembly (`.s`) instead of a program |
 | `--unchecked` | integer overflow wraps around instead of ending the program with a panic |
 | `--checked` | integer overflow panics (the default; overrides `"unchecked": true` in `cshift.json`) |
+| `--gui` | Windows: a program of the GUI subsystem, without a console window (like `"gui": true`) |
+| `--page <file>` | `publish`, `serve`: the page template instead of the built-in page (like `"page"`) |
 | `-l<name>`, `-L<dir>` | a library to link, a search path of the linker; `file.a`, `file.o` are linked as they are |
 | `-I<dir>`, `-D<name>[=value]` | an include path, a macro for C headers (`using X from "header.h"`, [C interop](ffi.md)) |
 | `--ffi-api=<text>` | headers whose path contains `<text>` belong to the imported API |

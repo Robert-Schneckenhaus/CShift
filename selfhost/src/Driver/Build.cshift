@@ -46,6 +46,8 @@ struct BuildOptions
     bool Debug;              // -g: debug information
     bool Unchecked;             // --unchecked: integer overflow wraps instead of a panic
     bool Checked;               // --checked: overflow panics even if the project file says "unchecked": true
+    bool Gui;                   // --gui: a program of the Windows GUI subsystem (no console window)
+    string Page;                // publish: --page, the page template instead of publish.html
     List<string> Libs;          // -l<name>
     List<string> LibFiles;      // .a/.o/.lib files for the linker
     List<string> LibPaths;      // -L<dir>
@@ -75,7 +77,7 @@ struct BuildOptions
     static BuildOptions Create()
     {
         var o = BuildOptions { Output = "", Target = "", Backend = "", Ndk = "", Cc = "", Stdlib = "", ProjectDir = "", Optimize = 2, ProjectName = "", Mode = "",
-                               AtFile = "", OutlineFile = "", ServeHost = "", TestFilter = "" };
+                               AtFile = "", OutlineFile = "", ServeHost = "", TestFilter = "", Page = "" };
         o.Overlays = Dictionary<string, string>.Create();
         o.Imports = List<FfiImport>.Create();
         o.Inputs = List<string>.Create();
@@ -220,6 +222,13 @@ bool ParseOptions(string[] args, int first, ref BuildOptions o)
             o.Debug = true;
         else if (a == "--unchecked")
             o.Unchecked = true;
+        else if (a == "--gui")
+            o.Gui = true;
+        else if (a == "--page" && i + 1 < args.Length)
+        {
+            i += 1;
+            o.Page = args[i];
+        }
         else if (a == "--checked")
             o.Checked = true;
         else if (a == "--run")
@@ -438,6 +447,9 @@ void ApplyProject(ref BuildOptions o, Project project)
     o.Inputs = project.Sources;
     o.Unchecked = o.Unchecked || (project.Unchecked && !o.Checked);
     o.Debug = o.Debug || project.Debug;
+    o.Gui = o.Gui || project.Gui;
+    if (o.Page.Length == 0)
+        o.Page = project.Page;
     if (o.Output.Length == 0)
         o.Output = project.Output;
     if (!o.OptimizeGiven && project.HasOptimize)
@@ -705,6 +717,8 @@ int Build(BuildOptions o)
     if (o.Debug && o.Backend == "wasm")
         Console.WriteErrorLine("warning: -g has no effect with the wasm backend");
     cg.St[0].Unchecked = o.Unchecked;
+    // a program of the GUI subsystem writes into the console it was started from (if there is one)
+    cg.St[0].Gui = o.Gui && windows && !o.ObjectOnly;
     if (o.FromProject)
         cg.St[0].ProjectDir = o.ProjectDir.Length > 0 ? o.ProjectDir : ".";
 
@@ -1001,6 +1015,9 @@ int Build(BuildOptions o)
             command.Append(" -l" + lib);
         if (!windows)
             command.Append(" -lm"); // the math functions of the standard library
+        // "gui": true: Windows starts the program without a console window (elsewhere there is nothing to change)
+        if (windows && o.Gui)
+            command.Append(" -Wl,--subsystem,windows");
         // 'thread' functions (stdlib/thread.cshift). On Windows the static archive: the import library would make every
         // program depend on libwinpthread-1.dll, which is not part of the toolchain.
         command.Append(windows ? " -Wl,-Bstatic -lpthread -Wl,-Bdynamic" : " -lpthread");

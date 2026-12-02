@@ -39,6 +39,8 @@ struct Project
     List<string> DependencyDirs; // the folders of the libraries in "dependencies" (also theirs), for "cshiftc serve"
     List<string> CSources;       // C files that clang compiles and links with the program (CSources.cshift)
     List<string> CFlags;         // options of clang for the C sources
+    bool Gui;                    // a program of the Windows GUI subsystem (no console window)
+    string Page;                 // the page template of 'publish' (a path, "" = the built-in one)
 }
 
 bool ValidProjectName(string name)
@@ -254,7 +256,7 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
 
     string[] known = new string[] { "$schema", "name", "version", "type", "sources", "output", "optimize", "links", "target",
                                     "includePaths", "libraryPaths", "defines", "ffiApi", "platforms", "unchecked", "backend", "ndk", "debug",
-                                    "dependencies", "assets", "cSources", "cFlags" };
+                                    "dependencies", "assets", "cSources", "cFlags", "gui", "page" };
     var keys = json.Nodes.Get(root).Keys;
     for (var i = 0; i < keys.Count(); i += 1)
     {
@@ -300,6 +302,21 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
         if (json.KindOf(uncheckedNode) != JsonKind.Bool)
             return error(file + ": 'unchecked' must be true or false");
         p.Unchecked = json.Nodes.Get(uncheckedNode).Flag;
+    }
+
+    int guiNode = json.Get(root, "gui");
+    if (guiNode >= 0)
+    {
+        if (json.KindOf(guiNode) != JsonKind.Bool)
+            return error(file + ": 'gui' must be true or false");
+        p.Gui = json.Nodes.Get(guiNode).Flag;
+    }
+    p.Page = try ReadString(json, root, "page", file, "");
+    if (p.Page.Length > 0)
+    {
+        p.Page = InProject(p.Dir, p.Page);
+        if (!File.Exists(p.Page))
+            return error(file + ": the page template '" + p.Page + "' does not exist");
     }
 
     int debugNode = json.Get(root, "debug");

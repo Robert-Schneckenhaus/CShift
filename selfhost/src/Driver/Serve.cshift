@@ -64,6 +64,9 @@ int Serve(string[] args, BuildOptions o)
                 ignored.Add(Path.GetFullPath(outDir));
         }
     }
+    // a page template given with --page (one of the project is watched with the project)
+    if (o.Page.Length > 0)
+        roots.Add(o.Page);
 
     // the port: the given one, or the first free one from 8080 on
     string host = o.ServeHost.Length > 0 ? o.ServeHost : "127.0.0.1";
