@@ -2,6 +2,7 @@
 // the output streams first; it must not wait for the pipe that the thread reads, or a command that waits for the main
 // thread (here: for a file that it writes after the line was read) never ends.
 // skip-target: wasm32 (no processes)
+// skip-target: m68k (the 68000 backend has no atomic operations: AmigaOS has no threads)
 // stdin: hello
 // expect-stdout: read: hello
 // expect-stdout: captured: done
