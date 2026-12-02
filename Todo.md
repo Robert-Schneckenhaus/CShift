@@ -63,7 +63,9 @@ the git log.
 - [ ] **What the Claude Cockpit needs next** ([cockpit/KONZEPT.md](cockpit/KONZEPT.md)): a multi-line text box in
       `System.Ui` (notes are edited in one line for now), input from the microphone (`AudioInput`: waveIn, ALSA
       capture) for speech, and programs for the GUI subsystem of Windows (a `cshift.json` key; now a console window
-      opens next to the window).
+      opens next to the window). `Process`: arguments without a shell (a list of strings; now a command line goes
+      through `sh` or `cmd.exe`, which on Windows reads it in the ANSI code page, so paths with umlauts break),
+      and `Process.ExecutablePath` on macOS (`_NSGetExecutablePath`).
 - [ ] **`System.Audio`, the next steps** (0.38 has `AudioOutput` on Windows, Linux and in the browser):
       - checking on real machines: waveOut was tested under Wine only, and Firefox in the CI has no sound output (its
         AudioContext stays suspended, so tests/audio-browser-check.mjs checks only the writes there);

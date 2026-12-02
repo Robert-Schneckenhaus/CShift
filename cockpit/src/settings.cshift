@@ -5,6 +5,8 @@ using System;
 
 struct Settings
 {
+    string Backend;         // "api" (Messages API with a key) or "abo" (Claude Code with the subscription)
+    string ClaudeCommand;   // the command line that starts Claude Code ("claude")
     string ApiKey;          // empty: taken from ANTHROPIC_API_KEY
     string ApiUrl;          // empty: Claude's API (another one for tests: COCKPIT_API_URL)
     string Model;
@@ -22,6 +24,8 @@ struct Settings
     static Settings Default()
     {
         return Settings {
+            Backend = "api",
+            ClaudeCommand = "claude",
             ApiKey = "",
             ApiUrl = "",
             Model = "claude-opus-5-5",
@@ -48,6 +52,8 @@ struct Settings
             return s;
         if (Json.Parse(text) is not JsonValue doc)
             return s;
+        s.Backend = (JsonStr(doc, "backend") ?? "api") == "abo" ? "abo" : "api";
+        s.ClaudeCommand = JsonStr(doc, "claude_command") ?? "claude";
         s.ApiKey = JsonStr(doc, "api_key") ?? "";
         s.ApiUrl = JsonStr(doc, "api_url") ?? "";
         s.Model = JsonStr(doc, "model") ?? s.Model;
@@ -68,6 +74,8 @@ struct Settings
         if (Path.Length == 0)
             return;
         var doc = JsonValue.NewObject();
+        doc.Set("backend", JsonValue.String(Backend));
+        doc.Set("claude_command", JsonValue.String(ClaudeCommand));
         doc.Set("api_key", JsonValue.String(ApiKey));
         if (ApiUrl.Length > 0)
             doc.Set("api_url", JsonValue.String(ApiUrl));
@@ -99,6 +107,11 @@ struct Settings
         if (Process.GetEnv("COCKPIT_API_URL") is string url && url.Length > 0)
             return url;
         return ClaudeUrl;
+    }
+
+    bool UsesClaudeCode()
+    {
+        return Backend == "abo";
     }
 
     bool PhoneEnabled()

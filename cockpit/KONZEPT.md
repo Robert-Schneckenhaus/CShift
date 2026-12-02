@@ -9,7 +9,7 @@ Notizen, Todos und Listen verwaltet und eine erweiterbare, getaggte Toolsammlung
 
 | Frage | Entscheidung | Folge |
 |---|---|---|
-| Assistent für eigene Tools oder Fernsteuerung von Claude Code? | **beides** | Kern: Assistent über die Messages API mit eigenen Tools. Claude Code wird später ein Tool (Sitzung in einem Projekt starten, Ergebnis abholen). |
+| Assistent für eigene Tools oder Fernsteuerung von Claude Code? | **beides** | Assistent mit eigenen Tools, wahlweise über die Messages API (Schlüssel) oder über **Claude Code mit dem Abo** (0.2: `claude -p` mit dem Cockpit als MCP-Server). Später: Claude-Code-Sitzungen in Projekten als Tool. |
 | Termine/Todos eigen oder synchronisiert? | **nur in der App** | eigene Datenhaltung (`data.json`), kein Kalender-Sync; Export (iCal, Markdown) später, damit nichts eingesperrt ist |
 | Handy? | **ja** | über **ntfy**: Push für Erinnerungen und Antworten, ein Eingangs-Thema für Nachrichten ans Cockpit – ohne eigene Handy-App |
 | Technik | **CShift**, die Sprache wird erweitert, wo nötig | erste Erweiterung: `System.Net.Http` (WinHTTP/libcurl) in der Standardbibliothek |

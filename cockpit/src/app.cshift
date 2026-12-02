@@ -24,6 +24,10 @@ struct Assistant
     List<ChatLine> Lines;
     Phase Phase;
     Thread<ClaudeReply> Call;
+    Thread<CodeReply> CodeCall;    // the subscription mode: a run of Claude Code
+    bool CodeRunning;
+    string CodeSession;            // the session of Claude Code that the conversation goes on in
+    int64 LogMark;                 // the length of protokoll.log when the run started (its tool calls come after)
     List<ToolCall> Calls;          // the tool calls of the last reply
     int Next;                      // the call that runs next
     JsonValue Results;             // the tool_result blocks so far
@@ -61,6 +65,13 @@ struct App
     DateTime NextPoll;
     // a reminder went off in this step: the window plays a sound
     bool Ring;
+    // confirmations asked by the MCP server (Claude Code in the subscription mode, or another MCP client)
+    bool Answers;                   // this process answers them (the window, `cockpit frage`, `cockpit wache`)
+    bool HasExternalConfirm;
+    ConfirmRequest ExternalConfirm;
+    string AnsweredId;
+    DateTime NextAlive;
+    DateTime NextRefresh;
 }
 
 App CreateApp(string folder)
@@ -74,6 +85,9 @@ App CreateApp(string folder)
         Pushes = List<Thread<PushResult>>.Create(),
         InboxSince = DateTime.UtcNow().ToUnixSeconds().ToString(),
         NextPoll = DateTime.Now(),
+        AnsweredId = "",
+        NextAlive = DateTime.Now(),
+        NextRefresh = DateTime.Now(),
     };
     if (folder.Length == 0)
     {
@@ -113,6 +127,7 @@ void NewConversation(ref App app)
         Tools = app.Toolbox.Select(app.Settings.Mode),
         Cost = app.Assistant.Cost,
         Source = "Fenster",
+        CodeSession = "",
     };
 }
 
@@ -166,9 +181,15 @@ void AskClaude(ref App app, string text, string source)
     if (text.Trim().Length == 0 || Busy(ref app))
         return;
     Say(ref app, source == "Handy" ? "Handy" : "Du", text.Trim().ToString());
+    if (app.Settings.UsesClaudeCode())
+    {
+        app.Assistant.Source = source;
+        StartCodeCall(ref app, text.Trim().ToString());
+        return;
+    }
     if (app.Settings.EffectiveApiKey().Length == 0)
     {
-        Say(ref app, "Info", "Kein API-Schlüssel: unter Einstellungen eintragen oder ANTHROPIC_API_KEY setzen.");
+        Say(ref app, "Info", "Kein API-Schlüssel: unter Einstellungen eintragen, ANTHROPIC_API_KEY setzen oder den Abo-Modus (Claude Code) wählen.");
         return;
     }
     app.Assistant.Source = source;
@@ -184,6 +205,168 @@ void StartCall(ref App app)
     app.Assistant.Rounds += 1;
     app.Assistant.Call = start PostToClaude(app.Settings.EffectiveApiUrl(), app.Settings.EffectiveApiKey(), body);
     app.Assistant.Phase = Phase.Waiting;
+}
+
+// The subscription mode: one run of Claude Code for the question (in a thread).
+void StartCodeCall(ref App app, string text)
+{
+    if (app.Folder.Length == 0)
+    {
+        Say(ref app, "Info", "Der Abo-Modus braucht einen Datenordner.");
+        return;
+    }
+    var now = DateTime.Now();
+    string question = "[" + WeekdayLong(now.DayOfWeek()) + ", " + now.ToString("dd.MM.yyyy, HH:mm") + " Uhr]\n" + text;
+    switch (PrepareClaudeCode(app.Settings, app.Folder, app.Assistant.Tools, app.Assistant.CodeSession, question))
+    {
+        case string command:
+            app.Assistant.LogMark = FileLength(Path.Combine(app.Folder, "protokoll.log"));
+            app.Assistant.CodeCall = start RunClaudeCode(command, Path.Combine(app.Folder, "claude-fehler.txt"));
+            app.Assistant.CodeRunning = true;
+            app.Assistant.Phase = Phase.Waiting;
+            break;
+        case error e:
+            Say(ref app, "Info", "Claude Code lässt sich nicht vorbereiten: " + e.Message);
+            break;
+    }
+}
+
+int64 FileLength(string path)
+{
+    if (FileStream.OpenRead(path) is not FileStream f)
+        return 0;
+    int64 length = f.Length();
+    f.Close();
+    return length;
+}
+
+// The lines that were appended to protokoll.log since `mark`.
+string ReadLogFrom(string path, int64 mark)
+{
+    if (FileStream.OpenRead(path) is not FileStream f)
+        return "";
+    int64 length = f.Length();
+    if (length <= mark)
+    {
+        f.Close();
+        return "";
+    }
+    f.Seek(mark, SeekOrigin.Begin);
+    var buffer = new uint8[(int)(length - mark)];
+    int got = f.Read(buffer, 0, buffer.Length);
+    f.Close();
+    return string.FromBytes(buffer, 0, got);
+}
+
+void PollCodeCall(ref App app)
+{
+    if (!app.Assistant.CodeRunning || !app.Assistant.CodeCall.IsCompleted())
+        return;
+    app.Assistant.CodeRunning = false;
+    var result = ParseCodeReply(app.Assistant.CodeCall.Join());
+    // what the MCP server did meanwhile: its lines of the log, into the conversation and the log of the window
+    foreach (var line in ReadLogFrom(Path.Combine(app.Folder, "protokoll.log"), app.Assistant.LogMark).Split('\n'))
+    {
+        var parts = line.Split('\t');
+        if (parts.Length < 5)
+            continue;
+        bool failed = parts[4].StartsWith("FEHLER ");
+        string text = (failed ? parts[4][7..] : parts[4]).ToString().Replace(" | ", "\n");
+        app.Log.Add(LogEntry { Time = DateTime.Now(), Source = parts[1].ToString(), Tool = parts[2].ToString(),
+                               Input = parts[3].ToString(), Result = text, IsError = failed });
+        Say(ref app, "Tool", ToolTitle(ref app, parts[2].ToString()) + ": " + Shorten(text, 300));
+    }
+    RefreshStore(ref app);
+    app.Assistant.Phase = Phase.Idle;
+    if (!result.Ok)
+    {
+        Say(ref app, "Info", result.ErrorMessage);
+        Answer(ref app, result.ErrorMessage);
+        return;
+    }
+    if (result.SessionId.Length > 0)
+        app.Assistant.CodeSession = result.SessionId;
+    app.Assistant.LastModel = "Claude Code";
+    string text = result.Text.Trim().Length > 0 ? result.Text.Trim().ToString() : "(keine Antwort)";
+    Say(ref app, "Claude", text);
+    Answer(ref app, text);
+}
+
+// Reloads data.json when another process (the MCP server) changed it.
+void RefreshStore(ref App app)
+{
+    if (app.Store.Path.Length == 0 || !File.Exists(app.Store.Path))
+        return;
+    if (File.GetLastWriteTimeUtc(app.Store.Path) is not DateTime t)
+        return;
+    if (t.CompareTo(app.Store.FileTime) == 0)
+        return;
+    if (Store.Load(app.Store.Path) is Store fresh)
+        app.Store = fresh;
+}
+
+// Confirmations of the MCP server: notices them, and tells it that someone is there to answer.
+void TendConfirmations(ref App app)
+{
+    if (!app.Answers || app.Folder.Length == 0)
+        return;
+    var now = DateTime.Now();
+    if (now.CompareTo(app.NextAlive) >= 0)
+    {
+        WriteAlive(app.Folder);
+        app.NextAlive = now.AddSeconds(5.0);
+    }
+    if (app.HasExternalConfirm)
+        return;
+    if (ReadConfirmRequest(app.Folder) is ConfirmRequest request && request.Id != app.AnsweredId)
+    {
+        app.ExternalConfirm = request;
+        app.HasExternalConfirm = true;
+        // the phone cannot confirm: what Claude Code does for it is refused
+        if (app.Assistant.CodeRunning && app.Assistant.Source == "Handy")
+            AnswerExternal(ref app, false);
+    }
+}
+
+void AnswerExternal(ref App app, bool yes)
+{
+    if (!app.HasExternalConfirm)
+        return;
+    AnswerConfirmRequest(app.Folder, app.ExternalConfirm.Id, yes);
+    if (!yes)
+        Say(ref app, "Info", "Abgelehnt: " + app.ExternalConfirm.Text);
+    app.AnsweredId = app.ExternalConfirm.Id;
+    app.HasExternalConfirm = false;
+}
+
+// Starts answering confirmations (the window, `cockpit frage`, `cockpit wache`); an old request of a server that
+// is gone is removed.
+void StartAnswering(ref App app)
+{
+    app.Answers = true;
+    if (app.Folder.Length > 0)
+        File.Delete(ConfirmRequestPath(app.Folder));
+}
+
+// Whether something waits for the user's yes or no, and what.
+bool WaitsForConfirmation(ref App app)
+{
+    return app.Assistant.Phase == Phase.Confirming || app.HasExternalConfirm;
+}
+
+string ConfirmationText(ref App app)
+{
+    if (app.Assistant.Phase == Phase.Confirming)
+        return DescribeCall(ref app.Store, PendingCall(ref app));
+    return app.ExternalConfirm.Text;
+}
+
+void AnswerConfirmation(ref App app, bool yes)
+{
+    if (app.Assistant.Phase == Phase.Confirming)
+        Confirm(ref app, yes);
+    else
+        AnswerExternal(ref app, yes);
 }
 
 // The turn failed: the conversation goes back to where it was before it, so the next question starts cleanly.
@@ -209,7 +392,7 @@ void Answer(ref App app, string text)
 // command line.
 void PollAssistant(ref App app)
 {
-    if (app.Assistant.Phase != Phase.Waiting || !app.Assistant.Call.IsCompleted())
+    if (app.Assistant.Phase != Phase.Waiting || app.Assistant.CodeRunning || !app.Assistant.Call.IsCompleted())
         return;
     var reply = app.Assistant.Call.Join();
     if (!reply.Ok)
@@ -421,6 +604,13 @@ void HandlePhoneMessage(ref App app, string text)
 bool Step(ref App app)
 {
     PollAssistant(ref app);
+    PollCodeCall(ref app);
+    TendConfirmations(ref app);
+    if (DateTime.Now().CompareTo(app.NextRefresh) >= 0)
+    {
+        RefreshStore(ref app);
+        app.NextRefresh = DateTime.Now().AddSeconds(2.0);
+    }
     CheckReminders(ref app);
     PollPhone(ref app);
     return app.Assistant.Phase == Phase.Waiting || app.Pushes.Count() > 0 || app.Polling;

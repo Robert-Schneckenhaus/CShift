@@ -42,6 +42,7 @@ struct Store
     List<Reminder> Reminders;
     int NextId;
     string Path;        // data.json; empty: kept in memory only (tests)
+    DateTime FileTime;  // the time of data.json when it was loaded or saved (another process may change it)
 
     static Store Empty()
     {
@@ -83,6 +84,7 @@ struct Store
         store.Path = path;
         if (!File.Exists(path))
             return store;
+        store.FileTime = File.GetLastWriteTimeUtc(path) is DateTime t ? t : DateTime.UtcNow();
         var text = try File.ReadAllText(path);
         var doc = try Json.Parse(text);
         store.NextId = JsonInt(doc, "next_id") ?? 1;
@@ -145,6 +147,7 @@ struct Store
         string tmp = Path + ".tmp";
         try File.WriteAllText(tmp, ToJson().ToIndentedString(2));
         try File.Move(tmp, Path, true);
+        FileTime = File.GetLastWriteTimeUtc(Path) is DateTime t ? t : DateTime.UtcNow();
     }
 }
 

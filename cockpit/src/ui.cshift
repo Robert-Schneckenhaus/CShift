@@ -168,7 +168,9 @@ void DrawNavigation(Ui ui, ref App app, ref UiState s)
     NavItem(ui, ref s, "Protokoll", View.Log);
     NavItem(ui, ref s, "Einstellungen", View.Settings);
     ui.Separator();
-    if (app.Settings.EffectiveApiKey().Length == 0)
+    if (app.Settings.UsesClaudeCode())
+        ui.Note("Claude: Abo (Claude Code)");
+    else if (app.Settings.EffectiveApiKey().Length == 0)
         ui.Note("Kein API-Schlüssel");
     ui.Note(app.Settings.PhoneEnabled() ? "Handy: " + app.Settings.NtfyTopic : "Handy: nicht eingerichtet");
     if (app.Settings.Mode.Count() > 0)
@@ -545,29 +547,51 @@ void DrawSettings(Ui ui, ref App app, ref UiState s)
     {
         using (ui.Panel("Claude"))
         {
-            if (s.EditKey)
-                Field(ui, "API-Schlüssel", "key", ref s.KeyText, 170);
+            using (ui.Row())
+            {
+                using (ui.Column(170))
+                    ui.Label("Verbindung");
+                int backend = app.Settings.UsesClaudeCode() ? 1 : 0;
+                if (ui.Radio("Claude Code (Abo)", ref backend, 1) || ui.Radio("API-Schlüssel", ref backend, 0))
+                {
+                    app.Settings.Backend = backend == 1 ? "abo" : "api";
+                    NewConversation(ref app);
+                }
+            }
+            if (app.Settings.UsesClaudeCode())
+            {
+                Field(ui, "Befehl", "claude-command", ref app.Settings.ClaudeCommand, 170);
+                ui.Text("Nutzt das Claude-Abo, mit dem Claude Code angemeldet ist (einmal \"claude\" im Terminal starten " +
+                        "und einloggen). Claude Code bekommt nur die Cockpit-Tools, keine Shell und keine Dateien. Jede Frage " +
+                        "startet Claude Code neu: ein paar Sekunden mehr als über die API.");
+            }
             else
             {
-                string key = app.Settings.EffectiveApiKey();
-                using (ui.Row())
+                if (s.EditKey)
+                    Field(ui, "API-Schlüssel", "key", ref s.KeyText, 170);
+                else
                 {
-                    using (ui.Column(170))
-                        ui.Label("API-Schlüssel");
-                    ui.Label(key.Length == 0 ? "nicht gesetzt" : app.Settings.ApiKey.Length == 0 ? "aus ANTHROPIC_API_KEY" :
-                             key.Length > 8 ? "gesetzt (…" + key[(key.Length - 4)..] + ")" : "gesetzt");
-                    if (ui.Button("Ändern"))
+                    string key = app.Settings.EffectiveApiKey();
+                    using (ui.Row())
                     {
-                        s.EditKey = true;
-                        s.KeyText = "";
-                        ui.SetFocus("key");
+                        using (ui.Column(170))
+                            ui.Label("API-Schlüssel");
+                        ui.Label(key.Length == 0 ? "nicht gesetzt" : app.Settings.ApiKey.Length == 0 ? "aus ANTHROPIC_API_KEY" :
+                                 key.Length > 8 ? "gesetzt (…" + key[(key.Length - 4)..] + ")" : "gesetzt");
+                        if (ui.Button("Ändern"))
+                        {
+                            s.EditKey = true;
+                            s.KeyText = "";
+                            ui.SetFocus("key");
+                        }
                     }
                 }
+                ui.Text("Der Schlüssel steht in settings.json im Datenordner. Ohne Eintrag gilt ANTHROPIC_API_KEY.");
             }
             Field(ui, "Modell", "model", ref app.Settings.Model, 170);
             Choice(ui, "Aufwand (effort)", "effort", ref s.EffortIndex, s.Efforts, 170);
-            Field(ui, "Max. Tokens", "max-tokens", ref s.MaxTokensText, 170);
-            ui.Text("Der Schlüssel steht in settings.json im Datenordner. Ohne Eintrag gilt ANTHROPIC_API_KEY.");
+            if (!app.Settings.UsesClaudeCode())
+                Field(ui, "Max. Tokens", "max-tokens", ref s.MaxTokensText, 170);
         }
         using (ui.Panel("Handy (ntfy)"))
         {
@@ -657,12 +681,12 @@ void DrawAssistant(Ui ui, ref App app, ref UiState s)
     {
         ui.Label("Assistent");
         using (ui.Column(0))
-            ui.Note(app.Assistant.Cost > 0.0 ? $"etwa ${app.Assistant.Cost:F3}" : "");
+            ui.Note(app.Settings.UsesClaudeCode() ? "über Claude Code (Abo)" : app.Assistant.Cost > 0.0 ? $"etwa ${app.Assistant.Cost:F3}" : "");
         if (ui.Button("Neues Gespräch") && !Busy(ref app))
             NewConversation(ref app);
     }
     // the conversation takes the height that the rest of the column leaves
-    int height = Math.Max(120, s.Height - (app.Assistant.Phase == Phase.Confirming ? 210 : 110));
+    int height = Math.Max(120, s.Height - (WaitsForConfirmation(ref app) ? 210 : 110));
     using (ui.Scroll("chat", height))
     {
         if (app.Assistant.Lines.Count() == 0)
@@ -693,17 +717,17 @@ void DrawAssistant(Ui ui, ref App app, ref UiState s)
         s.ShownLines = app.Assistant.Lines.Count();
         ui.SetScroll("chat", 0, 1000000);
     }
-    if (app.Assistant.Phase == Phase.Confirming)
+    if (WaitsForConfirmation(ref app))
     {
         using (ui.Panel("Bestätigen"))
         {
-            ui.Text(DescribeCall(ref app.Store, PendingCall(ref app)) + "?");
+            ui.Text(ConfirmationText(ref app) + "?");
             using (ui.Row())
             {
                 if (ui.Button("Ausführen"))
-                    Confirm(ref app, true);
+                    AnswerConfirmation(ref app, true);
                 if (ui.Button("Ablehnen"))
-                    Confirm(ref app, false);
+                    AnswerConfirmation(ref app, false);
             }
         }
     }
@@ -829,12 +853,13 @@ int RunWindow()
     var window = opened is Window w ? w : Window { };
     var ui = Ui.Create();
     var app = CreateApp(DataFolder());
+    StartAnswering(ref app);
     var s = CreateUiState(ref app);
     if (app.Settings.Dark)
         ui.SetTheme(Theme.Dark());
     while (window.Update())
     {
-        bool waiting = Step(ref app);
+        bool waiting = Step(ref app) || app.HasExternalConfirm;
         if (app.Ring)
         {
             app.Ring = false;

@@ -75,4 +75,36 @@ assert all(p["auth"] == "Bearer geheim" for p in posts), posts
 assert any("Milch kaufen" in p["body"]["message"] for p in posts), posts   # the confirmation of the note
 print("phone ok")
 PY
+# the subscription mode: Claude Code (here tests/fake_claude_code.py) with the cockpit as its MCP server
+export FAKE_LOG="$TMP/claude-code.jsonl"
+rm -rf "$COCKPIT_HOME"; mkdir -p "$COCKPIT_HOME"
+cat > "$COCKPIT_HOME/settings.json" <<JSON
+{"backend": "abo", "claude_command": "python3 $DIR/tests/fake_claude_code.py"}
+JSON
+bin/cockpit tool notes '{"action":"create","title":"Alt","text":"weg damit"}' > /dev/null
+echo j | env -u ANTHROPIC_API_KEY bin/cockpit frage "Lösch die alte Notiz und erinnere mich an Tee" > "$TMP/abo.txt" 2>&1
+cat "$TMP/abo.txt"
+grep -q "Bestätigen: Notiz \"Alt\" löschen" "$TMP/abo.txt" || fail "abo: no confirmation"
+grep -q "Claude: Fertig: Gelöscht: #1 Alt" "$TMP/abo.txt" || fail "abo: the note was not deleted"
+grep -q "Tool: Erinnerungen: Angelegt" "$TMP/abo.txt" || fail "abo: the tool calls are not shown"
+bin/cockpit erinnerungen | grep -q "Tee trinken" || fail "abo: the reminder was not saved"
+# refused: the note stays
+bin/cockpit tool notes '{"action":"create","title":"Bleibt","text":"x"}' > /dev/null
+echo n | env -u ANTHROPIC_API_KEY bin/cockpit frage "lösch sie" > "$TMP/abo2.txt" 2>&1
+grep -q "FEHLER Abgelehnt" "$TMP/abo2.txt" || fail "abo: the refusal did not reach Claude Code"
+bin/cockpit notizen | grep -q "Bleibt" || fail "abo: the refused note is gone"
+python3 - "$FAKE_LOG" <<'PY'
+import json, sys
+runs = [json.loads(l) for l in open(sys.argv[1])]
+assert len(runs) == 2, runs
+r = runs[0]
+assert r["server"] == "cockpit" and r["tools"] == ["notes", "reminders"], r
+assert r["allowed"] == ["mcp__cockpit__notes", "mcp__cockpit__reminders"], r
+assert r["unknown_error"] == -32601, r
+assert "--tools" in r["args"] and r["args"][r["args"].index("--tools") + 1] == "", r
+assert "--permission-prompts" in r["args"], r
+assert r["question"].startswith("["), r["question"]
+assert "--resume" not in r["args"], r
+print("subscription mode ok")
+PY
 echo "cockpit tests passed"

@@ -1,0 +1,206 @@
+// `cockpit mcp [tools]`: the cockpit's tools as an MCP server (Model Context Protocol, JSON-RPC 2.0, one message per
+// line on stdin and stdout). Claude Code starts it in the subscription mode (claude_code.cshift); Claude Desktop or any
+// other MCP client can use it as well. `tools` is a comma-separated list of tool names (all enabled ones without it).
+//
+// Each call reads data.json afresh and saves it at once, since the window keeps its own copy and reloads the file when
+// it changes. A call that needs a confirmation asks the window through bestaetigung.json and waits for its answer; if
+// no window (or `cockpit frage`) is there, the call is refused.
+
+using System;
+
+const string McpProtocolVersion = "2025-06-18";
+
+void McpSend(JsonValue message)
+{
+    Console.WriteLine(message.ToString());
+    FlushConsole();
+}
+
+void McpResult(JsonValue id, JsonValue result)
+{
+    var m = JsonValue.NewObject();
+    m.Set("jsonrpc", JsonValue.String("2.0"));
+    m.Set("id", id);
+    m.Set("result", result);
+    McpSend(m);
+}
+
+void McpError(JsonValue id, int code, string message)
+{
+    var e = JsonValue.NewObject();
+    e.Set("code", JsonValue.Number(code));
+    e.Set("message", JsonValue.String(message));
+    var m = JsonValue.NewObject();
+    m.Set("jsonrpc", JsonValue.String("2.0"));
+    m.Set("id", id);
+    m.Set("error", e);
+    McpSend(m);
+}
+
+// The tools the server offers: the enabled ones, limited to `names` when it is not empty.
+List<ToolInfo> McpTools(ref Toolbox box, string names)
+{
+    var wanted = ParseTags(names);
+    var result = List<ToolInfo>.Create();
+    foreach (var tool in box.Tools)
+    {
+        if (tool.Enabled && (wanted.Count() == 0 || wanted.Contains(tool.Name)))
+            result.Add(tool);
+    }
+    return result;
+}
+
+JsonValue McpToolsList(List<ToolInfo> tools)
+{
+    var list = JsonValue.NewArray();
+    foreach (var tool in tools)
+    {
+        var t = JsonValue.NewObject();
+        t.Set("name", JsonValue.String(tool.Name));
+        t.Set("title", JsonValue.String(tool.Title));
+        t.Set("description", JsonValue.String(tool.Description + " Tags: " + TagsText(tool.Tags) + "."));
+        t.Set("inputSchema", ToolApiJson(tool)["input_schema"]);
+        list.Add(t);
+    }
+    var result = JsonValue.NewObject();
+    result.Set("tools", list);
+    return result;
+}
+
+JsonValue McpCallResult(ToolOutcome outcome)
+{
+    var block = JsonValue.NewObject();
+    block.Set("type", JsonValue.String("text"));
+    block.Set("text", JsonValue.String(outcome.Text));
+    var content = JsonValue.NewArray();
+    content.Add(block);
+    var result = JsonValue.NewObject();
+    result.Set("content", content);
+    result.Set("isError", JsonValue.Bool(outcome.IsError));
+    return result;
+}
+
+// Asks the window whether the call may run; waits up to two minutes for the answer.
+bool AskWindow(string folder, string text)
+{
+    if (!SomeoneAnswers(folder))
+        return false;
+    string id = DateTime.UtcNow().ToUnixMilliseconds().ToString() + "-" + Random.Create().Next(1000000).ToString();
+    var request = JsonValue.NewObject();
+    request.Set("id", JsonValue.String(id));
+    request.Set("text", JsonValue.String(text));
+    if (File.WriteAllText(ConfirmRequestPath(folder), request.ToString()) is error)
+        return false;
+    string answerPath = ConfirmAnswerPath(folder, id);
+    bool yes = false;
+    for (var i = 0; i < 600; i += 1)
+    {
+        if (File.ReadAllText(answerPath) is string answer)
+        {
+            yes = answer.Trim() == "ja";
+            break;
+        }
+        Thread.Sleep(200);
+    }
+    File.Delete(answerPath);
+    if (ReadConfirmRequest(folder) is ConfirmRequest still && still.Id == id)
+        File.Delete(ConfirmRequestPath(folder));
+    return yes;
+}
+
+ToolOutcome McpCall(string folder, ref Toolbox box, List<ToolInfo> tools, string name, JsonValue arguments)
+{
+    int index = -1;
+    for (var i = 0; i < tools.Count(); i += 1)
+    {
+        if (tools[i].Name == name)
+            index = i;
+    }
+    if (index < 0)
+        return ToolOutcome { IsError = true, Text = "Unbekanntes oder ausgeschaltetes Tool: " + name };
+    var app = CreateApp(folder);
+    var call = ToolCall { Name = name, Input = arguments.IsObject() ? arguments : JsonValue.NewObject() };
+    if (NeedsConfirmation(tools[index], call.Input))
+    {
+        string what = DescribeCall(ref app.Store, call);
+        if (!AskWindow(folder, what))
+        {
+            var refused = ToolOutcome { IsError = true, Text = "Abgelehnt: \"" + what + "\" wurde nicht bestätigt (die Bestätigung geht nur bei offenem Cockpit-Fenster)." };
+            AddLog(ref app, "Claude Code", call, refused);
+            return refused;
+        }
+        app = CreateApp(folder); // the data may have changed while the user decided
+    }
+    return Execute(ref app, "Claude Code", call);
+}
+
+int RunMcpServer(string names)
+{
+    string folder = DataFolder();
+    var box = Toolbox.Builtin();
+    box.LoadSettings(Path.Combine(folder, "tools.json"));
+    var tools = McpTools(ref box, names);
+    while (Console.ReadLine() is string line)
+    {
+        if (line.Trim().Length == 0)
+            continue;
+        if (Json.Parse(line) is not JsonValue message)
+        {
+            McpError(JsonValue.Null(), -32700, "Parse error");
+            continue;
+        }
+        string method = JsonStr(message, "method") ?? "";
+        var id = message["id"];
+        bool isRequest = message.Has("id") && !id.IsNull();
+        if (!isRequest)
+            continue; // notifications (notifications/initialized, cancelled, ...)
+        var parameters = message["params"];
+        switch (method)
+        {
+            case "initialize":
+            {
+                var result = JsonValue.NewObject();
+                string version = JsonStr(parameters, "protocolVersion") ?? McpProtocolVersion;
+                result.Set("protocolVersion", JsonValue.String(version));
+                var capabilities = JsonValue.NewObject();
+                capabilities.Set("tools", JsonValue.NewObject());
+                result.Set("capabilities", capabilities);
+                var info = JsonValue.NewObject();
+                info.Set("name", JsonValue.String("cockpit"));
+                info.Set("version", JsonValue.String(CockpitVersion));
+                result.Set("serverInfo", info);
+                result.Set("instructions", JsonValue.String("Die Notizen und Erinnerungen des Claude Cockpit."));
+                McpResult(id, result);
+                break;
+            }
+            case "ping":
+                McpResult(id, JsonValue.NewObject());
+                break;
+            case "tools/list":
+                McpResult(id, McpToolsList(tools));
+                break;
+            case "tools/call":
+            {
+                string name = JsonStr(parameters, "name") ?? "";
+                var outcome = McpCall(folder, ref box, tools, name, parameters["arguments"]);
+                McpResult(id, McpCallResult(outcome));
+                break;
+            }
+            default:
+                McpError(id, -32601, "Method not found: " + method);
+                break;
+        }
+    }
+    return 0;
+}
+
+test "MCP tools list"
+{
+    var box = Toolbox.Builtin();
+    var tools = McpTools(ref box, "reminders");
+    Assert.Equal(1, tools.Count());
+    var list = McpToolsList(tools);
+    Assert.Equal("reminders", list["tools"][0]["name"].AsString());
+    Assert.Equal("object", list["tools"][0]["inputSchema"]["type"].AsString());
+    Assert.Equal(2, McpTools(ref box, "").Count());
+}
