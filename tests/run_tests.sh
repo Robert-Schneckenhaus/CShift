@@ -214,6 +214,30 @@ else
         echo "audio: $(tr -d '\r' < "$TMP/audio.out" | head -n 1 | sed 's/^audio: //')$([ -f "$TMP/audio-home/played-2.raw" ] && echo ", the same samples in ALSA's file")"
     fi
 fi
+# The input (tests/audio/record.cshift): ALSA's file plugin records from a file of known samples (infile); the
+# program must read exactly those. Elsewhere it only has to end well.
+if [ -n "$audio_skip" ]; then
+    echo "audio input: skipped $audio_skip"
+elif ! "$COMPILER" $OPT "${CC_ARGS[@]}" "$DIR/audio/record.cshift" -o "$TMP/record.exe" 2> "$TMP/record.err"; then
+    report_fail "audio input" "compilation failed: $(head -n 3 "$TMP/record.err" | tr '\n' ' ')"
+else
+    mkdir -p "$TMP/record-home"
+    # 2 seconds of a 440 Hz tone, 16 kHz mono, 16-bit little endian
+    LC_ALL=C awk 'BEGIN { for (i = 0; i < 32000; i++) { v = int(8000 * sin(2 * 3.14159265358979 * 440 * i / 16000));
+                 if (v < 0) v += 65536; printf "%c%c", v % 256, int(v / 256) } }' > "$TMP/record-home/in.raw"
+    printf 'pcm.!default { type file; slave.pcm "null"; file "/dev/null"; infile "%s/in.raw"; format "raw" }\n' \
+        "$TMP/record-home" > "$TMP/record-home/.asoundrc"
+    HOME="$TMP/record-home" "${RUNNER[@]}" "$TMP/record.exe" "$TMP/record-home/out.raw" > "$TMP/record.out" 2> "$TMP/record.err"
+    code=$?
+    if [ "$code" -ne 0 ]; then
+        report_fail "audio input" "exit code $code: $(tr -d '\r' < "$TMP/record.out" | tr '\n' ' ')"
+    elif grep -q "frames recorded: 8000" "$TMP/record.out" && ! cmp -s -n 16000 "$TMP/record-home/in.raw" "$TMP/record-home/out.raw"; then
+        report_fail "audio input" "the program read other samples than ALSA's file holds"
+    else
+        report_ok "audio input"
+        echo "audio input: $(tr -d '\r' < "$TMP/record.out" | head -n 1)"
+    fi
+fi
 
 # --- 3. projects (cshiftc new/build/run with cshift.json) -----------------------
 #   tests/projects/<name>/ is copied to a temp directory first (builds create bin/ or out/).

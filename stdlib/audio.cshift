@@ -1,4 +1,5 @@
-// Sound output: AudioOutput plays 16-bit samples. The operating system's part is _AudioOs, with one version per layer:
+// Sound output and input: AudioOutput plays 16-bit samples, AudioInput records them from the microphone. The operating
+// system's part is _AudioOs (output) and _AudioInOs (input), with one version per layer:
 // stdlib/os/posix/audio.cshift (Linux: ALSA, loaded when the output opens), stdlib/os/windows/audio.cshift (waveOut),
 // stdlib/os/wasi/audio.cshift (the browser: Web Audio, given by web/cshift.js) and stdlib/amiga/audio.cshift (none yet).
 
@@ -6,7 +7,7 @@ namespace System.Audio;
 
 using System;
 
-//! Sound output: [AudioOutput] plays samples that the program makes (a synthesizer, a music player, the sounds of a
+//! Sound output and input: [AudioInput] records from the microphone (Windows, Linux). [AudioOutput] plays samples that the program makes (a synthesizer, a music player, the sounds of a
 //! game). Windows (waveOut), Linux (ALSA; with PulseAudio or PipeWire through their ALSA plugin) and the browser (Web
 //! Audio, --backend wasm). The program writes the samples ahead of time into a buffer of the output and refills it
 //! regularly, for example once a frame of a [System.Ui.Window] (with [System.Ui.Ui.RequestFrame]); no thread is
@@ -180,5 +181,122 @@ struct AudioOutput : IDisposable
     }
 
     /// Stops the output.
+    void Dispose() { Close(); }
+}
+
+/// The sound input: the microphone (the default recording device of the system), as signed 16-bit samples at a sample
+/// rate, with 1 (mono) or 2 (stereo, interleaved) channels. One input at a time; an [AudioOutput] can be open at the
+/// same time.
+///
+/// ```
+/// using var mic = try AudioInput.Open(16000, 1);    // 16 kHz mono: what speech recognition wants
+/// var recorded = List<int16>.Create();
+/// var buffer = new int16[4000];
+/// while (recording)                                  // e.g. once a frame of a window
+/// {
+///     int frames = mic.Read(buffer);
+///     for (var i = 0; i < frames; i += 1)
+///         recorded.Add(buffer[i]);
+/// }
+/// ```
+///
+/// The input records into a buffer by itself; the program takes what arrived with [AudioInput.Read], without waiting
+/// ([AudioInput.Available] says how many frames are there). When the program reads too late and the buffer is full,
+/// the newest sound is lost until it reads again. Windows: waveIn of winmm (the recording device chosen in the settings
+/// of sound; Windows asks the user once whether the program may use the microphone). Linux: ALSA's device "default"
+/// (PulseAudio or PipeWire through their ALSA plugin), libasound is loaded when the input opens. Elsewhere (macOS for
+/// now, the browser, WebAssembly, AmigaOS) opening fails.
+struct AudioInput : IDisposable
+{
+    bool _open;
+    int _rate;
+    int _channels;
+
+    /// Opens the microphone for `sampleRate` frames a second (8000 to 192000; 16000, 44100 and 48000 work everywhere)
+    /// and `channels` channels (1 or 2), with a buffer of about a second.
+    /// @error AudioError.NotSupported the target has no sound input.
+    /// @error AudioError.NoDevice there is no recording device.
+    /// @error AudioError.CannotOpen the device does not take the format, it is in use, or another input is open.
+    /// @panics when `sampleRate` or `channels` is out of range.
+    static AudioError<AudioInput> Open(int sampleRate, int channels)
+    {
+        return Open(sampleRate, channels, 1000);
+    }
+
+    /// Opens the microphone with a buffer of `bufferMilliseconds` (50 to 10000): the program has to read before the
+    /// buffer is full.
+    /// @error AudioError.NotSupported the target has no sound input.
+    /// @error AudioError.NoDevice there is no recording device.
+    /// @error AudioError.CannotOpen the device does not take the format, it is in use, or another input is open.
+    /// @panics when `sampleRate`, `channels` or `bufferMilliseconds` is out of range.
+    static AudioError<AudioInput> Open(int sampleRate, int channels, int bufferMilliseconds)
+    {
+        if (sampleRate < 8000 || sampleRate > 192000)
+            Environment.Panic("AudioInput.Open: the sample rate " + sampleRate + " is not in 8000..192000");
+        if (channels < 1 || channels > 2)
+            Environment.Panic("AudioInput.Open: " + channels + " channels (1 or 2)");
+        if (bufferMilliseconds < 50 || bufferMilliseconds > 10000)
+            Environment.Panic("AudioInput.Open: a buffer of " + bufferMilliseconds + " ms is not in 50..10000");
+        if (!_AudioInOs.Supported())
+            return error("this target has no sound input", AudioError.NotSupported);
+        int frames = (int)((int64)sampleRate * bufferMilliseconds / 1000);
+        switch (_AudioInOs.Open(sampleRate, channels, frames))
+        {
+        case 0:
+            return AudioInput { _open = true, _rate = sampleRate, _channels = channels };
+        case 1:
+            return error("this target has no sound input", AudioError.NotSupported);
+        case 2:
+            return error("there is no recording device (a microphone)", AudioError.NoDevice);
+        case 4:
+            return error("only one sound input can be open at a time", AudioError.CannotOpen);
+        default:
+            return error("the recording device does not take " + sampleRate + " Hz with " + channels + " channels, or it is in use",
+                         AudioError.CannotOpen);
+        }
+    }
+
+    /// The frames a second.
+    int SampleRate() { return _rate; }
+
+    /// The channels (1 or 2).
+    int Channels() { return _channels; }
+
+    /// True until [AudioInput.Close].
+    bool IsOpen() { return _open; }
+
+    /// The number of frames that were recorded and not read yet.
+    int Available()
+    {
+        if (!_open)
+            return 0;
+        return _AudioInOs.Available();
+    }
+
+    /// Takes the recorded frames that are there, as many as fit into `samples` (`channels` per frame, interleaved),
+    /// without waiting. Returns the number of frames taken (0 when nothing new arrived).
+    int Read(Slice<int16> samples)
+    {
+        if (!_open)
+            return 0;
+        int frames = samples.Length / _channels;
+        if (frames <= 0)
+            return 0;
+        unsafe
+        {
+            return _AudioInOs.Read((int16*)samples.Ptr(), frames);
+        }
+    }
+
+    /// Stops recording; another input can be opened then. The same as [AudioInput.Dispose].
+    void Close()
+    {
+        if (!_open)
+            return;
+        _open = false;
+        _AudioInOs.Close();
+    }
+
+    /// Stops recording.
     void Dispose() { Close(); }
 }

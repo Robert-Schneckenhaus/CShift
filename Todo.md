@@ -61,8 +61,8 @@ the git log.
       - streaming responses (server-sent events) for answers that appear while they are written, binary bodies
         (`uint8[]`), and WebAssembly through `fetch` of the page.
 - [ ] **What the Claude Cockpit needs next** ([cockpit/KONZEPT.md](cockpit/KONZEPT.md)): a multi-line text box in
-      `System.Ui` (notes are edited in one line for now), input from the microphone (`AudioInput`: waveIn, ALSA
-      capture) for speech, and programs for the GUI subsystem of Windows (a `cshift.json` key; now a console window
+      `System.Ui` (notes are edited in one line for now), checking `AudioInput` (waveIn) with a real microphone on
+      Windows, and programs for the GUI subsystem of Windows (a `cshift.json` key; now a console window
       opens next to the window). `Process`: arguments without a shell (a list of strings; now a command line goes
       through `sh` or `cmd.exe`, which on Windows reads it in the ANSI code page, so paths with umlauts break),
       and `Process.ExecutablePath` on macOS (`_NSGetExecutablePath`). `Window.SystemPrefersDark` beyond Windows: the browser (`prefers-color-scheme`), GNOME and KDE

@@ -16,3 +16,13 @@ struct _AudioOs
     static void Clear() { }
     static void Close() { }
 }
+
+// There is no sound input here (yet): AudioInput reports AudioError.NotSupported.
+struct _AudioInOs
+{
+    static bool Supported() { return false; }
+    static int Open(int rate, int channels, int frames) { return 1; }
+    static int Available() { return 0; }
+    static int Read(int16* samples, int frames) { return 0; }
+    static void Close() { }
+}

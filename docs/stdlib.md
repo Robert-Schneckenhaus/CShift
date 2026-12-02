@@ -28,7 +28,7 @@ actually uses gets compiled (generics are instantiated per type). Examples are i
 | `System.Image` | `image.cshift`, `image_png.cshift`, `image_bmp.cshift`, `image_ppm.cshift` | `Image`, `Color`, `ImageFormat`, `ImageError`: PNG, BMP and PPM files |
 | `System.Net` | `net.cshift` | `TcpListener`, `TcpConnection`, `NetError`: TCP connections over IPv4 (`using System.Net;`) |
 | `System.Net` | `http.cshift` | `Http`, `HttpRequest`, `HttpResponse`, `HttpUrl`, `HttpError`: HTTP and HTTPS requests (`using System.Net;`): Windows (WinHTTP), Linux (libcurl) |
-| `System.Audio` | `audio.cshift` | `AudioOutput`, `AudioError`: sound output of 16-bit samples, mono or stereo (`using System.Audio;`): Windows (waveOut), Linux (ALSA), the browser (Web Audio) |
+| `System.Audio` | `audio.cshift` | `AudioOutput`, `AudioInput`, `AudioError`: sound output and microphone input of 16-bit samples, mono or stereo (`using System.Audio;`): Windows (waveOut, waveIn), Linux (ALSA), the browser (Web Audio, output only) |
 | `System.Ui` | `ui.cshift`, `ui_draw.cshift`, `ui_window.cshift`, `ui_fonts.cshift` | `Ui`, `Window`, `Theme`, `UiInput`, `Key`, `Canvas`, `Font`, `Rect`, `UiCommand`, `Clipboard`, `UiError`: user interfaces in immediate mode, drawn by a software renderer or as drawing commands; windows on Windows (Win32), Linux (X11), in the browser (a canvas) and on AmigaOS (Intuition), see [ui.md](ui.md) |
 | `System` | `os/…`, `amiga/os.cshift` | the operating system layer (`_Os`: clock, time zone, file times, seeking; `_Net`: sockets; `_AudioOs`: the sound output); the compiler adds the one of the target |
 | `Amiga` | `amiga/hardware.cshift` | `Hardware`: the Amiga's custom chips (take over the machine, copper, vertical blank, chip memory); only for `m68k-amigaos`, see [amiga.md](amiga.md#the-custom-chips-amigahardware) |
@@ -216,6 +216,34 @@ while (window.Update())
         samples[i] = (int16)(8000.0 * Math.Sin(2.0 * Math.PI * 440.0 * (double)(frame + i) / 44100.0));
     frame += output.Write(samples);
     ui.RequestFrame(20);   // refill in 20 ms
+    window.Show(ui);
+}
+```
+
+**`AudioInput`** (`System.Audio`) — records from the microphone (the default recording device): signed 16-bit
+samples, 1 or 2 channels, 8000 to 192000 frames a second (16000 mono is what speech recognition wants).
+`AudioInput.Open(sampleRate, channels [, bufferMilliseconds])` (1000 ms by default; one input at a time, an
+`AudioOutput` may be open as well). The input records into its buffer by itself; `Available()` is the number of frames
+there, `Read(samples)` takes as many as fit into the array (or slice) without waiting and returns that number (0 when
+nothing new arrived), `Close()` stops. A program reads regularly, e.g. once a frame of a window: when the buffer is
+full, the newest sound is lost until it reads again. Windows: waveIn of winmm (the recording device of the settings;
+Windows asks the user once whether the program may use the microphone). Linux: ALSA's device "default" (PulseAudio or
+PipeWire through their ALSA plugin), libasound is loaded when the input opens. Elsewhere (macOS for now, the browser,
+WebAssembly, AmigaOS) opening fails with `NotSupported` or `NoDevice`.
+
+```csharp
+using System;
+using System.Audio;
+
+using var mic = try AudioInput.Open(16000, 1);
+var buffer = new int16[4000];
+while (window.Update())
+{
+    int frames = mic.Read(buffer);       // what arrived since the last frame
+    Keep(buffer, frames);
+    ui.Begin(window);
+    // ...
+    ui.RequestFrame(50);                 // read again in 50 ms
     window.Show(ui);
 }
 ```

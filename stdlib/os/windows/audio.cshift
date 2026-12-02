@@ -239,3 +239,164 @@ struct _AudioOs
         _AudioW.Open = false;
     }
 }
+
+// ---- the input (AudioInput): waveIn of winmm ----
+// The buffer is split into _AudioInBlocks blocks, each with a WAVEHDR, all handed to waveInAddBuffer at the start. The
+// device fills them in turn and marks them done (WHDR_DONE); Read takes the done blocks in their order (also a part of
+// one) and hands each emptied block back. When the program reads too late, all blocks are full and the device waits
+// for one: that sound is lost.
+
+extern "C" uint32 waveInOpen(void** device, uint32 deviceId, void* format, nuint callback, nuint instance, uint32 flags);
+extern "C" uint32 waveInClose(void* device);
+extern "C" uint32 waveInPrepareHeader(void* device, void* header, uint32 size);
+extern "C" uint32 waveInUnprepareHeader(void* device, void* header, uint32 size);
+extern "C" uint32 waveInAddBuffer(void* device, void* header, uint32 size);
+extern "C" uint32 waveInStart(void* device);
+extern "C" uint32 waveInReset(void* device);
+
+const int _AudioInBlocks = 16;
+
+struct _AudioWaveIn
+{
+    bool Open;
+    void* Device;
+    int Channels;
+    int BlockBytes;
+    uint8* Data;           // _AudioInBlocks blocks of BlockBytes
+    uint8* Headers;        // _AudioInBlocks WAVEHDRs
+    int HeaderSize;
+    int Head;              // the block that is read next
+    int Offset;            // the bytes of the head block that were read already
+}
+
+_AudioWaveIn _AudioWI;
+
+// the fields of a WAVEHDR (see _AudioFlagsOffset): dwBufferLength after lpData, dwBytesRecorded after it
+int _AudioInLengthOffset() { return (int)sizeof(nint); }
+int _AudioInRecordedOffset() { return (int)sizeof(nint) + 4; }
+
+struct _AudioInOs
+{
+    static bool Supported() { return true; }
+
+    // 0: open, 2: no device, 3: the format is refused (or the device is in use), 4: an input is already open
+    static int Open(int rate, int channels, int frames)
+    {
+        if (_AudioWI.Open)
+            return 4;
+        unsafe
+        {
+            var format = new uint8[18]; // WAVEFORMATEX: PCM, 16 bits
+            uint8* f = &format[0];
+            *(uint16*)f = 1;
+            *(uint16*)(f + 2) = (uint16)channels;
+            *(uint32*)(f + 4) = (uint32)rate;
+            *(uint32*)(f + 8) = (uint32)(rate * channels * 2);
+            *(uint16*)(f + 12) = (uint16)(channels * 2);
+            *(uint16*)(f + 14) = 16;
+            *(uint16*)(f + 16) = 0;
+            void* device = null;
+            uint32 result = waveInOpen(&device, 0xFFFFFFFF, f, 0, 0, 0); // WAVE_MAPPER, no callback
+            if (result == 2 || result == 6) // MMSYSERR_BADDEVICEID, MMSYSERR_NODRIVER
+                return 2;
+            if (result != 0 || device == null)
+                return 3;
+            int blockFrames = Math.Max(64, frames / _AudioInBlocks);
+            _AudioWI.Device = device;
+            _AudioWI.Channels = channels;
+            _AudioWI.BlockBytes = blockFrames * channels * 2;
+            _AudioWI.HeaderSize = 4 * (int)sizeof(nint) + 16;
+            _AudioWI.Data = (uint8*)malloc((nuint)(_AudioInBlocks * _AudioWI.BlockBytes));
+            _AudioWI.Headers = (uint8*)malloc((nuint)(_AudioInBlocks * _AudioWI.HeaderSize));
+            for (var i = 0; i < _AudioInBlocks * _AudioWI.HeaderSize; i += 1)
+                _AudioWI.Headers[i] = 0;
+            for (var i = 0; i < _AudioInBlocks; i += 1)
+            {
+                uint8* h = _AudioWI.Headers + i * _AudioWI.HeaderSize;
+                *(void**)h = (void*)(_AudioWI.Data + i * _AudioWI.BlockBytes);
+                *(uint32*)(h + _AudioInLengthOffset()) = (uint32)_AudioWI.BlockBytes;
+                waveInPrepareHeader(device, h, (uint32)_AudioWI.HeaderSize);
+                waveInAddBuffer(device, h, (uint32)_AudioWI.HeaderSize);
+            }
+            if (waveInStart(device) != 0)
+            {
+                _AudioWI.Open = true;
+                Close();
+                return 3;
+            }
+        }
+        _AudioWI.Head = 0;
+        _AudioWI.Offset = 0;
+        _AudioWI.Open = true;
+        return 0;
+    }
+
+    static int Available()
+    {
+        int bytes = 0;
+        unsafe
+        {
+            for (var k = 0; k < _AudioInBlocks; k += 1)
+            {
+                uint8* h = _AudioWI.Headers + ((_AudioWI.Head + k) % _AudioInBlocks) * _AudioWI.HeaderSize;
+                if ((*(uint32*)(h + _AudioFlagsOffset()) & 1) == 0) // not WHDR_DONE: still being recorded
+                    break;
+                bytes += (int)*(uint32*)(h + _AudioInRecordedOffset());
+            }
+        }
+        return Math.Max(0, bytes - _AudioWI.Offset) / (_AudioWI.Channels * 2);
+    }
+
+    static int Read(int16* samples, int frames)
+    {
+        int frameBytes = _AudioWI.Channels * 2;
+        int wanted = frames * frameBytes;
+        int done = 0;
+        unsafe
+        {
+            uint8* target = (uint8*)samples;
+            while (done < wanted)
+            {
+                uint8* h = _AudioWI.Headers + _AudioWI.Head * _AudioWI.HeaderSize;
+                if ((*(uint32*)(h + _AudioFlagsOffset()) & 1) == 0)
+                    break;
+                int recorded = (int)*(uint32*)(h + _AudioInRecordedOffset());
+                int take = Math.Min(recorded - _AudioWI.Offset, wanted - done);
+                take -= take % frameBytes;
+                uint8* source = _AudioWI.Data + _AudioWI.Head * _AudioWI.BlockBytes + _AudioWI.Offset;
+                for (var i = 0; i < take; i += 1)
+                    target[done + i] = source[i];
+                done += take;
+                _AudioWI.Offset += take;
+                if (_AudioWI.Offset + frameBytes > recorded)
+                {
+                    // the block is read: back to the device
+                    *(uint32*)(h + _AudioFlagsOffset()) &= ~1u;
+                    *(uint32*)(h + _AudioInRecordedOffset()) = 0u;
+                    waveInAddBuffer(_AudioWI.Device, h, (uint32)_AudioWI.HeaderSize);
+                    _AudioWI.Offset = 0;
+                    _AudioWI.Head = (_AudioWI.Head + 1) % _AudioInBlocks;
+                }
+                else if (take == 0)
+                    break;
+            }
+        }
+        return done / frameBytes;
+    }
+
+    static void Close()
+    {
+        if (!_AudioWI.Open)
+            return;
+        unsafe
+        {
+            waveInReset(_AudioWI.Device); // marks every block as done
+            for (var i = 0; i < _AudioInBlocks; i += 1)
+                waveInUnprepareHeader(_AudioWI.Device, _AudioWI.Headers + i * _AudioWI.HeaderSize, (uint32)_AudioWI.HeaderSize);
+            waveInClose(_AudioWI.Device);
+            free(_AudioWI.Data);
+            free(_AudioWI.Headers);
+        }
+        _AudioWI.Open = false;
+    }
+}

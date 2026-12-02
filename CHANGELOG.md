@@ -6,6 +6,12 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Sound
+- `AudioInput` ([stdlib](docs/stdlib.md)): records from the microphone, 16-bit samples, mono or stereo.
+  `AudioInput.Open(rate, channels [, bufferMilliseconds])`, `Available()`, `Read(samples)` (takes what arrived, without
+  waiting), `Close()`. Windows: waveIn; Linux: ALSA ("default", libasound loaded when the input opens); elsewhere
+  `NotSupported` or `NoDevice`. The test records from ALSA's file plugin and compares the samples.
+
 ## [0.42] - 2026-12-02
 
 ### User interfaces

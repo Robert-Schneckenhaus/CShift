@@ -230,3 +230,145 @@ struct _AudioOs
         _AudioAs.Open = false;
     }
 }
+
+// ---- the input (AudioInput): ALSA's device "default", recording (SND_PCM_STREAM_CAPTURE), without blocking ----
+
+// The functions of libasound that the input needs (loaded on their own, so the input works without the output).
+struct _AudioCaptureApi
+{
+    Func<void**, char*, int, int, int> Open;
+    Func<void*, int, int, uint32, uint32, int, uint32, int> SetParams;
+    Func<void*, nint> AvailUpdate;
+    Func<void*, void*, nuint, nint> Readi;
+    Func<void*, int, int, int> Recover;
+    Func<void*, int> Start;
+    Func<void*, int> State;
+    Func<void*, int> Drop;
+    Func<void*, int> CloseFn;
+}
+
+struct _AudioCapture
+{
+    bool Loaded;
+    bool Open;
+    void* Pcm;
+    int Channels;
+}
+
+_AudioCaptureApi _AudioCA;
+_AudioCapture _AudioCs;
+
+bool _AudioCaptureLoad()
+{
+    if (_AudioCs.Loaded)
+        return true;
+    unsafe
+    {
+        void* lib = dlopen("libasound.so.2".CStr(), 2); // RTLD_NOW
+        if (lib == null)
+            lib = dlopen("libasound.so".CStr(), 2);
+        if (lib == null)
+            return false;
+        bool ok = true;
+        _AudioCA.Open = (Func<void**, char*, int, int, int>)_AudioAlsaSym(lib, "snd_pcm_open", ref ok);
+        _AudioCA.SetParams = (Func<void*, int, int, uint32, uint32, int, uint32, int>)_AudioAlsaSym(lib, "snd_pcm_set_params", ref ok);
+        _AudioCA.AvailUpdate = (Func<void*, nint>)_AudioAlsaSym(lib, "snd_pcm_avail_update", ref ok);
+        _AudioCA.Readi = (Func<void*, void*, nuint, nint>)_AudioAlsaSym(lib, "snd_pcm_readi", ref ok);
+        _AudioCA.Recover = (Func<void*, int, int, int>)_AudioAlsaSym(lib, "snd_pcm_recover", ref ok);
+        _AudioCA.Start = (Func<void*, int>)_AudioAlsaSym(lib, "snd_pcm_start", ref ok);
+        _AudioCA.State = (Func<void*, int>)_AudioAlsaSym(lib, "snd_pcm_state", ref ok);
+        _AudioCA.Drop = (Func<void*, int>)_AudioAlsaSym(lib, "snd_pcm_drop", ref ok);
+        _AudioCA.CloseFn = (Func<void*, int>)_AudioAlsaSym(lib, "snd_pcm_close", ref ok);
+        if (!ok)
+            return false;
+    }
+    _AudioCs.Loaded = true;
+    return true;
+}
+
+struct _AudioInOs
+{
+    static bool Supported() { return true; }
+
+    // 0: open, 2: no device, 3: the format is refused, 4: an input is already open
+    static int Open(int rate, int channels, int frames)
+    {
+        if (_AudioCs.Open)
+            return 4;
+        if (!_AudioCaptureLoad())
+            return 2;
+        unsafe
+        {
+            void* pcm = null;
+            // SND_PCM_STREAM_CAPTURE = 1, SND_PCM_NONBLOCK = 1
+            if (_AudioCA.Open(&pcm, "default".CStr(), 1, 1) < 0 || pcm == null)
+                return 2;
+            uint32 latency = (uint32)((int64)frames * 1000000 / rate);
+            // SND_PCM_FORMAT_S16_LE = 2, SND_PCM_ACCESS_RW_INTERLEAVED = 3, soft resampling
+            if (_AudioCA.SetParams(pcm, 2, 3, (uint32)channels, (uint32)rate, 1, latency) < 0)
+            {
+                _AudioCA.CloseFn(pcm);
+                return 3;
+            }
+            _AudioCA.Start(pcm);
+            _AudioCs.Pcm = pcm;
+        }
+        _AudioCs.Channels = channels;
+        _AudioCs.Open = true;
+        return 0;
+    }
+
+    // starts again after an overrun (the program read too late) or a suspend
+    static void Recover()
+    {
+        int state = _AudioCA.State(_AudioCs.Pcm);
+        if (state == _AlsaXrun || state == _AlsaSuspended)
+        {
+            _AudioCA.Recover(_AudioCs.Pcm, state == _AlsaXrun ? -32 : -86, 1); // -EPIPE, -ESTRPIPE
+            _AudioCA.Start(_AudioCs.Pcm);
+        }
+        else if (state == _AlsaPrepared)
+            _AudioCA.Start(_AudioCs.Pcm);
+    }
+
+    static int Available()
+    {
+        Recover();
+        nint avail = _AudioCA.AvailUpdate(_AudioCs.Pcm);
+        return avail < 0 ? 0 : (int)avail;
+    }
+
+    static int Read(int16* samples, int frames)
+    {
+        Recover();
+        int read = 0;
+        unsafe
+        {
+            while (read < frames)
+            {
+                nint n = _AudioCA.Readi(_AudioCs.Pcm, (void*)(samples + read * _AudioCs.Channels), (nuint)(frames - read));
+                if (n == -11 || n == 0) // -EAGAIN: nothing more has arrived
+                    break;
+                if (n < 0)
+                {
+                    if (_AudioCA.Recover(_AudioCs.Pcm, (int)n, 1) < 0)
+                        break;
+                    _AudioCA.Start(_AudioCs.Pcm);
+                    continue;
+                }
+                read += (int)n;
+            }
+        }
+        return read;
+    }
+
+    static void Close()
+    {
+        if (!_AudioCs.Open)
+            return;
+        _AudioCA.Drop(_AudioCs.Pcm);
+        _AudioCA.CloseFn(_AudioCs.Pcm);
+        _AudioCs.Pcm = null;
+        _AudioCs.Open = false;
+    }
+}

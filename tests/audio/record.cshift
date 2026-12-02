@@ -1,0 +1,40 @@
+// System.Audio: AudioInput records from the default device. The test runner (tests/run_tests.sh) gives ALSA a file
+// plugin as that device whose input is a file of known samples; the program writes what it read to the file named
+// by its argument, and the runner compares the two. Without a device to record from it only has to end well.
+
+using System;
+using System.Audio;
+
+int Main(string[] args)
+{
+    var opened = AudioInput.Open(16000, 1, 500);
+    if (opened is error e)
+    {
+        // no libasound or no recording device (a machine of the CI, macOS, WebAssembly): nothing to compare
+        Console.WriteLine("no input: " + e.Message);
+        return 0;
+    }
+    var mic = opened is AudioInput m ? m : AudioInput { };
+    var recorded = List<uint8>.Create();
+    var buffer = new int16[1000];
+    var watch = Stopwatch.StartNew();
+    int total = 0;
+    while (total < 8000 && watch.ElapsedMilliseconds() < 5000)
+    {
+        int frames = mic.Read(buffer);
+        for (var i = 0; i < frames; i += 1)
+        {
+            recorded.Add((uint8)((int)buffer[i] & 255));
+            recorded.Add((uint8)(((int)buffer[i] >> 8) & 255));
+        }
+        total += frames;
+        if (frames == 0)
+            Thread.Sleep(10);
+    }
+    mic.Close();
+    if (File.WriteAllBytes(args[0], recorded.ToArray()) is error w)
+        return 2;
+    Console.WriteLine($"frames recorded: {total}");
+    Console.WriteLine("open after close: " + mic.IsOpen().ToString());
+    return 0;
+}
