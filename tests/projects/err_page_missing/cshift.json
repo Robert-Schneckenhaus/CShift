@@ -1,0 +1,5 @@
+{
+	"name": "err_page_missing",
+	"sources": ["src"],
+	"page": "web/missing.html"
+}

@@ -1,0 +1,64 @@
+<script type="application/octet-stream" id="program">{{wasm}}</script>
+{{assets}}
+<script type="module">
+{{runtime}}
+
+// ---- the page: decodes the program and the files, runs it, shows its output ----
+// It uses the elements of the page that it finds (the page of 'cshiftc publish' has them all, a page template of the
+// project may leave any out): #screen, the <canvas> of a window (made at the end of the page if there is none);
+// #output, the console (otherwise the console of the browser); #status, a line that says how the program is; #title,
+// which gets the title of the window. A canvas without a window stays hidden until the program opens one (the class
+// "shown" is added then).
+{
+    const output = document.getElementById("output");
+    const status = document.getElementById("status");
+    let canvas = document.getElementById("screen");
+    if (!canvas) {
+        canvas = document.createElement("canvas");
+        canvas.id = "screen";
+        canvas.tabIndex = 0;
+        canvas.style.display = "none";
+        document.body.append(canvas);
+    }
+    const say = (text) => {
+        if (status) status.textContent = text;
+    };
+    const print = (text, isError) => {
+        if (!output) {
+            (isError ? console.error : console.log)(text.replace(/\n$/, ""));
+            return;
+        }
+        const span = document.createElement("span");
+        if (isError) span.className = "error";
+        span.textContent = text;
+        output.append(span);
+        output.scrollTop = output.scrollHeight;
+    };
+    const decode = (base64) => {
+        const text = atob(base64.trim());
+        const bytes = new Uint8Array(text.length);
+        for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+        return bytes;
+    };
+    const files = {};
+    for (const asset of document.querySelectorAll("script[data-asset]")) files["/" + asset.dataset.asset] = decode(asset.textContent);
+    try {
+        const program = await run(decode(document.getElementById("program").textContent), {
+            canvas, files, onOutput: print,
+            onWindow: (width, height, title) => {
+                const heading = document.getElementById("title");
+                if (title && heading) heading.textContent = title;
+                canvas.style.display = "";
+                canvas.classList.add("shown");
+                canvas.focus();
+            },
+        });
+        say("Running");
+        const code = await program.exited;
+        say(code === 0 ? "Finished" : code === null ? "Stopped" : `Ended with exit code ${code}`);
+    } catch (e) {
+        say("Failed");
+        print(`${e.message ?? e}\n`, true);
+    }
+}
+</script>

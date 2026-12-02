@@ -153,6 +153,9 @@ void EmitEntryPoint(const ref Compiler cg)
     // the ANSI code page); LC_CTYPE only, so numbers are still formatted and read with a '.'
     if (cg.St[0].Windows)
         prepare = "  call ptr @setlocale(i32 2, ptr @.cs.utf8)\n" + prepare;
+    // a program of the GUI subsystem has no console: started from one, its output goes there (stdlib/os/windows/os.cshift)
+    if (cg.St[0].Gui)
+        prepare = "  call void @__cs_gui_console()\n" + prepare;
     string argument = "";
     string cleanup = "";
     // the values of the globals are released when Main has returned (before the balance of heap blocks is printed)

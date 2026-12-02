@@ -49,6 +49,8 @@ FFI, libraries), but not *how* a project is described. This document fills that 
 | `ndk` | the AmigaOS NDK folder, relative to `cshift.json` (like `--ndk`; `CSHIFT_NDK` is used if it is not set): SFD files for `using X from "lib.sfd";`, `Include_H` for C headers | – |
 | `debug` | `true`: debug information for gdb and lldb (like `-g`, see [debugging.md](debugging.md)) | `false` |
 | `unchecked` | `true`: integer overflow wraps around instead of a panic in the whole project (like `--unchecked`; division by zero and index checks stay; `--checked` on the command line overrides it) | `false` |
+| `gui` | `true`: on Windows a program of the GUI subsystem, which starts without a console window (like `--gui`; for a game or a program with a window). Started from a console, its output still goes there. Elsewhere nothing changes | `false` |
+| `page` | `cshiftc publish`: the page template instead of the built-in page, an HTML file relative to `cshift.json` ([wasm.md](wasm.md#an-own-page)) | – |
 | `assets` | files and folders that the program reads at run time, relative to `cshift.json` and inside of the project: `cshiftc publish` puts them into the page, where the program finds them at the same paths ([wasm.md](wasm.md#a-program-for-the-browser-cshiftc-publish)) | `[]` |
 | `platforms` | additions per platform: `{ "windows": {...}, "linux": {...}, "macos": {...} }`, each with `links`, `includePaths`, `libraryPaths`, `defines`, `cSources` and/or `cFlags`, appended to the common lists when building for that platform (e.g. `"windows": { "links": ["opengl32"] }, "linux": { "links": ["GL"] }`) | none |
 

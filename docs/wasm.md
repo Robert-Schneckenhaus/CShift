@@ -74,6 +74,43 @@ program's file system at the same paths, relative to the current directory: `Fil
 reads the same file as in a native program that runs in the project folder. Files the program writes stay in memory
 until the page is closed. (`embed("file")` is the other way: the file becomes a part of the program itself.)
 
+### An own page
+
+The built-in page is plain: a heading, the canvas, the console. A project can bring its own page instead, an HTML file
+with placeholders that `publish` (and `serve`) fill in:
+
+```json
+{
+	"name": "game",
+	"page": "web/page.html"
+}
+```
+
+```html
+<!DOCTYPE html>
+<html>
+<head><title>{{name}}</title><style>#screen { display: none; } #screen.shown { display: block; }</style></head>
+<body>
+<h1 id="title">{{name}}</h1>
+<canvas id="screen" tabindex="0"></canvas>
+<pre id="output"></pre>
+{{program}}
+</body>
+</html>
+```
+
+| Placeholder | becomes |
+|---|---|
+| `{{program}}` | the program, its files, the runtime and the code that starts it (put it at the end of `<body>`) |
+| `{{name}}` | the name of the program (as HTML text) |
+| `{{wasm}}`, `{{assets}}`, `{{runtime}}` | for full control instead of `{{program}}`: the program as Base64, the `<script data-asset>` elements of the files, and [web/cshift.js](../web/cshift.js) (inside of a `<script type="module">` that then calls `run()` itself) |
+
+The code of `{{program}}` uses the elements of the page that it finds, by id: `screen`, the `<canvas>` of a window (if
+there is none, one is added at the end of the page; it gets the class `shown` when the program opens a window),
+`output`, the console (without it, the output goes to the browser's console), `status`, a line that says whether the
+program runs, and `title`, which gets the title of the window. A template without `{{program}}` (or `{{wasm}}` and
+`{{runtime}}`) is an error. `--page <file>` gives a template on the command line, also for single files.
+
 ### While working on it: `cshiftc serve`
 
 ```

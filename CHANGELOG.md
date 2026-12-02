@@ -6,6 +6,13 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Projects
+- `"gui": true` in `cshift.json` (or `--gui`): on Windows a program of the GUI subsystem, which starts without a
+  console window, for games and programs with a window ([build.md](docs/build.md)). Started from a console, its
+  output still goes there. On Linux and in the browser nothing changes.
+- `cshiftc publish` with an own page: `"page": "web/page.html"` (or `--page`) puts the program into a page template
+  of the project, at `{{program}}`; `{{name}}` is the name of the program ([wasm.md](docs/wasm.md#an-own-page)).
+
 ## [0.43] - 2026-12-02
 
 ### Projects

@@ -1,13 +1,16 @@
 // cshiftc publish: a program for the browser in one HTML file. The program is compiled with the wasm backend; the page
 // (publish.html) holds it as Base64, the files of "assets" in cshift.json (as Base64 too, put into the file system of
 // the program at their path in the project) and the runtime of CShift (web/cshift.js), all embedded in cshc when it is
-// compiled. The page works from a web server and as a file (file://): it loads nothing.
+// compiled. The page works from a web server and as a file (file://): it loads nothing. A project can bring its own page
+// ("page" in cshift.json, --page): a template with the same placeholders, see PublishedPage.
 
 namespace CShift.Driver;
 
 using System;
 
 const string PublishPage = embed("publish.html");
+// what {{program}} becomes: the program, the files, the runtime and the code that starts the program
+const string PublishProgram = embed("publish-program.html");
 const string WebRuntime = embed("../../../web/cshift.js");
 
 // cshiftc publish [project | files] [options]: builds with the wasm backend and writes the page: <output of the
@@ -70,7 +73,7 @@ int Publish(BuildOptions o)
     o.Output = wasmFile;
     int built = Build(o);
     if (built == 0)
-        built = WritePublishedPage(title, wasmFile, assets, page);
+        built = WritePublishedPage(title, wasmFile, assets, page, o.Page);
     if (File.Exists(wasmFile))
         File.Delete(wasmFile);
     return built;
@@ -109,9 +112,31 @@ string AssetPath(string dir, string file)
     return Path.GetRelativePath(Path.GetFullPath(dir), Path.GetFullPath(file)).Replace("\\", "/");
 }
 
-// The page of a program: 'wasmFile' is the output of the wasm backend.
-Error<string> PublishedPage(string title, string wasmFile, List<AssetFile> assets)
+// The page template: the file of "page" in cshift.json (or --page), or the built-in one (publish.html). A template holds
+// {{program}} (the program, its files, the runtime and the code that starts it, publish-program.html), or for full
+// control {{wasm}} (the program as Base64, in a <script type="application/octet-stream" id="program">), {{assets}} and
+// {{runtime}} (web/cshift.js, inside of a <script type="module"> that then calls run()); {{name}} is the name of the
+// program (HTML text).
+Error<string> PageTemplate(string templateFile)
 {
+    if (templateFile.Length == 0)
+        return PublishPage;
+    var read = File.ReadAllText(templateFile);
+    if (read is string text)
+    {
+        if (!text.Contains("{{program}}") && !(text.Contains("{{wasm}}") && text.Contains("{{runtime}}")))
+            return error("the page template '" + templateFile + "' has no place for the program: it needs {{program}}, or " +
+                         "{{wasm}} and {{runtime}} (and {{assets}})");
+        return text;
+    }
+    return error("cannot read the page template '" + templateFile + "'");
+}
+
+// The page of a program: 'wasmFile' is the output of the wasm backend, 'templateFile' the page template ("": the built-in
+// one).
+Error<string> PublishedPage(string title, string wasmFile, List<AssetFile> assets, string templateFile)
+{
+    string template = try PageTemplate(templateFile);
     var wasm = File.ReadAllBytes(wasmFile);
     if (wasm is error wasmError)
         return error("cannot read '" + wasmFile + "': " + wasmError.Message);
@@ -128,7 +153,8 @@ Error<string> PublishedPage(string title, string wasmFile, List<AssetFile> asset
     {
         // the placeholders, in an order in which no inserted text can contain a later one; "</script" would end the
         // <script> of the runtime early, "<\/script" means the same in JavaScript
-        return PublishPage.Replace("{{name}}", HtmlText(title))
+        return template.Replace("{{name}}", HtmlText(title))
+                          .Replace("{{program}}", PublishProgram)
                           .Replace("{{assets}}", assetTags.ToString())
                           .Replace("{{wasm}}", Base64(program))
                           .Replace("{{runtime}}", WebRuntime.Replace("</script", "<\\/script"));
@@ -176,9 +202,9 @@ string Base64(uint8[] data)
 }
 
 // Writes the page of a program, built into 'wasmFile' by the wasm backend; returns the exit code.
-int WritePublishedPage(string title, string wasmFile, List<AssetFile> assets, string htmlPath)
+int WritePublishedPage(string title, string wasmFile, List<AssetFile> assets, string htmlPath, string templateFile)
 {
-    var page = PublishedPage(title, wasmFile, assets);
+    var page = PublishedPage(title, wasmFile, assets, templateFile);
     if (page is error pageError)
     {
         Console.WriteErrorLine("error: " + pageError.Message);

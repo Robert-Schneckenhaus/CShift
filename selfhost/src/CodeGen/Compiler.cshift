@@ -233,6 +233,7 @@ struct CgState
     bool Windows;
     bool ArcStats;        // count heap blocks and print the balance at the end (--arc-stats)
     bool Unchecked;       // integer arithmetic of the program is unchecked (--unchecked, "unchecked": true)
+    bool Gui;             // a Windows program of the GUI subsystem ("gui": true): __cs_gui_console before Main
     string ProjectDir;    // the folder of the project file, for embed("file") ("" = not built from a project)
     SourceLoc Loc;        // the statement or expression that is being written (for the location of a panic)
     bool StdlibLoaded;    // the standard library was added as prelude

@@ -1,0 +1,2 @@
+page-template-marker
+<title>page_template - own page</title>

@@ -1,0 +1,8 @@
+// "gui": true: on Windows a program of the GUI subsystem (no console window); its output still goes where it is
+// redirected to. Elsewhere nothing changes.
+
+int Main()
+{
+    Console.WriteLine("hello from a gui program");
+    return 0;
+}

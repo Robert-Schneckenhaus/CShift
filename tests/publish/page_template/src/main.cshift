@@ -1,0 +1,11 @@
+// cshiftc publish with a page template of the project ("page" in cshift.json): the program runs the same, its files
+// are there too.
+
+using System;
+
+int Main()
+{
+    Console.WriteLine("Hello from the own page");
+    Console.WriteLine(File.ReadAllText("web/greeting.txt") is string text ? text.Trim() : "no asset");
+    return 0;
+}
