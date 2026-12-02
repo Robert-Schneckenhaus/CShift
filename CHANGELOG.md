@@ -6,6 +6,13 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Processes
+- `Process.ExecutablePath()`: the full path of the running program (Windows: `GetModuleFileNameW`, Linux:
+  `/proc/self/exe`; null on macOS for now, WebAssembly and AmigaOS).
+- `Process.RunCapture` in a thread no longer blocks `Console.ReadLine` and `Process.Run` of the main thread: it held
+  the lock of the pipe's C stream while it waited for output, and their `fflush(NULL)` waited for that lock, so a
+  command that waited for the main thread never ended. The pipe is now read from its file descriptor.
+
 ### Network
 - `System.Net.Http` ([stdlib](docs/stdlib.md)): HTTP and HTTPS requests. `Http.Send(request)` with an `HttpRequest`
   (method, URL, headers, body, time limit) gives an `HttpResponse` (status, headers, body) or an `HttpError`

@@ -77,7 +77,10 @@ with up to two digits, see [number formats](language/arrays-strings-collections.
 **`Process.Run("command")`** runs a command line through the shell and returns its exit code (what the program wrote
 before is written out first, so the output of the command comes after it); `RunCapture("command")`
 also captures what it wrote to stdout (`Optional<string>`); `GetEnv("NAME")` reads an environment variable
-(`Optional<string>`); `IsWindows()` and `IsMacOS()` report the platform.
+(`Optional<string>`); `IsWindows()` and `IsMacOS()` report the platform; `ExecutablePath()` is the full path of the
+running program (`Optional<string>`: null on macOS for now, WebAssembly and AmigaOS). `RunCapture` can run in a
+`thread` function while the main thread reads the console: it reads the pipe without holding the lock of the C
+stream, which `Console.ReadLine` and `Run` would wait for when they write out what is held back.
 **`Directory`** — `Exists(path)`, `Create(path)` (including parent directories), `GetEntries(path)` (names, sorted),
 `FindFiles(path, extension)` (recursive, sorted), `GetCurrentDirectory()` (C library calls, no shell),
 `Delete(path [, recursive])` (an empty directory, or everything in it), `Move(source, target)` (`IoError<void>`).

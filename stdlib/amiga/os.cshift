@@ -11,6 +11,12 @@ const int64 _AmigaEpoch = 2524608000000000;
 
 struct _Os
 {
+    // not known on AmigaOS yet (GetProgramDir and GetProgramName would give it)
+    static string ExecutablePath() { return ""; }
+
+    // there are no pipes (popen gives none)
+    static int ReadPipe(void* pipe, uint8* buffer, int count) { return 0; }
+
     // a DateStamp (days, minutes, ticks of 1/50 s) in 100 ns units since 1970
     static int64 _FromDateStamp(int* stamp)
     {

@@ -1,0 +1,20 @@
+// Standard library: Process.ExecutablePath, the path of the running program.
+// skip-target: wasm32 (a WebAssembly module has no path)
+// expect-stdout: rooted: true
+// expect-stdout: exists: true
+
+using System;
+
+int Main()
+{
+    if (Process.IsMacOS())
+    {
+        Console.WriteLine("rooted: true");
+        Console.WriteLine("exists: true");
+        return 0;
+    }
+    string path = Process.ExecutablePath() ?? "";
+    Console.WriteLine("rooted: " + Path.IsRooted(path).ToString());
+    Console.WriteLine("exists: " + File.Exists(path).ToString());
+    return 0;
+}

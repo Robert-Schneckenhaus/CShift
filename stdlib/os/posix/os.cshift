@@ -17,8 +17,34 @@ extern "C" int fflush(void* file);
 extern "C" nint read(int fd, void* buffer, nuint count);
 extern "C" int usleep(uint32 microseconds);
 
+extern "C" nint readlink(char* path, char* buffer, nuint size);
+extern "C" int fileno(void* file);
+
 struct _Os
 {
+    // reads what a pipe of popen has (up to `count` bytes) from its file descriptor, without the lock of the stream;
+    // 0 at its end
+    static int ReadPipe(void* pipe, uint8* buffer, int count)
+    {
+        unsafe
+        {
+            return (int)read(fileno(pipe), buffer, (nuint)count);
+        }
+    }
+
+    // the path of the running program (/proc/self/exe on Linux), "" if it is unknown (macOS for now)
+    static string ExecutablePath()
+    {
+        unsafe
+        {
+            var buffer = new uint8[4097];
+            nint n = readlink("/proc/self/exe".CStr(), (char*)&buffer[0], 4096u);
+            if (n <= 0)
+                return "";
+            return string.FromBytes(buffer, 0, (int)n);
+        }
+    }
+
     // 100 ns units since 1970-01-01 00:00 UTC
     static int64 NowTicks()
     {
