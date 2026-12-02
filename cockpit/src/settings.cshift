@@ -19,6 +19,10 @@ struct Settings
     bool PushReminders;     // reminders also go to the phone
     List<string> Mode;      // tags of the tools Claude gets; empty: all
     ThemeMode Theme;        // light, dark or like the system
+    string WhisperCommand;  // the command line of whisper.cpp ("whisper-cli")
+    string WhisperModel;    // the model file (empty: the largest ggml-*.bin in the data folder)
+    string VoiceLanguage;   // the language for whisper.cpp ("de")
+    bool VoiceAutoSend;     // what was said goes to Claude at once
     string Path;
 
     static Settings Default()
@@ -38,6 +42,10 @@ struct Settings
             PushReminders = true,
             Mode = List<string>.Create(),
             Theme = ThemeMode.Auto,
+            WhisperCommand = "whisper-cli",
+            WhisperModel = "",
+            VoiceLanguage = "de",
+            VoiceAutoSend = true,
             Path = "",
         };
     }
@@ -65,6 +73,10 @@ struct Settings
         s.NtfyToken = JsonStr(doc, "ntfy_token") ?? "";
         s.PushReminders = JsonBool(doc, "push_reminders") ?? true;
         s.Mode = JsonStrings(doc, "mode");
+        s.WhisperCommand = JsonStr(doc, "whisper_command") ?? s.WhisperCommand;
+        s.WhisperModel = JsonStr(doc, "whisper_model") ?? "";
+        s.VoiceLanguage = JsonStr(doc, "voice_language") ?? s.VoiceLanguage;
+        s.VoiceAutoSend = JsonBool(doc, "voice_auto_send") ?? true;
         if (JsonStr(doc, "theme") is string theme)
             s.Theme = ThemeModeOf(theme);
         else if (JsonBool(doc, "dark") ?? false)       // the setting of 0.1/0.2
@@ -92,6 +104,10 @@ struct Settings
         doc.Set("push_reminders", JsonValue.Bool(PushReminders));
         doc.Set("mode", JsonStringArray(Mode));
         doc.Set("theme", JsonValue.String(ThemeModeName(Theme)));
+        doc.Set("whisper_command", JsonValue.String(WhisperCommand));
+        doc.Set("whisper_model", JsonValue.String(WhisperModel));
+        doc.Set("voice_language", JsonValue.String(VoiceLanguage));
+        doc.Set("voice_auto_send", JsonValue.Bool(VoiceAutoSend));
         try File.WriteAllText(Path, doc.ToIndentedString(2));
     }
 

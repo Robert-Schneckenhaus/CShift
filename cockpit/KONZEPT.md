@@ -216,7 +216,7 @@ Windows, libcurl unter Linux). Als Nächstes folgen Mikrofon (waveIn/ALSA) und e
 | **0 – Entscheidungen** | Fragen aus Kapitel 5 klären, Tech-Stack festlegen | ✅ Kapitel 0 |
 | **1 – Text-Kern** | Oberfläche, Datenhaltung, Claude mit internen Tools per Texteingabe, Protokoll | ✅ 0.1 (JSON statt SQLite) |
 | **2 – Zeit** | Erinnerungen, Timer, Wiederholungen, Scheduler, Handy-Push | ✅ 0.1 (Erinnerungen/Timer); offen: Termine mit Dauer, Windows-Toasts, Tray |
-| **3 – Sprache** | Push-to-Talk, Mikrofon in `System.Audio`, whisper.cpp, TTS | offen |
+| **3 – Sprache** | Push-to-Talk, Mikrofon in `System.Audio`, whisper.cpp, TTS | ✅ 0.3 (F2, `AudioInput`, whisper.cpp lokal); offen: globales Tastenkürzel, Vorlesen (TTS), Wake-Word |
 | **4 – Toolsammlung** | Tool-Registry, Tags, Rechte ✅; offen: Skript-/exe-/MCP-Tools, Tool Search bei vielen Tools, Claude Code als Tool | teilweise |
 | **5 – Wachstum** | Todos, Listen, Claude erzeugt Tools, Routinen, Briefing, Export | offen |
 

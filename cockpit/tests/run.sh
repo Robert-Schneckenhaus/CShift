@@ -107,4 +107,21 @@ assert r["question"].startswith("["), r["question"]
 assert "--resume" not in r["args"], r
 print("subscription mode ok")
 PY
+# speech: ALSA's file plugin as the microphone (a tone, then silence), tests/fake_whisper.py as whisper.cpp
+if [ "$(uname -s)" = "Linux" ] && ldconfig -p 2>/dev/null | grep -q libasound.so.2; then
+    mkdir -p "$TMP/voice/data"
+    python3 -c "
+import math, struct
+tone = b''.join(struct.pack('<h', int(8000 * math.sin(2 * math.pi * 300 * i / 16000))) for i in range(16000))
+open('$TMP/voice/in.raw', 'wb').write(b'\\0\\0' * 4000 + tone + b'\\0\\0' * 48000)"
+    printf 'pcm.!default { type file; slave.pcm "null"; file "/dev/null"; infile "%s/in.raw"; format "raw" }\n' "$TMP/voice" > "$TMP/voice/.asoundrc"
+    printf 'lmgg' > "$TMP/voice/data/ggml-test.bin"
+    echo "{\"whisper_command\": \"python3 $DIR/tests/fake_whisper.py\"}" > "$TMP/voice/data/settings.json"
+    HOME="$TMP/voice" COCKPIT_HOME="$TMP/voice/data" timeout 30 bin/cockpit diktat > "$TMP/voice.txt" 2>&1 || true
+    cat "$TMP/voice.txt"
+    grep -q "Gesagt: Erinnere mich morgen um neun an den Zahnarzt." "$TMP/voice.txt" || fail "speech: no text"
+    echo "speech ok"
+else
+    echo "speech: skipped (no ALSA)"
+fi
 echo "cockpit tests passed"

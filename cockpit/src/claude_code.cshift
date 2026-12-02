@@ -130,7 +130,7 @@ CodeResult ParseCodeReply(CodeReply reply)
         return CodeResult { ErrorMessage = "Claude Code: " + Shorten(why, 400) };
     }
     var result = CodeResult {
-        Text = JsonStr(doc, "result") ?? "",
+        Text = WithoutThinking(JsonStr(doc, "result") ?? ""),
         SessionId = JsonStr(doc, "session_id") ?? "",
         Cost = doc["total_cost_usd"].IsNumber() ? doc["total_cost_usd"].AsNumber() : 0.0,
     };
@@ -146,6 +146,30 @@ CodeResult ParseCodeReply(CodeReply reply)
     }
     result.Ok = true;
     return result;
+}
+
+// The answer without a block of the model's thinking that slipped into the text ("...thinking_mode> ...
+// </thinking_mode>", "<thinking> ... </thinking>"): everything up to the last closing tag goes.
+string WithoutThinking(string text)
+{
+    string result = text;
+    foreach (var tag in new string[] { "</thinking_mode>", "</thinking>" })
+    {
+        // the last one: search on after each one found
+        int end = -1;
+        int from = 0;
+        while (from < result.Length)
+        {
+            int i = result[from..].IndexOf(tag);
+            if (i < 0)
+                break;
+            end = from + i;
+            from = end + tag.Length;
+        }
+        if (end >= 0)
+            result = result[(end + tag.Length)..].ToString();
+    }
+    return result.Trim().ToString();
 }
 
 // ---- confirmations between the MCP server and the window ----
@@ -213,6 +237,13 @@ test "the command line of Claude Code"
     Assert.Equal("mcp", config["mcpServers"]["cockpit"]["args"][0].AsString());
     Assert.Equal("notes,reminders", config["mcpServers"]["cockpit"]["args"][1].AsString());
     Assert.Equal("/x", config["mcpServers"]["cockpit"]["env"]["COCKPIT_HOME"].AsString());
+}
+
+test "a slipped-in block of thinking is removed"
+{
+    Assert.Equal("Ich erinnere dich morgen um 9 Uhr.",
+                 WithoutThinking("antml:thinking_mode>\nThe reminder was created.\n</thinking_mode>\n\nIch erinnere dich morgen um 9 Uhr."));
+    Assert.Equal("Alles gut.", WithoutThinking("Alles gut."));
 }
 
 test "the answer of Claude Code"

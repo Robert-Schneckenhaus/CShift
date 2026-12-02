@@ -1,0 +1,358 @@
+// Speech input: the microphone (System.Audio.AudioInput, 16 kHz mono) records into a list of samples; the recording
+// ends by itself after 1.5 seconds of silence once something was said (or after a minute), or when the user ends it.
+// It is written as a WAV file and turned into text by whisper.cpp (`whisper-cli`), locally and offline, in a thread.
+
+using System;
+using System.Audio;
+
+const int VoiceRate = 16000;
+
+enum VoicePhase : uint8
+{
+    Idle,
+    Recording,
+    Transcribing,
+}
+
+struct Recorder
+{
+    VoicePhase Phase;
+    AudioInput Mic;
+    List<int16> Samples;
+    double Level;              // the loudness of the last piece (0..1), for the meter
+    bool Heard;                // something louder than the silence was said
+    int SilentFrames;          // frames of silence since the last sound
+    Thread<Transcript> Job;
+    string Error;
+}
+
+struct Transcript
+{
+    bool Ok;
+    string Text;
+    string Error;
+}
+
+Recorder CreateRecorder()
+{
+    return Recorder { Phase = VoicePhase.Idle, Samples = List<int16>.Create(), Error = "" };
+}
+
+// Opens the microphone; false (and Error) if it cannot.
+bool StartRecording(ref Recorder r)
+{
+    if (r.Phase != VoicePhase.Idle)
+        return false;
+    switch (AudioInput.Open(VoiceRate, 1, 2000))
+    {
+        case AudioInput mic:
+            r.Mic = mic;
+            r.Samples = List<int16>.Create();
+            r.Level = 0.0;
+            r.Heard = false;
+            r.SilentFrames = 0;
+            r.Error = "";
+            r.Phase = VoicePhase.Recording;
+            return true;
+        case error e:
+            r.Error = "Das Mikrofon lässt sich nicht öffnen: " + e.Message;
+            return false;
+    }
+    return false;
+}
+
+// Takes what the microphone recorded since the last call. Returns true when the recording should end by itself
+// (silence after speech, or a minute).
+bool TendRecording(ref Recorder r)
+{
+    if (r.Phase != VoicePhase.Recording)
+        return false;
+    var buffer = new int16[4000];
+    while (!RecordingDone(ref r))
+    {
+        int frames = r.Mic.Read(buffer);
+        if (frames <= 0)
+            break;
+        AddVoiceSamples(ref r, buffer, frames);
+    }
+    return RecordingDone(ref r);
+}
+
+// silence after speech, or a minute
+bool RecordingDone(ref Recorder r)
+{
+    return (r.Heard && r.SilentFrames >= VoiceRate * 3 / 2) || r.Samples.Count() >= VoiceRate * 60;
+}
+
+// Adds samples and follows the loudness: pieces of 20 ms, "loud" above an RMS of 1.5 % of full scale.
+void AddVoiceSamples(ref Recorder r, int16[] buffer, int frames)
+{
+    double sum = 0.0;
+    int piece = 0;
+    for (var i = 0; i < frames; i += 1)
+    {
+        r.Samples.Add(buffer[i]);
+        double v = (double)buffer[i] / 32768.0;
+        sum += v * v;
+        piece += 1;
+        if (piece == VoiceRate / 50 || i == frames - 1)
+        {
+            double rms = Math.Sqrt(sum / (double)piece);
+            r.Level = Math.Min(1.0, rms * 8.0);
+            if (rms > 0.015)
+            {
+                r.Heard = true;
+                r.SilentFrames = 0;
+            }
+            else
+                r.SilentFrames += piece;
+            sum = 0.0;
+            piece = 0;
+        }
+    }
+}
+
+// Ends the recording and starts the recognition (whisper.cpp in a thread). False (and Error) if nothing was said or
+// whisper.cpp cannot be prepared.
+bool StopRecording(ref Recorder r, Settings settings, string folder)
+{
+    if (r.Phase != VoicePhase.Recording)
+        return false;
+    var tail = new int16[4000];
+    int frames = r.Mic.Read(tail);
+    if (frames > 0)
+        AddVoiceSamples(ref r, tail, frames);
+    r.Mic.Close();
+    r.Phase = VoicePhase.Idle;
+    if (r.Samples.Count() < VoiceRate / 4 || !r.Heard)
+    {
+        r.Error = "Nichts gehört – ist das richtige Mikrofon eingestellt?";
+        return false;
+    }
+    string wav = Path.Combine(folder, "diktat.wav");
+    if (WriteWav(wav, r.Samples, VoiceRate) is error e)
+    {
+        r.Error = "diktat.wav: " + e.Message;
+        return false;
+    }
+    string model = WhisperModel(settings, folder);
+    if (model.Length == 0)
+    {
+        r.Error = "Kein Whisper-Modell gefunden: eine Datei ggml-*.bin in den Datenordner legen oder unter Einstellungen eintragen.";
+        return false;
+    }
+    r.Job = start Transcribe(WhisperCommandLine(settings, model, wav, Path.Combine(folder, "whisper-fehler.txt")),
+                             Path.Combine(folder, "whisper-fehler.txt"));
+    r.Phase = VoicePhase.Transcribing;
+    return true;
+}
+
+void CancelRecording(ref Recorder r)
+{
+    if (r.Phase == VoicePhase.Recording)
+    {
+        r.Mic.Close();
+        r.Phase = VoicePhase.Idle;
+    }
+}
+
+// The text, once whisper.cpp is done (null while it runs or when nothing is running).
+Optional<Transcript> TakeTranscript(ref Recorder r)
+{
+    if (r.Phase != VoicePhase.Transcribing || !r.Job.IsCompleted())
+        return null;
+    r.Phase = VoicePhase.Idle;
+    return r.Job.Join();
+}
+
+// The model: the one of the settings, else the largest ggml-*.bin in the data folder.
+string WhisperModel(Settings settings, string folder)
+{
+    if (settings.WhisperModel.Trim().Length > 0)
+        return settings.WhisperModel.Trim().ToString();
+    string best = "";
+    int64 size = -1;
+    if (!Directory.Exists(folder))
+        return "";
+    foreach (var name in Directory.GetEntries(folder))
+    {
+        if (!name.StartsWith("ggml-") || !name.EndsWith(".bin"))
+            continue;
+        string path = Path.Combine(folder, name);
+        if (FileStream.OpenRead(path) is FileStream f)
+        {
+            int64 length = f.Length();
+            f.Close();
+            if (length > size)
+            {
+                size = length;
+                best = path;
+            }
+        }
+    }
+    return best;
+}
+
+// whisper-cli -m model -l de -nt -np -f file.wav: the text without times and without the messages of loading.
+string WhisperCommandLine(Settings settings, string model, string wav, string stderrPath)
+{
+    string command = settings.WhisperCommand.Trim().Length > 0 ? settings.WhisperCommand.Trim().ToString() : "whisper-cli";
+    string language = settings.VoiceLanguage.Trim().Length > 0 ? settings.VoiceLanguage.Trim().ToString() : "de";
+    return command + " -m " + ShellQuote(model) + " -l " + ShellQuote(language) + " -nt -np -f " + ShellQuote(wav) +
+           " 2> " + ShellQuote(stderrPath);
+}
+
+thread Transcript Transcribe(string command, string stderrPath)
+{
+    var output = Process.RunCapture(command);
+    if (output is not string text)
+        return Transcript { Error = "whisper.cpp ließ sich nicht starten." };
+    string cleaned = CleanTranscript(text);
+    if (cleaned.Length == 0)
+    {
+        string why = File.ReadAllText(stderrPath) is string e ? e.Trim().ToString() : "";
+        if (why.Length > 0 && text.Trim().Length == 0)
+            return Transcript { Error = "whisper.cpp: " + Shorten(LastLines(why, 3), 300) };
+        return Transcript { Error = "Nichts verstanden." };
+    }
+    return Transcript { Ok = true, Text = cleaned };
+}
+
+// The text of whisper.cpp's output: lines joined, without marks like [BLANK_AUDIO], (Musik) or *Lachen*.
+string CleanTranscript(string text)
+{
+    var sb = StringBuilder.Create();
+    foreach (var line in text.Split('\n'))
+    {
+        var t = line.Trim().ToString();
+        // with timestamps after all: "[00:00:00.000 --> 00:00:02.000]  text"
+        if (t.StartsWith("[") && t.Contains("-->") && t.IndexOf(']') > 0)
+            t = t[(t.IndexOf(']') + 1)..].Trim().ToString();
+        t = RemoveMarks(t, '[', ']');
+        t = RemoveMarks(t, '(', ')');
+        t = RemoveMarks(t, '*', '*');
+        while (t.Contains("  "))
+            t = t.Replace("  ", " ");
+        t = t.Trim().ToString();
+        if (t.Length == 0)
+            continue;
+        if (sb.Length() > 0)
+            sb.Append(" ");
+        sb.Append(t);
+    }
+    return sb.ToString();
+}
+
+string RemoveMarks(string text, char open, char close)
+{
+    var sb = StringBuilder.Create();
+    int i = 0;
+    while (i < text.Length)
+    {
+        if (text[i] == open)
+        {
+            int end = text.IndexOf(close, i + 1);
+            if (end > i)
+            {
+                i = end + 1;
+                continue;
+            }
+        }
+        sb.Append(text[i]);
+        i += 1;
+    }
+    return sb.ToString();
+}
+
+string LastLines(string text, int count)
+{
+    var lines = text.Split('\n');
+    var kept = List<string>.Create();
+    for (var i = Math.Max(0, lines.Length - count); i < lines.Length; i += 1)
+        kept.Add(lines[i].Trim().ToString());
+    return string.Join(" ", kept.ToArray());
+}
+
+// A WAV file: PCM, 16 bits, mono.
+Error<void> WriteWav(string path, List<int16> samples, int rate)
+{
+    int dataBytes = samples.Count() * 2;
+    var bytes = new uint8[44 + dataBytes];
+    PutText(bytes, 0, "RIFF");
+    PutInt32(bytes, 4, 36 + dataBytes);
+    PutText(bytes, 8, "WAVE");
+    PutText(bytes, 12, "fmt ");
+    PutInt32(bytes, 16, 16);
+    PutInt16(bytes, 20, 1);            // PCM
+    PutInt16(bytes, 22, 1);            // mono
+    PutInt32(bytes, 24, rate);
+    PutInt32(bytes, 28, rate * 2);     // bytes a second
+    PutInt16(bytes, 32, 2);            // bytes a frame
+    PutInt16(bytes, 34, 16);           // bits a sample
+    PutText(bytes, 36, "data");
+    PutInt32(bytes, 40, dataBytes);
+    for (var i = 0; i < samples.Count(); i += 1)
+        PutInt16(bytes, 44 + i * 2, (int)samples[i]);
+    try File.WriteAllBytes(path, bytes);
+}
+
+void PutText(uint8[] bytes, int at, string text)
+{
+    for (var i = 0; i < text.Length; i += 1)
+        bytes[at + i] = (uint8)text[i];
+}
+
+void PutInt16(uint8[] bytes, int at, int value)
+{
+    bytes[at] = (uint8)(value & 255);
+    bytes[at + 1] = (uint8)((value >> 8) & 255);
+}
+
+void PutInt32(uint8[] bytes, int at, int value)
+{
+    PutInt16(bytes, at, value & 0xFFFF);
+    PutInt16(bytes, at + 2, (value >> 16) & 0xFFFF);
+}
+
+test "WAV header"
+{
+    var samples = List<int16>.Create();
+    samples.Add((int16)1);
+    samples.Add((int16)(-2));
+    string path = Path.Combine(Directory.GetCurrentDirectory(), "wav-test.wav");
+    if (WriteWav(path, samples, 16000) is error e)
+        Assert.Fail(e.Message);
+    var bytes = File.ReadAllBytes(path) is uint8[] b ? b : new uint8[0];
+    File.Delete(path);
+    Assert.Equal(48, bytes.Length);
+    Assert.Equal("RIFF", string.FromBytes(bytes, 0, 4));
+    Assert.Equal("WAVE", string.FromBytes(bytes, 8, 4));
+    Assert.Equal(16000, (int)bytes[24] | (int)bytes[25] << 8);
+    Assert.Equal(4, (int)bytes[40]);                         // 2 samples of 2 bytes
+    Assert.Equal(0xFE, (int)bytes[46]);                      // -2, little endian
+    Assert.Equal(0xFF, (int)bytes[47]);
+}
+
+test "whisper output"
+{
+    Assert.Equal("Erinnere mich morgen um neun an den Zahnarzt.",
+                 CleanTranscript("\n Erinnere mich morgen um neun\n an den Zahnarzt.\n"));
+    Assert.Equal("", CleanTranscript(" [BLANK_AUDIO]\n"));
+    Assert.Equal("Hallo Welt", CleanTranscript("[00:00:00.000 --> 00:00:01.500]   Hallo (Musik) Welt\n"));
+}
+
+test "silence ends a recording"
+{
+    var r = CreateRecorder();
+    var loud = new int16[VoiceRate / 2];
+    for (var i = 0; i < loud.Length; i += 1)
+        loud[i] = (int16)(8000.0 * Math.Sin((double)i * 0.2));
+    AddVoiceSamples(ref r, loud, loud.Length);
+    Assert.True(r.Heard);
+    Assert.True(r.Level > 0.5);
+    var quiet = new int16[VoiceRate];
+    AddVoiceSamples(ref r, quiet, quiet.Length);
+    Assert.False(r.SilentFrames >= VoiceRate * 3 / 2);       // 1 s of silence: not yet
+    AddVoiceSamples(ref r, quiet, quiet.Length);
+    Assert.True(r.SilentFrames >= VoiceRate * 3 / 2);        // 2 s: the end
+}

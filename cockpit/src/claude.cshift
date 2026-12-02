@@ -125,7 +125,7 @@ ParsedReply ParseReply(int status, string text)
         string type = JsonStr(b, "type") ?? "";
         if (type == "text")
         {
-            string t = JsonStr(b, "text") ?? "";
+            string t = WithoutThinking(JsonStr(b, "text") ?? "");
             if (t.Trim().Length > 0)
                 reply.Texts.Add(t);
         }

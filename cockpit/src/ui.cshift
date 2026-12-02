@@ -57,6 +57,10 @@ struct UiState
     Optional<bool> SystemDark;
     DateTime NextSystemLook;
     List<string> ThemeNames;
+    // speech
+    Recorder Voice;
+    bool F2WasHeld;
+    DateTime VoiceStarted;
     // sound
     AudioOutput Sound;
     bool SoundOpen;
@@ -86,6 +90,7 @@ UiState CreateUiState(ref App app)
         Efforts = ["low", "medium", "high", "xhigh", "max"],
         SettingsNote = "",
         ThemeNames = ["Automatisch (wie Windows)", "Hell", "Dunkel"],
+        Voice = CreateRecorder(),
         NextSystemLook = DateTime.Now(),
     };
     s.EffortIndex = Math.Max(0, s.Efforts.IndexOf(app.Settings.Effort));
@@ -185,6 +190,63 @@ void ChooseTheme(Ui ui, ref App app, ref UiState s, ThemeMode mode)
 void ToggleTheme(Ui ui, ref App app, ref UiState s)
 {
     ChooseTheme(ui, ref app, ref s, s.AppliedDark ? ThemeMode.Light : ThemeMode.Dark);
+}
+
+// Speech input in the window: F2 or the button starts and ends a recording (F2 held: as long as it is held), silence
+// ends it too; the text goes to Claude (or into the text box).
+void TendVoice(Ui ui, ref App app, ref UiState s)
+{
+    var input = ui.Input();
+    bool held = input.Held.Contains(Key.F2);
+    if (input.Pressed(Key.F2))
+    {
+        if (s.Voice.Phase == VoicePhase.Idle)
+            BeginVoice(ref app, ref s);
+        else if (s.Voice.Phase == VoicePhase.Recording)
+            EndVoice(ref app, ref s);
+    }
+    else if (s.F2WasHeld && !held && s.Voice.Phase == VoicePhase.Recording &&
+             DateTime.Now().Subtract(s.VoiceStarted).TotalMilliseconds() > 600.0)
+    {
+        EndVoice(ref app, ref s); // let go after holding it: push to talk
+    }
+    s.F2WasHeld = held;
+    if (TendRecording(ref s.Voice))
+        EndVoice(ref app, ref s);
+    if (TakeTranscript(ref s.Voice) is Transcript t)
+    {
+        if (!t.Ok)
+            Say(ref app, "Info", t.Error);
+        else if (app.Settings.VoiceAutoSend && !Busy(ref app))
+            AskClaude(ref app, t.Text, "Fenster");
+        else
+        {
+            s.Question = s.Question.Trim().Length > 0 ? s.Question.Trim() + " " + t.Text : t.Text;
+            ui.SetFocus("question");
+        }
+    }
+    if (s.Voice.Phase != VoicePhase.Idle)
+        ui.RequestFrame(50);
+}
+
+void BeginVoice(ref App app, ref UiState s)
+{
+    if (StartRecording(ref s.Voice))
+        s.VoiceStarted = DateTime.Now();
+    else
+    {
+        Say(ref app, "Info", s.Voice.Error);
+        s.Voice.Error = "";
+    }
+}
+
+void EndVoice(ref App app, ref UiState s)
+{
+    if (!StopRecording(ref s.Voice, app.Settings, app.Folder))
+    {
+        Say(ref app, "Info", s.Voice.Error);
+        s.Voice.Error = "";
+    }
 }
 
 void NavItem(Ui ui, ref UiState s, string label, View view)
@@ -670,6 +732,18 @@ void DrawSettings(Ui ui, ref App app, ref UiState s)
                 }
             }
         }
+        using (ui.Panel("Spracheingabe (whisper.cpp)"))
+        {
+            ui.Text("Die Sprache wird auf diesem PC erkannt, ohne Internet: mit whisper.cpp (\"whisper-cli\") und einem " +
+                    "Modell (ggml-small.bin für gutes Deutsch, ggml-base.bin ist schneller). Liegt das Modell im Datenordner, " +
+                    "wird es von selbst gefunden.");
+            Field(ui, "Befehl", "whisper-command", ref app.Settings.WhisperCommand, 170);
+            Field(ui, "Modell (leer: suchen)", "whisper-model", ref app.Settings.WhisperModel, 170);
+            Field(ui, "Sprache", "voice-language", ref app.Settings.VoiceLanguage, 170);
+            ui.Checkbox("Gesprochenes sofort an Claude senden", ref app.Settings.VoiceAutoSend);
+            string model = WhisperModel(app.Settings, app.Folder);
+            ui.Note(model.Length > 0 ? "Modell: " + Path.GetFileName(model) : "Kein Modell gefunden.");
+        }
         using (ui.Panel("Fenster"))
         {
             int theme = (int)(uint8)app.Settings.Theme;
@@ -734,7 +808,7 @@ void DrawAssistant(Ui ui, ref App app, ref UiState s)
             NewConversation(ref app);
     }
     // the conversation takes the height that the rest of the column leaves
-    int height = Math.Max(120, s.Height - (WaitsForConfirmation(ref app) ? 210 : 110));
+    int height = Math.Max(120, s.Height - (WaitsForConfirmation(ref app) ? 210 : 110) - (s.Voice.Phase != VoicePhase.Idle ? 30 : 0));
     using (ui.Scroll("chat", height))
     {
         if (app.Assistant.Lines.Count() == 0)
@@ -779,8 +853,30 @@ void DrawAssistant(Ui ui, ref App app, ref UiState s)
             }
         }
     }
+    TendVoice(ui, ref app, ref s);
+    if (s.Voice.Phase == VoicePhase.Recording)
+    {
+        using (ui.Row())
+        {
+            double seconds = (double)s.Voice.Samples.Count() / (double)VoiceRate;
+            ui.Label($"Aufnahme {seconds:F0} s");
+            using (ui.Column(0))
+                ui.ProgressBar(s.Voice.Level);
+        }
+    }
+    else if (s.Voice.Phase == VoicePhase.Transcribing)
+        ui.Note("Erkenne Sprache …");
     using (ui.Row())
     {
+        string mic = s.Voice.Phase == VoicePhase.Recording ? "Fertig" : s.Voice.Phase == VoicePhase.Transcribing ? "…" : "Sprechen";
+        if (ui.Button(mic + "##mic"))
+        {
+            if (s.Voice.Phase == VoicePhase.Idle)
+                BeginVoice(ref app, ref s);
+            else if (s.Voice.Phase == VoicePhase.Recording)
+                EndVoice(ref app, ref s);
+        }
+        ui.Tooltip("F2: Aufnahme starten und beenden; F2 halten: sprechen, solange gedrückt. Stille beendet die Aufnahme.");
         ui.TextBox("question", ref s.Question);
         bool send = ui.Button("Senden") || ui.Submitted("question");
         if (send && !Busy(ref app) && s.Question.Trim().Length > 0)
@@ -790,7 +886,7 @@ void DrawAssistant(Ui ui, ref App app, ref UiState s)
             ui.SetFocus("question");
         }
     }
-    ui.Note(Busy(ref app) ? "…" : "Enter sendet. Spracheingabe folgt.");
+    ui.Note(Busy(ref app) ? "…" : "Enter sendet. F2: sprechen.");
 }
 
 void DrawAlarm(Ui ui, ref App app)
@@ -928,6 +1024,7 @@ int RunWindow()
     }
     if (s.SoundOpen)
         s.Sound.Close();
+    CancelRecording(ref s.Voice);
     return 0;
 }
 

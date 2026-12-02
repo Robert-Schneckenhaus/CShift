@@ -1,7 +1,8 @@
 # Claude Cockpit
 
-Ein persönlicher Organizer mit Claude als Assistent, geschrieben in CShift. Version 0.2: Notizen und Erinnerungen,
-Claude mit Tool-Aufrufen – über einen API-Schlüssel oder das Claude-Abo (Claude Code) –, Push aufs Handy über ntfy. Das Konzept und der Fahrplan stehen in [KONZEPT.md](KONZEPT.md).
+Ein persönlicher Organizer mit Claude als Assistent, geschrieben in CShift. Version 0.3: Notizen und Erinnerungen,
+Claude mit Tool-Aufrufen – über einen API-Schlüssel oder das Claude-Abo (Claude Code) –, Spracheingabe (lokal mit
+whisper.cpp), Push aufs Handy über ntfy. Das Konzept und der Fahrplan stehen in [KONZEPT.md](KONZEPT.md).
 
 ![Die Startseite](docs/heute.png)
 
@@ -13,6 +14,9 @@ Claude mit Tool-Aufrufen – über einen API-Schlüssel oder das Claude-Abo (Cla
   einstellbar). Der Aufruf läuft in einem Thread, das Fenster bleibt bedienbar. Zwei Verbindungen:
   - **Claude Code (Abo):** ohne API-Schlüssel, über das Claude-Abo, mit dem Claude Code angemeldet ist (siehe unten).
   - **API-Schlüssel:** die Messages API direkt; etwas schneller, wird pro Token bezahlt.
+- **Spracheingabe:** F2 oder „Sprechen“ startet die Aufnahme, Stille (1,5 s) oder ein zweiter Druck beendet sie;
+  F2 *halten* heißt: sprechen, solange gedrückt. Erkannt wird auf dem eigenen PC mit whisper.cpp, ohne Internet; der
+  Text geht direkt an Claude (abschaltbar). Auf der Konsole: `cockpit sprich` und `cockpit diktat`.
 - **Tools mit Tags:** jedes Tool hat Tags, eine Rückfrage-Stufe und lässt sich abschalten. Ein *Modus* (z. B.
   `zeit`) legt fest, welche Tools Claude bekommt.
 - **Erinnerungen** einmalig oder wiederkehrend (täglich, werktags, wöchentlich, monatlich, jährlich), mit Dialog, Ton
@@ -39,6 +43,8 @@ Unter *Einstellungen → Claude* die Verbindung wählen: *Claude Code (Abo)* ode
 ```
 cockpit                              Fenster
 cockpit frage "Erinnere mich in 20 Minuten an den Tee"
+cockpit sprich                       aufnehmen, erkennen, Claude fragen
+cockpit diktat                       aufnehmen und den erkannten Text ausgeben
 cockpit notizen [Suchbegriff]
 cockpit erinnerungen
 cockpit tool notes '{"action":"list"}'
@@ -60,7 +66,27 @@ Alles liegt in einem Ordner: `%APPDATA%\ClaudeCockpit` (Windows), `~/.config/cla
 | `tools.json` | Tags, Rückfrage-Stufe und An/Aus der Tools |
 | `protokoll.log` | jeder Tool-Aufruf, eine Zeile, tabulatorgetrennt |
 | `frage.txt`, `system-prompt.txt`, `mcp.json`, `claude-fehler.txt` | Abo-Modus: die Dateien des letzten Aufrufs von Claude Code |
+| `diktat.wav`, `whisper-fehler.txt` | Spracheingabe: die letzte Aufnahme und die Meldungen von whisper.cpp |
 | `aktiv.txt`, `bestaetigung*.json/.antwort` | Abo-Modus: Rückfragen zwischen MCP-Server und Fenster |
+
+## Spracheingabe einrichten
+
+Die Sprache wird lokal erkannt, mit [whisper.cpp](https://github.com/ggml-org/whisper.cpp). Die Aufnahme bleibt auf
+dem PC. Einmalig:
+
+1. **whisper.cpp:** Unter Windows aus den Releases von whisper.cpp `whisper-bin-x64.zip` laden und entpacken; darin
+   liegt `whisper-cli.exe`. Unter Linux selbst bauen (`cmake -B build && cmake --build build --target whisper-cli`)
+   oder aus der Paketverwaltung.
+2. **Ein Modell** in den Datenordner legen (`%APPDATA%\ClaudeCockpit`), z. B. von
+   `https://huggingface.co/ggerganov/whisper.cpp`: `ggml-small.bin` (466 MB) erkennt Deutsch gut, `ggml-base.bin`
+   (142 MB) ist schneller und ungenauer. Das Cockpit nimmt das größte `ggml-*.bin` im Datenordner, oder das unter
+   *Einstellungen → Spracheingabe* eingetragene.
+3. Unter *Einstellungen → Spracheingabe → Befehl* den Pfad zu `whisper-cli` eintragen, wenn er nicht im `PATH` liegt
+   (Pfade mit Leerzeichen in Anführungszeichen).
+
+Aufgenommen wird mit 16 kHz mono vom Standard-Mikrofon des Systems (`System.Audio.AudioInput`). Windows fragt beim
+ersten Mal, ob das Programm das Mikrofon benutzen darf. Die letzte Aufnahme liegt als `diktat.wav` im Datenordner,
+Meldungen von whisper.cpp in `whisper-fehler.txt`.
 
 ## Abo-Modus: Claude Code statt API-Schlüssel
 
@@ -107,6 +133,7 @@ ein eigener Server mit Zugangstoken. Das Handy erreicht das Cockpit nur, solange
 | `src/tool_notes.cshift`, `src/tool_reminders.cshift` | die beiden Tools (JSON-Schemas in `src/schemas/`) |
 | `src/claude.cshift` | Messages API: Anfrage, Antwort, Kosten |
 | `src/claude_code.cshift` | Abo-Modus: Aufruf von Claude Code, Antwort, Rückfragen über Dateien |
+| `src/voice.cshift` | Spracheingabe: Aufnahme, Stille-Erkennung, WAV, whisper.cpp |
 | `src/mcp.cshift` | `cockpit mcp`: die Tools als MCP-Server (JSON-RPC über stdin/stdout) |
 | `src/app.cshift` | Zustand, Tool-Schleife mit Rückfragen, Erinnerungen, Handy |
 | `src/phone.cshift` | ntfy: Push und Eingang |
@@ -127,12 +154,15 @@ Das Skript führt die Unit-Tests aus (`test`-Blöcke in den Quellen). Danach lä
 Rückfrage und Ablehnung gegen `tests/fake_claude.py`, einen nachgebauten API-Server auf 127.0.0.1. Die
 Handy-Anbindung wird gegen `tests/fake_ntfy.py` geprüft. Der Abo-Modus läuft gegen `tests/fake_claude_code.py`: Das
 Skript tut, was Claude Code tut. Es startet den echten MCP-Server aus `mcp.json` und ruft die Tools über MCP auf,
-einschließlich Rückfrage und Ablehnung. Dafür braucht es weder einen Schlüssel noch Internet.
+einschließlich Rückfrage und Ablehnung. Die Spracheingabe nimmt (unter Linux) von ALSAs Datei-Plugin auf und lässt
+`tests/fake_whisper.py` die WAV-Datei prüfen. Dafür braucht es weder einen Schlüssel noch Internet.
 
 ## Grenzen von 0.1
 
 - Notizen werden im Fenster einzeilig bearbeitet (Absatz = `¶`), weil `System.Ui` noch kein mehrzeiliges Textfeld hat.
-- Noch keine Spracheingabe: dafür fehlt `System.Audio` die Mikrofon-Aufnahme.
+- Spracheingabe nur im Fenster und auf der Konsole, nicht als globales Tastenkürzel, wenn das Fenster im Hintergrund
+  ist (dafür braucht `System.Ui` noch `RegisterHotKey`). Antworten werden noch nicht vorgelesen.
+- Die Mikrofon-Aufnahme unter Windows (waveIn) ist kompiliert, aber noch nicht mit einem echten Mikrofon getestet.
 - Unter Windows öffnet sich neben dem Fenster eine Konsole (CShift baut noch keine Programme für das GUI-Subsystem).
 - Der API-Schlüssel steht im Klartext in `settings.json` (später: Windows-Anmeldeinformationsverwaltung).
 - Abo-Modus unter Windows: Liegt der Datenordner unter einem Pfad mit Umlauten (Benutzername „Jörg“), kann der Aufruf

@@ -17,6 +17,8 @@ void PrintHelp()
     Console.WriteLine("Claude Cockpit " + CockpitVersion);
     Console.WriteLine("  cockpit                          öffnet das Fenster");
     Console.WriteLine("  cockpit frage \"Text\"             fragt Claude");
+    Console.WriteLine("  cockpit sprich                   Spracheingabe: aufnehmen, erkennen, Claude fragen");
+    Console.WriteLine("  cockpit diktat                   Spracheingabe: aufnehmen und den Text ausgeben");
     Console.WriteLine("  cockpit notizen [Suchbegriff]    zeigt die Notizen");
     Console.WriteLine("  cockpit erinnerungen             zeigt die Erinnerungen");
     Console.WriteLine("  cockpit tool <name> '<json>'     ruft ein Tool direkt auf");
@@ -26,7 +28,7 @@ void PrintHelp()
     Console.WriteLine("Daten: " + DataFolder());
 }
 
-const string CockpitVersion = "0.2";
+const string CockpitVersion = "0.3";
 
 extern "C" int fflush(void* file);
 
@@ -83,6 +85,54 @@ int Ask(string question)
         Console.WriteErrorLine(app.Status);
     if (app.Assistant.Cost > 0.0 && !app.Settings.UsesClaudeCode())
         Console.WriteLine($"(Kosten etwa ${app.Assistant.Cost:F4}, Modell {app.Assistant.LastModel})");
+    return 0;
+}
+
+// Records until silence, turns it into text and prints it; with `ask` the text goes to Claude as well.
+int Dictate(bool ask)
+{
+    var app = CreateApp(DataFolder());
+    var r = CreateRecorder();
+    if (!StartRecording(ref r))
+    {
+        Console.WriteErrorLine(r.Error);
+        return 1;
+    }
+    Console.WriteLine("Sprich jetzt … (Stille beendet die Aufnahme)");
+    FlushConsole();
+    while (!TendRecording(ref r))
+    {
+        if (!r.Heard && r.Samples.Count() > VoiceRate * 10)
+        {
+            CancelRecording(ref r);
+            Console.WriteErrorLine("Nichts gehört – ist das richtige Mikrofon eingestellt?");
+            return 1;
+        }
+        Thread.Sleep(50);
+    }
+    if (!StopRecording(ref r, app.Settings, app.Folder))
+    {
+        Console.WriteErrorLine(r.Error);
+        return 1;
+    }
+    Console.WriteLine("Erkenne Sprache …");
+    FlushConsole();
+    while (true)
+    {
+        if (TakeTranscript(ref r) is Transcript t)
+        {
+            if (!t.Ok)
+            {
+                Console.WriteErrorLine(t.Error);
+                return 1;
+            }
+            Console.WriteLine("Gesagt: " + t.Text);
+            if (ask)
+                return Ask(t.Text);
+            return 0;
+        }
+        Thread.Sleep(50);
+    }
     return 0;
 }
 
@@ -172,6 +222,10 @@ int Main(string[] args)
     }
     if ((command == "bild" || command == "screenshot") && args.Length >= 2)
         return RenderToFile(args[1], args.Length >= 3 ? args[2] : "heute", args.Length >= 4 ? JoinArgs(args, 3) : "");
+    if (command == "diktat" || command == "dictate")
+        return Dictate(false);
+    if (command == "sprich" || command == "speak")
+        return Dictate(true);
     if (command == "mcp")
         return RunMcpServer(args.Length >= 2 ? args[1] : "");
     if (command == "wache" || command == "watch")
