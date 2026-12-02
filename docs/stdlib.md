@@ -27,6 +27,7 @@ actually uses gets compiled (generics are instantiated per type). Examples are i
 | `System.Compression` | `compression.cshift` | `Deflate`, `Zlib`, `Gzip`, `Crc32`, `Adler32`, `CompressionError` |
 | `System.Image` | `image.cshift`, `image_png.cshift`, `image_bmp.cshift`, `image_ppm.cshift` | `Image`, `Color`, `ImageFormat`, `ImageError`: PNG, BMP and PPM files |
 | `System.Net` | `net.cshift` | `TcpListener`, `TcpConnection`, `NetError`: TCP connections over IPv4 (`using System.Net;`) |
+| `System.Net` | `http.cshift` | `Http`, `HttpRequest`, `HttpResponse`, `HttpUrl`, `HttpError`: HTTP and HTTPS requests (`using System.Net;`): Windows (WinHTTP), Linux (libcurl) |
 | `System.Audio` | `audio.cshift` | `AudioOutput`, `AudioError`: sound output of 16-bit samples, mono or stereo (`using System.Audio;`): Windows (waveOut), Linux (ALSA), the browser (Web Audio) |
 | `System.Ui` | `ui.cshift`, `ui_draw.cshift`, `ui_window.cshift`, `ui_fonts.cshift` | `Ui`, `Window`, `Theme`, `UiInput`, `Key`, `Canvas`, `Font`, `Rect`, `UiCommand`, `Clipboard`, `UiError`: user interfaces in immediate mode, drawn by a software renderer or as drawing commands; windows on Windows (Win32), Linux (X11), in the browser (a canvas) and on AmigaOS (Intuition), see [ui.md](ui.md) |
 | `System` | `os/…`, `amiga/os.cshift` | the operating system layer (`_Os`: clock, time zone, file times, seeking; `_Net`: sockets; `_AudioOs`: the sound output); the compiler adds the one of the target |
@@ -123,6 +124,7 @@ Error<string> Load(string path)
 | `ParseError` | `Invalid` (1), `OutOfRange` (2) | `ParseInt`, `ParseInt64`, `ParseDouble` |
 | `EncodingError` | `OutOfBounds` (1), `NotAscii` (2), `InvalidUtf8` (3) | `Encoding.GetString` |
 | `NetError` (`System.Net`) | `CannotResolve` (1), `CannotConnect` (2), `CannotListen` (3), `ConnectionLost` (4), `NotSupported` (5) | `TcpListener`, `TcpConnection` |
+| `HttpError` (`System.Net`) | `InvalidUrl` (1), `CannotResolve` (2), `CannotConnect` (3), `Timeout` (4), `Failed` (5), `NotSupported` (6) | `Http.Send`, `Get`, `Post` |
 | `AudioError` (`System.Audio`) | `NotSupported` (1), `NoDevice` (2), `CannotOpen` (3) | `AudioOutput.Open` |
 
 A caller can match a code (`case IoError.CannotOpen:`, `if (r is IoError code)`); a typed result converts to a
@@ -146,6 +148,41 @@ using var client = try listener.Accept();
 var request = new uint8[4096];
 int got = try client.Read(request, 0, request.Length);
 try client.WriteText("HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nHello\n");
+```
+
+**`Http`, `HttpRequest`, `HttpResponse`** (`System.Net`) — HTTP and HTTPS requests. `Http.Send(request)` sends an
+`HttpRequest` and waits for the `HttpResponse` (`HttpError<HttpResponse>`); `Http.Get(url)` and
+`Http.Post(url, contentType, body)` are the short forms. A request: `HttpRequest.Create(method, url)`, `SetHeader(name,
+value)` (replaces one of the same name), the fields `Method`, `Url`, `Headers` (a `List<string>` of `Name: value`
+lines), `Body` (UTF-8 text) and `TimeoutMilliseconds` (0: 60 s). A response: `Status`, `IsSuccess()` (2xx), `Body`,
+`RawHeaders` and `Header(name)` (`Optional<string>`, the case of the name does not matter). A status like 404 or 500 is
+a response, not an error; errors are `HttpError`s (the table above). Redirects are followed, gzip and deflate
+decompressed. `Http.ParseUrl(url)` gives the parts (`HttpUrl`: `Secure`, `Host`, `Port`, `Path`) or null,
+`Http.Escape(text)` percent-encodes a query value. Windows: WinHTTP, with the certificates and the proxy of the system;
+Linux: libcurl, loaded with dlopen when a request is sent (`libcurl4`; proxies from `https_proxy`/`no_proxy`); macOS,
+WebAssembly and AmigaOS: `HttpError.NotSupported` for now (`Http.Supported()` tells). A request waits for its answer:
+a program with a window sends it from a `thread` function (requests keep no global state) and looks in its frames
+whether the thread is done.
+
+```csharp
+using System;
+using System.Net;
+
+thread HttpError<HttpResponse> Ask(string body)
+{
+    var request = HttpRequest.Create("POST", "https://example.com/api");
+    request.SetHeader("Content-Type", "application/json");
+    request.Body = body;
+    return Http.Send(request);
+}
+
+var call = start Ask("{\"question\": 42}");
+// ... frames of the window: if (call.IsCompleted()) ...
+switch (call.Join())
+{
+    case HttpResponse r: Console.WriteLine($"{r.Status}: {r.Body}"); break;
+    case error e: Console.WriteLine("failed: " + e.Message); break;
+}
 ```
 
 **`AudioOutput`** (`System.Audio`) — plays sound that the program makes: signed 16-bit samples, 1 or 2 channels

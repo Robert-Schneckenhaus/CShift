@@ -6,6 +6,15 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Network
+- `System.Net.Http` ([stdlib](docs/stdlib.md)): HTTP and HTTPS requests. `Http.Send(request)` with an `HttpRequest`
+  (method, URL, headers, body, time limit) gives an `HttpResponse` (status, headers, body) or an `HttpError`
+  (`InvalidUrl`, `CannotResolve`, `CannotConnect`, `Timeout`, `Failed`, `NotSupported`); `Http.Get`, `Http.Post`,
+  `Http.ParseUrl`, `Http.Escape`. Windows: WinHTTP (TLS, the certificates and the proxy of the system); Linux: libcurl,
+  loaded when the first request is sent. Redirects are followed, compressed bodies decompressed. Nothing global is
+  kept, so requests can be sent from `thread` functions (a window stays responsive). macOS, WebAssembly and AmigaOS
+  report `NotSupported` for now.
+
 ### Containers
 - `SlotMap<T>` ([collections](docs/language/arrays-strings-collections.md#slotmapt-handles-instead-of-references)):
   elements reached by `Handle<T>` (place and generation) instead of references or indices. A handle to a removed
