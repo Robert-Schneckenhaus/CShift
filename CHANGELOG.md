@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.43] - 2026-12-02
+
 ### Projects
 - `cshiftc new game2d` ([cli.md](docs/cli.md#new-game2d)): a 2D game with a window, after a few questions (the name,
   the folder, the graphics library, sound, the size of the picture; Enter takes the default, options such as
@@ -22,6 +24,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 - MiniFB in the browser: `web/cshift.js` provides its functions on the `<canvas>` (`mfb_open_ex`, `mfb_update_ex`,
   the key and mouse buffers and callbacks, the timers), and `mfb_update_ex` suspends the program until the next frame
   like `glfwPollEvents` ([wasm.md](docs/wasm.md#minifb)).
+
+## [0.42] - 2026-12-02
 
 ### User interfaces
 - `Window.SetDarkFrame(dark)`: the title bar and the borders of the window in dark colors (Windows 10 20H1 and 11,
@@ -121,6 +125,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 - `UiInput.Held`: the keys held down at the end of the frame (Windows, X11, the browser; losing the focus lets them go).
   A game that runs in a Ui (an editor that plays its game) walks while an arrow key is held. In the browser it needs
   the new web/cshift.js; an older one reports no keys held.
+
+## [0.41] - 2026-10-25
 
 ### Amiga
 - Fields with the m68k backend: a field read again after it was read or written is not loaded again when nothing on

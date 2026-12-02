@@ -1,5 +1,6 @@
 // Standard library: System.Net.Http against a small server on this computer (plain HTTP on 127.0.0.1).
 // skip-target: wasm32 (WebAssembly has no HTTP client)
+// skip-target: m68k (the server is a thread: the 68000 backend has no atomic operations, AmigaOS has no threads)
 // expect-stdout: get: 200 hello GET /hi?x=1
 // expect-stdout: type: text/plain
 // expect-stdout: post: 201 got POST {"a":1} as application/json
