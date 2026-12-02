@@ -149,6 +149,12 @@ struct _UiOs
             cshift_ui_cursor((int)cursor);
     }
 
+    // the frame is drawn by the window manager (X11), the browser or Intuition: no dark frame to ask for
+    static void DarkFrame(bool dark) { }
+
+    // there is no setting of the system to read (yet): unknown
+    static int SystemTheme() { return -1; }
+
     static void SetTitle(string title)
     {
         if (!_UiWebOpen)

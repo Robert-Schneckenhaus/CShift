@@ -940,6 +940,12 @@ struct _UiOs
 
     static void SetPointer(Cursor cursor) { }
 
+    // the frame is drawn by the window manager (X11), the browser or Intuition: no dark frame to ask for
+    static void DarkFrame(bool dark) { }
+
+    // there is no setting of the system to read (yet): unknown
+    static int SystemTheme() { return -1; }
+
     static void SetTitle(string title)
     {
         if (!_UiA.Open)

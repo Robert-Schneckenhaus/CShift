@@ -6,6 +6,11 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### User interfaces
+- `Window.SetDarkFrame(dark)`: the title bar and the borders of the window in dark colors (Windows 10 20H1 and 11,
+  `DWMWA_USE_IMMERSIVE_DARK_MODE`); elsewhere it does nothing. `Window.SystemPrefersDark()`: whether the user chose
+  dark apps in the settings of Windows (`null` where it is not known) ([ui.md](docs/ui.md#themes)).
+
 ### Processes
 - `Process.ExecutablePath()`: the full path of the running program (Windows: `GetModuleFileNameW`, Linux:
   `/proc/self/exe`; null on macOS for now, WebAssembly and AmigaOS).

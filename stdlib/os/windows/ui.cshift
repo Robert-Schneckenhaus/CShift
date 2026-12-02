@@ -11,6 +11,8 @@ using System.Image;
 
 link "user32";
 link "gdi32";
+link "dwmapi";
+link "advapi32";
 
 extern "C" void* GetModuleHandleW(void* name);
 extern "C" uint16 RegisterClassExW(void* windowClass);
@@ -34,6 +36,8 @@ extern "C" void* SetCursor(void* cursor);
 extern "C" void* SetCapture(void* window);
 extern "C" int ReleaseCapture();
 extern "C" int SetWindowTextW(void* window, void* text);
+extern "C" int DwmSetWindowAttribute(void* window, uint32 attribute, void* value, uint32 size);
+extern "C" int RegGetValueW(void* key, uint16* subKey, uint16* value, uint32 flags, uint32* type, void* data, uint32* size);
 extern "C" int SetWindowPos(void* window, void* after, int x, int y, int width, int height, uint32 flags);
 extern "C" int AdjustWindowRectExForDpi(int* rect, uint32 style, int menu, uint32 exStyle, uint32 dpi);
 extern "C" int SetProcessDpiAwarenessContext(nint context);
@@ -443,6 +447,38 @@ struct _UiOs
             {
                 SetCursor(wanted);
             }
+        }
+    }
+
+    // the frame of the window (title bar, borders) in the dark colors of Windows 10 (20H1) and 11
+    static void DarkFrame(bool dark)
+    {
+        if (!_UiWin.Open)
+            return;
+        unsafe
+        {
+            int value = dark ? 1 : 0;
+            // DWMWA_USE_IMMERSIVE_DARK_MODE: 20 since Windows 10 20H1, 19 before that
+            if (DwmSetWindowAttribute(_UiWin.Hwnd, 20u, &value, 4u) != 0)
+                DwmSetWindowAttribute(_UiWin.Hwnd, 19u, &value, 4u);
+            // the frame is drawn again: SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+            SetWindowPos(_UiWin.Hwnd, null, 0, 0, 0, 0, 0x0037u);
+        }
+    }
+
+    // 1 if the user chose dark apps in the settings of Windows (AppsUseLightTheme = 0), 0 for light, -1 unknown
+    static int SystemTheme()
+    {
+        unsafe
+        {
+            var key = _UiWide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+            var name = _UiWide("AppsUseLightTheme");
+            uint32 light = 1u;
+            uint32 size = 4u;
+            // HKEY_CURRENT_USER, RRF_RT_REG_DWORD
+            if (RegGetValueW((void*)(nuint)0x80000001u, &key[0], &name[0], 0x10u, null, &light, &size) != 0)
+                return -1;
+            return light == 0u ? 1 : 0;
         }
     }
 
