@@ -1,0 +1,13 @@
+// C sources of the project ("cSources", with "cFlags" also per platform) and of a library it depends on
+using CLib;
+
+extern "C" int answer();
+extern "C" int twice(int x);
+
+int Main()
+{
+    Console.WriteLine(Greeting());
+    Console.WriteLine(answer());
+    Console.WriteLine(twice(21));
+    return 0;
+}

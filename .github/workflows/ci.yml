@@ -124,6 +124,17 @@ jobs:
           PATH="$LLVM_PREFIX/bin:$PATH" build/stage2/cshiftc tests/ui/window_smoke.cshift -o "$RUNNER_TEMP/window_smoke"
           xvfb-run -a "$RUNNER_TEMP/window_smoke"
 
+      # cshiftc new game2d on Linux: MiniFB's C sources for X11 compile, and the game opens its window (it runs until
+      # Esc, so still running after 3 seconds is a success; a window that cannot open ends it with 1)
+      - name: A game of 'cshiftc new game2d' (MiniFB, X11, Xvfb)
+        run: |
+          sudo apt-get install -y --no-install-recommends libx11-dev
+          build/stage2/cshiftc new game2d "$RUNNER_TEMP/game2d" --audio system --yes
+          PATH="$LLVM_PREFIX/bin:$PATH" build/stage2/cshiftc build "$RUNNER_TEMP/game2d"
+          code=0
+          timeout 3 xvfb-run -a "$RUNNER_TEMP/game2d/bin/game2d" || code=$?
+          if [ "$code" != 124 ]; then echo "the game ended with $code"; exit 1; fi
+
       # WebAssembly (wasm32-wasi): the same programs, run with node; needs the C library of WASI (the sysroot of
       # wasi-sdk: the wasi-libc package of Ubuntu 22.04 is from 2020 and fails a second rename), the builtins of
       # compiler-rt for wasm32, and wasm-ld (lld)

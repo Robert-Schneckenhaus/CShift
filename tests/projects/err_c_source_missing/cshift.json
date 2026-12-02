@@ -1,0 +1,5 @@
+{
+	"name": "err_c_source_missing",
+	"sources": ["src"],
+	"cSources": ["nope.c"]
+}

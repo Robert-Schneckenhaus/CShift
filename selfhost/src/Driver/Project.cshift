@@ -2,10 +2,12 @@
 //
 //   { "name": "demo", "version": "0.1.0", "type": "executable", "sources": ["src"], "output": "bin/demo",
 //     "optimize": 2, "links": [], "includePaths": [], "libraryPaths": [], "defines": [], "ffiApi": [], "target": "",
-//     "unchecked": false, "debug": false, "dependencies": ["../mylib"], "assets": ["data"] }
+//     "unchecked": false, "debug": false, "dependencies": ["../mylib"], "assets": ["data"], "cSources": ["c"],
+//     "cFlags": [] }
 //
 // Only "name" is required. Paths are relative to the project file. A dependency is a project with "type": "library";
-// its sources, libraries, include paths, defines and ffiApi entries become a part of the project that uses it.
+// its sources, libraries, include paths, defines, ffiApi entries and C sources become a part of the project that uses
+// it.
 
 namespace CShift.Driver;
 
@@ -35,6 +37,8 @@ struct Project
     string Ndk;                  // the AmigaOS NDK (a path relative to the project)
     List<string> Assets;         // files and folders that "cshiftc publish" puts into the page (relative to the project)
     List<string> DependencyDirs; // the folders of the libraries in "dependencies" (also theirs), for "cshiftc serve"
+    List<string> CSources;       // C files that clang compiles and links with the program (CSources.cshift)
+    List<string> CFlags;         // options of clang for the C sources
 }
 
 bool ValidProjectName(string name)
@@ -167,7 +171,7 @@ string PlatformOf(string target)
 // "platforms": { "windows": { "links": [...], ... }, "linux": {...}, "macos": {...} } - entries that only apply when
 // building for that platform; they are added to the lists of the project.
 Error<void> ReadPlatformLists(Json json, int root, string file, string platform, List<string> links, List<string> includes,
-                              List<string> libraries, List<string> defines)
+                              List<string> libraries, List<string> defines, List<string> cSources, List<string> cFlags)
 {
     int platforms = json.Get(root, "platforms");
     if (platforms < 0)
@@ -185,8 +189,9 @@ Error<void> ReadPlatformLists(Json json, int root, string file, string platform,
             return error(file + ": 'platforms." + name + "' must be an object");
         foreach (var key in json.Nodes.Get(entry).Keys)
         {
-            if (key != "links" && key != "includePaths" && key != "libraryPaths" && key != "defines")
-                return error(file + ": 'platforms." + name + "' may contain \"links\", \"includePaths\", \"libraryPaths\" and \"defines\", not '" + key + "'");
+            if (key != "links" && key != "includePaths" && key != "libraryPaths" && key != "defines" && key != "cSources" && key != "cFlags")
+                return error(file + ": 'platforms." + name + "' may contain \"links\", \"includePaths\", \"libraryPaths\", \"defines\", " +
+                             "\"cSources\" and \"cFlags\", not '" + key + "'");
         }
         if (name != platform)
             continue;
@@ -199,6 +204,10 @@ Error<void> ReadPlatformLists(Json json, int root, string file, string platform,
             libraries.Add(v);
         foreach (var v in try ReadStringList(json, entry, "defines", file, ref present))
             defines.Add(v);
+        foreach (var v in try ReadStringList(json, entry, "cSources", file, ref present))
+            cSources.Add(v);
+        foreach (var v in try ReadStringList(json, entry, "cFlags", file, ref present))
+            cFlags.Add(v);
     }
     return;
 }
@@ -241,10 +250,11 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
     p.IncludePaths = List<string>.Create();
     p.LibraryPaths = List<string>.Create();
     p.DependencyDirs = List<string>.Create();
+    p.CSources = List<string>.Create();
 
     string[] known = new string[] { "$schema", "name", "version", "type", "sources", "output", "optimize", "links", "target",
                                     "includePaths", "libraryPaths", "defines", "ffiApi", "platforms", "unchecked", "backend", "ndk", "debug",
-                                    "dependencies", "assets" };
+                                    "dependencies", "assets", "cSources", "cFlags" };
     var keys = json.Nodes.Get(root).Keys;
     for (var i = 0; i < keys.Count(); i += 1)
     {
@@ -306,8 +316,10 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
     var libraryEntries = try ReadStringList(json, root, "libraryPaths", file, ref present);
     p.Defines = try ReadStringList(json, root, "defines", file, ref present);
     p.ApiPaths = try ReadStringList(json, root, "ffiApi", file, ref present);
+    var cSourceEntries = try ReadStringList(json, root, "cSources", file, ref present);
+    p.CFlags = try ReadStringList(json, root, "cFlags", file, ref present);
     try ReadPlatformLists(json, root, file, PlatformOf(target.Length > 0 ? target : p.Target), linkEntries, includeEntries,
-                          libraryEntries, p.Defines);
+                          libraryEntries, p.Defines, cSourceEntries, p.CFlags);
     bool sourcesPresent = false;
     var sourceEntries = try ReadStringList(json, root, "sources", file, ref sourcesPresent);
     if (!sourcesPresent)
@@ -341,6 +353,21 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
             p.LinkFiles.Add(InProject(p.Dir, l));
         else
             p.Links.Add(l);
+    }
+
+    // C sources: files, or folders with their .c files (also those of subfolders)
+    foreach (var entry in cSourceEntries)
+    {
+        string full = InProject(p.Dir, entry);
+        if (Directory.Exists(full))
+        {
+            foreach (var c in Directory.FindFiles(full, ".c"))
+                p.CSources.Add(c);
+        }
+        else if (File.Exists(full))
+            p.CSources.Add(full);
+        else
+            return error(file + ": the C source '" + entry + "' does not exist (looked for '" + full + "')");
     }
 
     // the files a program reads at run time, for 'publish': inside of the project, where they are found at the same
@@ -402,6 +429,8 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
                 AppendAll(p.LibraryPaths, dep.LibraryPaths);
                 AppendAll(p.Defines, dep.Defines);
                 AppendAll(p.ApiPaths, dep.ApiPaths);
+                AppendAll(p.CSources, dep.CSources);
+                AppendAll(p.CFlags, dep.CFlags);
             }
             else
                 return error(loaded.Message);

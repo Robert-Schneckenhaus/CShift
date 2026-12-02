@@ -1,0 +1,64 @@
+// The sound of the game: System.Audio (the standard library) plays samples that the program makes, on Windows, Linux
+// and in the browser. Sound makes a square wave for a beep and refills the output once a frame.
+
+using System.Audio;
+
+/// Beeps through [AudioOutput]. Without a sound device everything is silent and nothing fails.
+struct Sound
+{
+    AudioOutput _output;
+    bool _open;
+    int _rate;
+    int _framesLeft;      // of the beep that plays
+    int _period;          // frames of one wave of the beep
+    int _position;
+
+    /// Opens the sound output (mono, 44100 frames a second, a buffer of 100 ms).
+    static Sound Open()
+    {
+        var sound = Sound { _rate = 44100 };
+        var opened = AudioOutput.Open(sound._rate, 1, 100);
+        if (opened is AudioOutput output)
+        {
+            sound._output = output;
+            sound._open = true;
+        }
+        else if (opened is error e)
+            Console.WriteErrorLine("no sound: " + e.Message);
+        return sound;
+    }
+
+    /// Starts a beep of `frequency` Hz for `seconds`.
+    void Beep(double frequency, double seconds)
+    {
+        _period = Math.Max(2, (int)((double)_rate / frequency));
+        _framesLeft = (int)((double)_rate * seconds);
+        _position = 0;
+    }
+
+    /// Fills the buffer of the output: call it once a frame.
+    void Update()
+    {
+        if (!_open)
+            return;
+        int count = _output.Writable();
+        if (count <= 0)
+            return;
+        var samples = new int16[count];
+        for (var i = 0; i < count && _framesLeft > 0; i += 1)
+        {
+            samples[i] = (int16)(_position < _period / 2 ? 3000 : -3000);
+            _position = (_position + 1) % _period;
+            _framesLeft -= 1;
+        }
+        _output.Write(samples);
+    }
+
+    /// Closes the sound output.
+    void Close()
+    {
+        if (_open)
+            _output.Close();
+        _open = false;
+    }
+}

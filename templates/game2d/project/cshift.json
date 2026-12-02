@@ -1,0 +1,10 @@
+{
+	"name": "{{NAME}}",
+	"version": "0.1.0",
+	"type": "executable",
+	"sources": ["src"],
+	"output": "bin/{{NAME}}",
+	"optimize": 2,
+	"dependencies": ["deps/minifb"],
+	"assets": []
+}

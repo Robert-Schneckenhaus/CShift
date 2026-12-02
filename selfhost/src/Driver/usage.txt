@@ -9,6 +9,9 @@ usage: cshiftc [options] file.cshift [...]            compile single files
                                                       the page on http://localhost:8080/: built again when a file
                                                       changes, and the page reloads itself
        cshiftc new   <directory>                      create a new project
+       cshiftc new game2d [directory] [--name <name>] [--graphics minifb] [--audio none|system]
+                          [--size <w>x<h>] [--yes]    create a 2D game with a window; asks for what the
+                                                      options do not say (--yes: the defaults)
        cshiftc test  [project | files] [--filter <text>] [options]
                                                       build the tests (test "name" { ... }) and run each of them
        cshiftc check [project | files] [options]      report the errors, generate nothing

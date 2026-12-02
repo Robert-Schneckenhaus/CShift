@@ -26,7 +26,7 @@
 		"dependencies": {
 			"type": "array",
 			"items": { "type": "string" },
-			"description": "Libraries this project uses: folders (or cshift.json files) of projects with \"type\": \"library\", relative to this file. Their sources, links, include paths, defines and ffiApi entries become a part of this project; a library may have dependencies itself."
+			"description": "Libraries this project uses: folders (or cshift.json files) of projects with \"type\": \"library\", relative to this file. Their sources, links, include paths, defines, ffiApi entries, cSources and cFlags become a part of this project; a library may have dependencies itself."
 		},
 		"assets": {
 			"type": "array",
@@ -88,6 +88,16 @@
 			"items": { "type": "string" },
 			"description": "Headers whose path contains one of these texts belong to the API of an imported C header even if they are system headers (for umbrella headers, e.g. \"llvm-c/\")."
 		},
+		"cSources": {
+			"type": "array",
+			"items": { "type": "string" },
+			"description": "C sources that clang compiles and links with the program (LLVM backend), relative to this file: .c files, or folders with their .c files (also those of subfolders). They get includePaths, defines and cFlags; the objects go to obj/c/<target>/ and are compiled again when a source, a header next to it or in includePaths, or the options change. Also from the libraries in dependencies. The wasm backend leaves them out (the page provides the functions)."
+		},
+		"cFlags": {
+			"type": "array",
+			"items": { "type": "string" },
+			"description": "Options of clang for the cSources (of the whole program), e.g. \"-DNAME=1\" or \"-Wno-unused\"."
+		},
 		"libraryPaths": {
 			"type": "array",
 			"items": { "type": "string" },
@@ -108,7 +118,9 @@
 						"links": { "$ref": "#/properties/links" },
 						"includePaths": { "$ref": "#/properties/includePaths" },
 						"libraryPaths": { "$ref": "#/properties/libraryPaths" },
-						"defines": { "$ref": "#/properties/defines" }
+						"defines": { "$ref": "#/properties/defines" },
+						"cSources": { "$ref": "#/properties/cSources" },
+						"cFlags": { "$ref": "#/properties/cFlags" }
 					},
 					"additionalProperties": false
 				},
@@ -118,7 +130,9 @@
 						"links": { "$ref": "#/properties/links" },
 						"includePaths": { "$ref": "#/properties/includePaths" },
 						"libraryPaths": { "$ref": "#/properties/libraryPaths" },
-						"defines": { "$ref": "#/properties/defines" }
+						"defines": { "$ref": "#/properties/defines" },
+						"cSources": { "$ref": "#/properties/cSources" },
+						"cFlags": { "$ref": "#/properties/cFlags" }
 					},
 					"additionalProperties": false
 				},
@@ -128,7 +142,9 @@
 						"links": { "$ref": "#/properties/links" },
 						"includePaths": { "$ref": "#/properties/includePaths" },
 						"libraryPaths": { "$ref": "#/properties/libraryPaths" },
-						"defines": { "$ref": "#/properties/defines" }
+						"defines": { "$ref": "#/properties/defines" },
+						"cSources": { "$ref": "#/properties/cSources" },
+						"cFlags": { "$ref": "#/properties/cFlags" }
 					},
 					"additionalProperties": false
 				}

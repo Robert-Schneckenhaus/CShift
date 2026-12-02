@@ -1,0 +1,12 @@
+namespace CLib;
+
+extern "C" char* greeting();
+
+/// The greeting of the C source of the library.
+string Greeting()
+{
+    unsafe
+    {
+        return string.FromCStr(greeting());
+    }
+}

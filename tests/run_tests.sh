@@ -323,6 +323,42 @@ else
         report_fail "cshiftc new" "the generated project does not print Hello, World! ($(head -n 3 "$TMP/proj.err" | tr '\n' ' '))"
     fi
 
+    # cshiftc new game2d: the answers on the standard input (name, the default folder, MiniFB, System.Audio, an invalid
+    # size and then a valid one), and with options; the game passes 'check' (building it natively needs the X11 headers
+    # on Linux, running it a window) and becomes a page
+    problem=""
+    mkdir -p "$TMP/game2d"
+    ( cd "$TMP/game2d" && printf 'quest\n\n1\n2\nbig\n160x100\n' | "$COMPILER" new game2d > "$TMP/game2d.out" 2> "$TMP/game2d.err" ) ||
+        problem="the questions failed: $(head -n 3 "$TMP/game2d.err" | tr '\n' ' ')"
+    if [ -z "$problem" ]; then
+        g="$TMP/game2d/quest"
+        if [ ! -f "$g/src/Sound.cshift" ] || [ ! -f "$g/deps/minifb/c/src/windows/WinMiniFB.c" ] || [ ! -f "$g/.github/workflows/build.yml" ]; then
+            problem="files are missing in the project"
+        elif ! grep -q "const int Width = 160;" "$g/src/main.cshift" || ! grep -q '"name": "quest"' "$g/cshift.json"; then
+            problem="the answers are not in the project"
+        elif ! grep -q "is not <width>x<height>" "$TMP/game2d.err"; then
+            problem="the invalid size was not asked again"
+        elif ! "$COMPILER" check "$g" > /dev/null 2> "$TMP/game2d.err"; then
+            problem="check failed: $(head -n 3 "$TMP/game2d.err" | tr '\n' ' ')"
+        elif ! "$COMPILER" publish "$g" > /dev/null 2> "$TMP/game2d.err" || [ ! -f "$g/bin/quest.html" ]; then
+            problem="publish failed: $(head -n 3 "$TMP/game2d.err" | tr '\n' ' ')"
+        elif grep -q "imported from the module" "$TMP/game2d.err"; then
+            problem="publish warns about the functions of MiniFB"
+        fi
+    fi
+    if [ -z "$problem" ]; then
+        "$COMPILER" new game2d "$TMP/game2d/silent" --yes --size 64x48 > /dev/null 2> "$TMP/game2d.err" || problem="--yes failed: $(head -n 3 "$TMP/game2d.err" | tr '\n' ' ')"
+        [ -z "$problem" ] && [ -f "$TMP/game2d/silent/src/Sound.cshift" ] && problem="--yes added sound"
+        [ -z "$problem" ] && ! grep -q "const int Scale = 16;" "$TMP/game2d/silent/src/main.cshift" && problem="the scale of 64x48 is not 16"
+        [ -z "$problem" ] && "$COMPILER" new game2d "$TMP/game2d/silent" --yes > /dev/null 2>&1 && problem="a folder that is not empty was taken"
+    fi
+    # the game builds on Windows (MiniFB with GDI needs nothing but clang and the toolchain), and on Linux with the X11
+    # headers
+    if [ -z "$problem" ] && { [ "$(uname -o 2>/dev/null)" = "Msys" ] || [ -f /usr/include/X11/Xlib.h ]; }; then
+        "$COMPILER" build "$TMP/game2d/quest" $OPT "${CC_ARGS[@]}" > /dev/null 2> "$TMP/game2d.err" || problem="the build failed: $(head -n 3 "$TMP/game2d.err" | tr '\n' ' ')"
+    fi
+    if [ -n "$problem" ]; then report_fail "cshiftc new game2d" "$problem"; else report_ok "cshiftc new game2d"; fi
+
     # An AmigaOS executable contains only what it uses (needs no clang): hello world without printf's formatting code
     printf 'using System;\nint Main()\n{\n    Console.WriteLine("Hello " + 42.ToString());\n    return 0;\n}\n' > "$TMP/amiga_hello.cshift"
     if "$COMPILER" --target m68k-amigaos --stdlib "$DIR/../stdlib" "$TMP/amiga_hello.cshift" --emit-asm -o "$TMP/amiga_hello.s" 2> "$TMP/amiga.err" &&
@@ -636,6 +672,7 @@ else
     cp -r "$DIR/../stdlib" "$TMP/stdlib" # read at compile time by embed (../../../stdlib from selfhost/src/Driver)
     mkdir -p "$TMP/tools" && cp -r "$DIR/../tools/debug" "$TMP/tools/debug" # the gdb pretty printers (CodeGen/Debug.cshift)
     mkdir -p "$TMP/web" && cp "$DIR/../web/cshift.js" "$TMP/web/cshift.js" # the runtime of 'publish' (Driver/Publish.cshift)
+    mkdir -p "$TMP/templates" && cp -r "$DIR/../templates/game2d" "$TMP/templates/game2d" # what 'new game2d' writes (Driver/NewGame.cshift)
     if ! "$COMPILER" build "$work" $OPT "${CC_ARGS[@]}" > "$TMP/selfhost.out" 2> "$TMP/selfhost.err"; then
         report_fail "selfhost build" "$(head -n 5 "$TMP/selfhost.err" | tr '\n' ' ')"
     else

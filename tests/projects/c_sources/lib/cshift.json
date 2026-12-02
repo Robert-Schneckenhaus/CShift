@@ -1,0 +1,6 @@
+{
+	"name": "clib",
+	"type": "library",
+	"sources": ["src"],
+	"cSources": ["c/greeting.c"]
+}
