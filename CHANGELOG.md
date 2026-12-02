@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.42] - 2026-12-02
+
 ### User interfaces
 - `Window.SetDarkFrame(dark)`: the title bar and the borders of the window in dark colors (Windows 10 20H1 and 11,
   `DWMWA_USE_IMMERSIVE_DARK_MODE`); elsewhere it does nothing. `Window.SystemPrefersDark()`: whether the user chose
@@ -104,6 +106,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 - `UiInput.Held`: the keys held down at the end of the frame (Windows, X11, the browser; losing the focus lets them go).
   A game that runs in a Ui (an editor that plays its game) walks while an arrow key is held. In the browser it needs
   the new web/cshift.js; an older one reports no keys held.
+
+## [0.41] - 2026-10-25
 
 ### Amiga
 - Fields with the m68k backend: a field read again after it was read or written is not loaded again when nothing on
