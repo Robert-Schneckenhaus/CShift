@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.43] - 2026-12-02
+
 ### Projects
 - `cshiftc new game2d` ([cli.md](docs/cli.md#new-game2d)): a 2D game with a window, after a few questions (the name,
   the folder, the graphics library, sound, the size of the picture; Enter takes the default, options such as
