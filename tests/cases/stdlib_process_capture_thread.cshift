@@ -12,8 +12,9 @@ thread string WaitForFlag(string flag)
 {
     string command;
     if (Process.IsWindows())
-        command = "powershell -NoProfile -Command \"for ($i = 0; $i -lt 50; $i++) { if (Test-Path '" + flag + "') { break }; " +
-                  "Start-Sleep -Milliseconds 100 }; if (Test-Path '" + flag + "') { 'done' } else { 'late' }\"";
+        // cmd.exe alone (the release tests run with a PATH of only System32): ping waits about a second a round
+        command = "(for /L %i in (1,1,10) do @if not exist \"" + flag + "\" ping -n 2 127.0.0.1 >nul) & " +
+                  "(if exist \"" + flag + "\" (echo done) else (echo late))";
     else
         command = "for i in $(seq 50); do [ -f '" + flag + "' ] && break; sleep 0.1; done; [ -f '" + flag + "' ] && echo done || echo late";
     return (Process.RunCapture(command) ?? "").Trim().ToString();
