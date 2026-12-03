@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.44] - 2026-12-03
+
 ### Language
 - Relational patterns: `hour switch { >= 5 and < 6 => 60, >= 6 and < 18 => 0, _ => 0 }`, `case >= 'a' and <= 'z':`,
   `if (hour is >= 9 and < 17)`. `<`, `<=`, `>`, `>=` compare numbers, `char`s and enums; `and`, `or`, `not` and
