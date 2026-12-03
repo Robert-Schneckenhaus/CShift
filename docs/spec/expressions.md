@@ -143,6 +143,7 @@ string text = code switch { 0 => "ok", 1 => "warning", _ => "error " + code.ToSt
 `subject switch { pattern => value, ... }` evaluates the subject once and tests the arms in order; the value of the
 first arm whose pattern matches is the result (the other arms are not evaluated). The patterns are those of the
 [`switch` statement's labels](statements.md#switch): a value compared with `==` (`0`, `"text"`, `Color.Red`, `null`), a
+[relational pattern](#relational-patterns) (`>= 5 and < 6`), a
 member of a union (`Circle c`), the value of an `Optional<T>`/`Error<T>` (`int v`), a failure (`error e`), an error
 code (`FileError.NotFound`, `FileError code`); `_` matches everything and must be the last arm. A pattern variable is
 visible in its arm's value and cannot be assigned. A trailing `,` after the last arm is allowed.
@@ -175,10 +176,28 @@ assigned.
 right side of `??`) is evaluated, otherwise not. `x` is a variable, a parameter, a field or an element of an array or
 slice, evaluated once; the indexer of a struct (`x[k]` with `Get` and `Set`) cannot be the target.
 
+## Relational patterns
+
+```ebnf
+RelPattern  = RelAnd { 'or' RelAnd } ;
+RelAnd      = RelNot { 'and' RelNot } ;
+RelNot      = 'not' RelNot | '(' RelPattern ')' | [ '<' | '<=' | '>' | '>=' ] Shift ;
+```
+
+A relational pattern matches a number, a `char` or an enum (another subject is a compile error): `< v`, `<= v`, `> v`,
+`>= v` compare it with `v`, a value alone compares with `==`; `p and q` matches if both match, `p or q` if one of them
+does, `not p` if `p` does not. `not` binds tighter than `and`, `and` tighter than `or`. The values are expressions
+without comparisons and bit operators (`Flags.A | Flags.B` needs parentheses), usually constants, and must be
+comparable with the subject. The subject is evaluated once; the parts are tested from left to right and only as far
+as needed. A relational pattern is a `case` label, the pattern of a switch arm, or follows `is`:
+`hour is >= 9 and < 17` (`is` then starts with `<`, `<=`, `>`, `>=`, `not`, `(` or a number or `char` literal).
+In a pattern, `and`, `or` and `not` are keywords; elsewhere they are ordinary names.
+
 ## Patterns: `is`
 
 ```ebnf
-IsExpression = Expression 'is' [ 'not' ] ( Type [ Identifier ] | 'null' | 'error' [ Identifier ] ) ;
+IsExpression = Expression 'is' [ 'not' ] ( Type [ Identifier ] | 'null' | 'error' [ Identifier ] )
+             | Expression 'is' RelPattern ;
 ```
 
 | Pattern | Matches |

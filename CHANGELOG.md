@@ -7,6 +7,9 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 ## [Unreleased]
 
 ### Language
+- Relational patterns: `hour switch { >= 5 and < 6 => 60, >= 6 and < 18 => 0, _ => 0 }`, `case >= 'a' and <= 'z':`,
+  `if (hour is >= 9 and < 17)`. `<`, `<=`, `>`, `>=` compare numbers, `char`s and enums; `and`, `or`, `not` and
+  parentheses combine patterns ([basics](docs/language/basics.md), [spec](docs/spec/expressions.md#relational-patterns)).
 - Constants in structs: `struct Png { const int HeaderSize = 16; }`, used as `Png.HeaderSize`, and by the name alone
   inside of the struct (methods, its other constants, the types of its fields). `_Name` is private to the struct
   ([constants](docs/language/constants-and-globals.md#constants-in-structs)).

@@ -135,7 +135,7 @@ ForeachStatement = 'foreach' '(' ( ( Type | 'var' ) Identifier | DeconstructPart
 
 SwitchStatement = 'switch' '(' Expression ')' '{' { SwitchSection } '}' ;
 SwitchSection   = CaseLabel { CaseLabel } { Statement } ;
-CaseLabel       = 'case' Expression ':' | 'case' Type Identifier ':' | 'default' ':' ;
+CaseLabel       = 'case' Expression ':' | 'case' Type Identifier ':' | 'case' RelPattern ':' | 'default' ':' ;
 
 UsingStatement  = 'using' '(' ( Type | 'var' ) Identifier '=' Expression ')' Body ;
 UsingLocal      = 'using' [ Type | 'var' ] Identifier '=' Expression ';' ;
@@ -164,7 +164,7 @@ Shift          = Additive { ( '<<' | '>>' ) Additive } ;
 Additive       = Multiplicative { ( '+' | '-' ) Multiplicative } ;
 Multiplicative = SwitchExpr { ( '*' | '/' | '%' ) SwitchExpr } ;
 SwitchExpr     = Unary { 'switch' '{' SwitchArm { ',' SwitchArm } [ ',' ] '}' } ;
-SwitchArm      = ( '_' | Type Identifier | Expression ) '=>' Expression ;   (* the patterns of 'case' labels; '_': the rest *)
+SwitchArm      = ( '_' | Type Identifier | Expression | RelPattern ) '=>' Expression ;   (* the patterns of 'case' labels; '_': the rest *)
 
 Unary = ( '-' | '+' | '!' | '~' | '*' | '&' ) Unary
       | '(' Type ')' Unary                        (* a cast *)
@@ -197,7 +197,10 @@ Primary = Literal
         | 'embed_filenames' '(' StringLiteral ')'
         | 'embed_lines' '(' StringLiteral ')' ;
 
-Pattern = [ 'not' ] ( Type [ Identifier ] | 'null' | 'error' [ Identifier ] ) ;
+Pattern = [ 'not' ] ( Type [ Identifier ] | 'null' | 'error' [ Identifier ] ) | RelPattern ;
+RelPattern = RelAnd { 'or' RelAnd } ;
+RelAnd     = RelNot { 'and' RelNot } ;
+RelNot     = 'not' RelNot | '(' RelPattern ')' | [ '<' | '<=' | '>' | '>=' ] Shift ;
 
 New = 'new' Type ( '(' ')' | Initializer | '[' Expression ']' { '[' ']' } | '[' ']' ArrayInit )
     | 'new' '(' ')'

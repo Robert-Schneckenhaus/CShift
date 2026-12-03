@@ -1424,7 +1424,7 @@ struct Parser
                 {
                     Advance(); // case
                     int save = Pos;
-                    TypeRef t = TryParseType();
+                    TypeRef t = StartsPattern() ? TypeRef { } : TryParseType();
                     if (!t.IsNull() && Check(TokenKind.Ident) && PeekKind(1) == TokenKind.Colon)
                     {
                         label.PatType = t;
@@ -1433,7 +1433,7 @@ struct Parser
                     else
                     {
                         Pos = save;
-                        label.Value = try ParseExpr();
+                        try ParseValuePattern(ref label);
                     }
                 }
                 try Expect(TokenKind.Colon, "':' after case label");
@@ -1698,6 +1698,23 @@ struct Parser
                     Advance();
                     negated = true;
                 }
+                if (StartsPattern() || Check(TokenKind.IntLit) || Check(TokenKind.FloatLit) || Check(TokenKind.CharLit) ||
+                    (Check(TokenKind.Minus) && (PeekKind(1) == TokenKind.IntLit || PeekKind(1) == TokenKind.FloatLit)))
+                {
+                    // 'x is >= 5 and < 6': x switch { >= 5 and < 6 => true, _ => false } (x is evaluated once)
+                    var label = CaseLabel { Loc = Cur().Loc };
+                    try ParseValuePattern(ref label);
+                    if (!label.IsTest)
+                        label = CaseLabel { Loc = label.Loc, Value = PatternTest(label.Loc, BinOp.Eq, label.Value), IsTest = true };
+                    var arms = new SwitchArm[]
+                    {
+                        SwitchArm { Loc = label.Loc, Label = label, Value = Tree.AddBoolLit(loc, BoolLitExpr { Value = !negated }) },
+                        SwitchArm { Loc = label.Loc, Label = CaseLabel { Loc = label.Loc, IsDefault = true },
+                                    Value = Tree.AddBoolLit(loc, BoolLitExpr { Value = negated }) },
+                    };
+                    lhs = Tree.AddSwitchExpr(loc, SwitchExpr { Subject = lhs, Arms = arms });
+                    continue;
+                }
                 if (Check(TokenKind.KwNull))
                 {
                     // 'x is null' / 'x is not null' mean 'x == null' / 'x != null'
@@ -1759,6 +1776,10 @@ struct Parser
                 Advance();
                 label.IsDefault = true;
             }
+            else if (StartsPattern())
+            {
+                try ParseValuePattern(ref label);
+            }
             else
             {
                 int save = Pos;
@@ -1778,7 +1799,7 @@ struct Parser
                 else
                 {
                     Pos = save;
-                    label.Value = try ParseExpr();
+                    try ParseValuePattern(ref label);
                 }
             }
             try Expect(TokenKind.FatArrow, "'=>' after the pattern of a switch arm");
@@ -1791,6 +1812,117 @@ struct Parser
         if (arms.Count() == 0)
             return error("a switch expression needs at least one arm: value switch { pattern => result, _ => other }", loc.Pack());
         return Tree.AddSwitchExpr(loc, SwitchExpr { Subject = subject, Arms = arms.ToArray() });
+    }
+
+    // A pattern that is not 'Type name': a value compared with '==' ('case 3:', 'Color.Red =>'), or a relational pattern
+    // ('>= 5 and < 6', '1 or 2', 'not (< 0 or > 9)'), which becomes a bool expression over '$pattern' (CaseLabel.IsTest).
+    Error<void> ParseValuePattern(ref CaseLabel label)
+    {
+        if (StartsPattern())
+        {
+            label.Value = try ParsePatternOr(Expr { });
+            label.IsTest = true;
+            return;
+        }
+        SourceLoc loc = Cur().Loc;
+        label.Value = try ParseExpr();
+        if (CheckIdent("and") || CheckIdent("or"))
+        {
+            label.Value = try ParsePatternOr(PatternTest(loc, BinOp.Eq, label.Value));
+            label.IsTest = true;
+        }
+        return;
+    }
+
+    // A relational pattern starts here: '<', '<=', '>', '>=', 'not' before a pattern, or '(' before one of them.
+    bool StartsPattern()
+    {
+        if (RelationalOpAt(Pos) || (CheckIdent("not") && NotStartsPattern(Pos)))
+            return true;
+        return Check(TokenKind.LParen) && (RelationalOpAt(Pos + 1) || (Tokens[Pos + 1].Kind == TokenKind.Ident &&
+               Tokens[Pos + 1].Text == "not" && NotStartsPattern(Pos + 1)));
+    }
+
+    bool RelationalOpAt(int at)
+    {
+        var k = Tokens[at].Kind;
+        return k == TokenKind.Lt || k == TokenKind.LtEq || k == TokenKind.Gt || k == TokenKind.GtEq;
+    }
+
+    // 'not' at 'at' negates a pattern (and is not a constant called 'not'): something that is not the end of a label follows
+    bool NotStartsPattern(int at)
+    {
+        var k = Tokens[at + 1].Kind;
+        return k != TokenKind.FatArrow && k != TokenKind.Colon && k != TokenKind.Comma && k != TokenKind.RParen &&
+               k != TokenKind.Eof;
+    }
+
+    // pattern { 'or' pattern }; 'first': an already parsed first pattern (or none)
+    Error<Expr> ParsePatternOr(Expr first)
+    {
+        Expr lhs = try ParsePatternAnd(first);
+        while (CheckIdent("or"))
+        {
+            SourceLoc loc = Advance().Loc;
+            Expr rhs = try ParsePatternAnd(Expr { });
+            lhs = Tree.AddBinary(loc, BinaryExpr { Op = BinOp.LogOr, Lhs = lhs, Rhs = rhs });
+        }
+        return lhs;
+    }
+
+    Error<Expr> ParsePatternAnd(Expr first)
+    {
+        Expr lhs = first.IsNull() ? try ParsePatternNot() : first;
+        while (CheckIdent("and"))
+        {
+            SourceLoc loc = Advance().Loc;
+            Expr rhs = try ParsePatternNot();
+            lhs = Tree.AddBinary(loc, BinaryExpr { Op = BinOp.LogAnd, Lhs = lhs, Rhs = rhs });
+        }
+        return lhs;
+    }
+
+    Error<Expr> ParsePatternNot()
+    {
+        if (CheckIdent("not") && NotStartsPattern(Pos))
+        {
+            SourceLoc loc = Advance().Loc;
+            Expr operand = try ParsePatternNot();
+            return Tree.AddUnary(loc, UnaryExpr { Op = UnOp.Not, Operand = operand });
+        }
+        return ParsePatternPrimary();
+    }
+
+    // '(' pattern ')', a relational operator and its value, or a value (compared with '=='). The value is an expression
+    // without comparisons and bit operators ('Flags.A | Flags.B' needs parentheses).
+    Error<Expr> ParsePatternPrimary()
+    {
+        SourceLoc loc = Cur().Loc;
+        if (Check(TokenKind.LParen) && StartsPattern())
+        {
+            Advance();
+            Expr inner = try ParsePatternOr(Expr { });
+            try Expect(TokenKind.RParen, "')' after the pattern");
+            return inner;
+        }
+        BinOp op = BinOp.Eq;
+        if (Match(TokenKind.Lt))
+            op = BinOp.Lt;
+        else if (Match(TokenKind.LtEq))
+            op = BinOp.Le;
+        else if (Match(TokenKind.Gt))
+            op = BinOp.Gt;
+        else if (Match(TokenKind.GtEq))
+            op = BinOp.Ge;
+        Expr value = try ParseBinary(8);
+        return PatternTest(loc, op, value);
+    }
+
+    // '$pattern <op> value': the test of one relational pattern
+    Expr PatternTest(SourceLoc loc, BinOp op, Expr value)
+    {
+        Expr subject = Tree.AddName(SourceLoc { }, NameExpr { Name = "$pattern", TypeArgs = new TypeRef[0] });
+        return Tree.AddBinary(loc, BinaryExpr { Op = op, Lhs = subject, Rhs = value });
     }
 
     Error<Expr> ParseUnary()
