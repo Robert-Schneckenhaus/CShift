@@ -1,4 +1,4 @@
-// Standard library: the modifier keys of each key press (UiInput.Modifiers, AddKey, Pressed(key, modifiers)) without
+// Standard library: the modifier keys of each key press (Input.Modifiers, AddKey, Pressed(key, modifiers)) without
 // a window - a shortcut whose Ctrl was released before the end of the frame, exact modifiers (Ctrl+S is not
 // Ctrl+Shift+S), Ctrl/Shift/Alt of the frame set by the keys, the text box (Shift selection and Ctrl+X with the
 // modifiers of each key), Tab and Shift+Tab, and an input of the old kind (Keys and Ctrl alone). Main returns the
@@ -7,6 +7,8 @@
 // expect-exit: 0
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Ui;
 
 int Failures;
@@ -23,7 +25,7 @@ void Check(bool ok, string what)
 string Text;
 string Other;
 
-void Frame(Ui ui, UiInput input)
+void Frame(Ui ui, Input input)
 {
     ui.Begin(input, 300, 200, 1.0);
     ui.TextBox("text", ref Text);
@@ -34,7 +36,7 @@ void Frame(Ui ui, UiInput input)
 int Main()
 {
     // ---- the query ----
-    var input = UiInput.Create();
+    var input = Input.Create();
     input.AddKey(Key.S, KeyModifiers.Ctrl); // Ctrl was let go before the frame: Ctrl is false at its end
     Check(!input.Ctrl, "Ctrl is not held at the end of the frame");
     Check(input.Pressed(Key.S, KeyModifiers.Ctrl), "Ctrl+S");
@@ -42,13 +44,13 @@ int Main()
     Check(!input.Pressed(Key.S, KeyModifiers.None), "not S alone");
     Check(input.Pressed(Key.S), "Pressed(key) as before");
     Check(!input.Pressed(Key.Q, KeyModifiers.Ctrl), "not Ctrl+Q");
-    var both = UiInput.Create();
+    var both = Input.Create();
     both.AddKey(Key.S, KeyModifiers.Ctrl | KeyModifiers.Shift);
     both.AddKey(Key.S, KeyModifiers.None);
     Check(both.Pressed(Key.S, KeyModifiers.Shift | KeyModifiers.Ctrl) && both.Pressed(Key.S, KeyModifiers.None) &&
           !both.Pressed(Key.S, KeyModifiers.Ctrl), "two presses of S");
     // an input of the old kind: the keys alone, with the state of the frame
-    var old = UiInput.Create();
+    var old = Input.Create();
     old.Ctrl = true;
     old.Keys.Add(Key.S);
     Check(old.Pressed(Key.S, KeyModifiers.Ctrl) && old.ModifiersAt(0) == KeyModifiers.Ctrl, "Keys.Add with Ctrl held");
@@ -65,20 +67,20 @@ int Main()
 
     // ---- the text box: the modifiers of each key ----
     ui.SetFocus("text");
-    Frame(ui, UiInput.Create());
+    Frame(ui, Input.Create());
     // Home, then Shift+End (Shift let go before the frame ends): all selected; then Ctrl+X cuts it
-    var select = UiInput.Create();
+    var select = Input.Create();
     select.AddKey(Key.Home, KeyModifiers.None);
     select.AddKey(Key.End, KeyModifiers.Shift);
     Frame(ui, select);
-    var cut = UiInput.Create();
+    var cut = Input.Create();
     cut.AddKey(Key.X, KeyModifiers.Ctrl);
     Frame(ui, cut);
     // (the text is cut: the selection was all of it; WebAssembly without a browser has no clipboard to look at)
     Check(Text == "", $"Shift+End and Ctrl+X: text '{Text}'");
     // Shift held only for the first key: the second Left moves without selecting
     Text = "abcd";
-    var keys = UiInput.Create();
+    var keys = Input.Create();
     keys.AddKey(Key.End, KeyModifiers.None);
     keys.AddKey(Key.Left, KeyModifiers.Shift);
     keys.AddKey(Key.Left, KeyModifiers.None);
@@ -88,25 +90,25 @@ int Main()
     Check(Text == "abd", $"Shift only for one key: '{Text}'");
     // the old kind still works: Ctrl held and A
     Text = "xyz";
-    var all = UiInput.Create();
+    var all = Input.Create();
     all.Ctrl = true;
     all.Keys.Add(Key.A);
     Frame(ui, all);
-    var del = UiInput.Create();
+    var del = Input.Create();
     del.Keys.Add(Key.Delete);
     Frame(ui, del);
     Check(Text == "", $"Ctrl+A (old kind) and Delete: '{Text}'");
 
     // ---- Tab and Shift+Tab ----
-    var tab = UiInput.Create();
+    var tab = Input.Create();
     tab.AddKey(Key.Tab, KeyModifiers.None);
     Frame(ui, tab);
-    Frame(ui, UiInput.Create());
+    Frame(ui, Input.Create());
     Check(ui.HasFocus("other"), "Tab: the next box");
-    var back = UiInput.Create();
+    var back = Input.Create();
     back.AddKey(Key.Tab, KeyModifiers.Shift); // Shift let go before the frame
     Frame(ui, back);
-    Frame(ui, UiInput.Create());
+    Frame(ui, Input.Create());
     Check(ui.HasFocus("text"), "Shift+Tab: the box before");
     return Failures;
 }

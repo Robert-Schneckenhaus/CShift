@@ -1,0 +1,300 @@
+namespace System.Graphics;
+
+using System;
+using System.Drawing;
+using System.Image;
+
+/// A bitmap font: every character is a cell of the same size. Built in are the "fixed" fonts of X11 (7 x 13 and
+/// 10 x 20, with ASCII, Latin-1 and a few typographic marks and arrows) and a small one for games (5 x 7, uppercase);
+/// [Font.Parse] reads one of your own. A character that a font does not have is drawn as its uppercase letter if it
+/// has that, else as `?`. `Zoom` draws every pixel of a glyph as a square of that many pixels.
+///
+/// ```
+/// var font = Font.Tiny5x7().Zoomed(2);
+/// canvas.Text(font, 8, 8, "SCORE " + score.ToString(), Color.White());
+/// ```
+struct Font
+{
+    /// The width of a character cell in pixels (without the zoom).
+    int Width;
+    /// The height of a character cell in pixels (without the zoom).
+    int Height;
+    /// How far the baseline is below the top of a cell.
+    int Ascent;
+    /// Every font pixel becomes Zoom x Zoom pixels.
+    int Zoom;
+    int[] _Codes;    // the characters, sorted
+    uint16[] _Rows;  // Height rows per character, bit 15 = leftmost pixel
+    int _Fallback;   // the glyph for characters that the font does not have
+
+    /// 7 x 13 pixels: for a scale of 1 (96 dpi).
+    static Font Fixed7x13()
+    {
+        return _Make(_Font7x13Width, _Font7x13Height, _Font7x13Ascent, _Font7x13Codes, _Font7x13Bits);
+    }
+
+    /// 10 x 20 pixels: for a scale of about 1.5.
+    static Font Fixed10x20()
+    {
+        return _Make(_Font10x20Width, _Font10x20Height, _Font10x20Ascent, _Font10x20Codes, _Font10x20Bits);
+    }
+
+    /// 5 x 7 pixels in cells of 6 x 8: digits, uppercase letters (with Ä, Ö, Ü and ß), punctuation and arrows, for
+    /// the small screens of games; lowercase letters are drawn as uppercase ones.
+    static Font Tiny5x7()
+    {
+        return _Make(_Font5x7Width, _Font5x7Height, _Font5x7Ascent, _Font5x7Codes, _Font5x7Bits);
+    }
+
+    /// A font from text: for each character a line with the character itself, then `height` lines of up to `width`
+    /// characters, `#` for a pixel that is set and any other character for one that is not. The cells are `width` x
+    /// `height` (up to 16 pixels wide); leave an empty column and row in the glyphs for the space between characters
+    /// and lines.
+    ///
+    /// ```
+    /// var font = Font.Parse((try File.ReadAllText("font.txt")).Split('\n'), 6, 8);
+    /// ```
+    static Font Parse(ReadOnlySlice<StringSlice> lines, int width, int height)
+    {
+        int w = Math.Clamp(width, 1, 16);
+        int h = Math.Max(height, 1);
+        // code point -> rows, sorted by the code point afterwards
+        var codes = List<int>.Create();
+        var glyphRows = List<uint16>.Create();
+        int line = 0;
+        while (line < lines.Length)
+        {
+            var header = lines[line];
+            if (header.Length == 0 || (header.Length == 1 && header[0] == '\r'))
+            {
+                line += 1;
+                continue;
+            }
+            int length = 1;
+            codes.Add(_DecodeChar(header, 0, ref length));
+            for (var row = 0; row < h; row += 1)
+            {
+                int bits = 0;
+                if (line + 1 + row < lines.Length)
+                {
+                    var text = lines[line + 1 + row];
+                    for (var column = 0; column < w && column < text.Length; column += 1)
+                    {
+                        if (text[column] == '#')
+                            bits |= 0x8000 >> column;
+                    }
+                }
+                glyphRows.Add((uint16)bits);
+            }
+            line += 1 + h;
+        }
+        // sort the glyphs by their code points (insertion sort on an index: fonts are small)
+        var order = new int[codes.Count()];
+        for (var i = 0; i < order.Length; i += 1)
+        {
+            int j = i;
+            while (j > 0 && codes.Get(order[j - 1]) > codes.Get(i))
+            {
+                order[j] = order[j - 1];
+                j -= 1;
+            }
+            order[j] = i;
+        }
+        var sortedCodes = new int[order.Length];
+        var rows = new uint16[order.Length * h];
+        for (var i = 0; i < order.Length; i += 1)
+        {
+            sortedCodes[i] = codes.Get(order[i]);
+            for (var row = 0; row < h; row += 1)
+                rows[i * h + row] = glyphRows.Get(order[i] * h + row);
+        }
+        var font = Font { Width = w, Height = h, Ascent = h, Zoom = 1, _Codes = sortedCodes, _Rows = rows };
+        font._Fallback = font._Find('?');
+        return font;
+    }
+
+    /// The built-in font that suits a scale (1 = 96 dpi): 7x13, 10x20, and both zoomed for higher scales.
+    static Font ForScale(double scale)
+    {
+        if (scale < 1.375)
+            return Fixed7x13();
+        if (scale < 2.25)
+            return Fixed10x20();
+        if (scale < 3.0)
+            return Fixed7x13().Zoomed(2);
+        return Fixed10x20().Zoomed(2);
+    }
+
+    /// A font of which only the sizes are known: for a Ui that is drawn with commands (`Ui.BeginCommands`) by a
+    /// renderer with its own font (AmigaOS: the system font). It draws nothing itself.
+    static Font Metrics(int width, int height, int ascent)
+    {
+        return Font { Width = width, Height = height, Ascent = ascent, Zoom = 1, _Codes = new int[0], _Rows = new uint16[0], _Fallback = -1 };
+    }
+
+    static Font _Make(int width, int height, int ascent, ReadOnlySlice<int> codes, string bits)
+    {
+        int rowBytes = (width + 7) / 8;
+        var rows = new uint16[codes.Length * height];
+        int pos = 0;
+        for (var i = 0; i < rows.Length; i += 1)
+        {
+            int value = 0;
+            for (var b = 0; b < rowBytes * 2; b += 1)
+            {
+                value = value * 16 + Char.HexValue(bits[pos]);
+                pos += 1;
+            }
+            rows[i] = (uint16)(rowBytes == 1 ? value << 8 : value);
+        }
+        var font = Font { Width = width, Height = height, Ascent = ascent, Zoom = 1, _Codes = codes.ToArray(), _Rows = rows };
+        font._Fallback = font._Find('?');
+        return font;
+    }
+
+    /// The same font with every pixel drawn `zoom` x `zoom` times.
+    Font Zoomed(int zoom)
+    {
+        var font = Font { Width = Width, Height = Height, Ascent = Ascent, Zoom = Math.Max(1, zoom), _Codes = _Codes, _Rows = _Rows, _Fallback = _Fallback };
+        return font;
+    }
+
+    /// The width of one character on the screen.
+    int CharWidth() { return Width * Zoom; }
+
+    /// The height of a line on the screen.
+    int LineHeight() { return Height * Zoom; }
+
+    /// The width of a text on the screen (every character has the same width).
+    int Measure(StringSlice text)
+    {
+        return _CountChars(text) * Width * Zoom;
+    }
+
+    /// Draws text into a canvas with its top left corner at (x, y) and returns its width (see [Canvas.Text]).
+    int Draw(ref Canvas canvas, int x, int y, StringSlice text, Color color)
+    {
+        int cw = Width * Zoom;
+        int start = x;
+        int i = 0;
+        while (i < text.Length)
+        {
+            int length = 1;
+            int code = _DecodeChar(text, i, ref length);
+            i += length;
+            if (x + cw > canvas.Clip.X && x < canvas.Clip.X + canvas.Clip.Width && code != 0x20)
+                _DrawGlyph(ref canvas, _Glyph(code), x, y, color);
+            x += cw;
+        }
+        return x - start;
+    }
+
+    void _DrawGlyph(ref Canvas canvas, int glyph, int x, int y, Color color)
+    {
+        if (glyph < 0)
+            return;
+        uint32 argb = color.ToArgb();
+        bool opaque = color.A == 255;
+        var clip = canvas.Clip;
+        var pixels = canvas.Target.Pixels;
+        int stride = canvas.Target.Width;
+        int baseRow = glyph * Height;
+        for (var row = 0; row < Height; row += 1)
+        {
+            int bits = (int)_Rows[baseRow + row];
+            if (bits == 0)
+                continue;
+            for (var col = 0; col < Width; col += 1)
+            {
+                if ((bits & (0x8000 >> col)) == 0)
+                    continue;
+                for (var zy = 0; zy < Zoom; zy += 1)
+                {
+                    int py = y + row * Zoom + zy;
+                    for (var zx = 0; zx < Zoom; zx += 1)
+                    {
+                        int px = x + col * Zoom + zx;
+                        if (!clip.Contains(px, py))
+                            continue;
+                        if (opaque)
+                            pixels[py * stride + px] = argb;
+                        else
+                            canvas.Blend(px, py, color, 255);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The index of a character's glyph, or -1.
+    int _Find(int code)
+    {
+        if (code >= 0x20 && code < 0x7F && _Codes.Length > 0x5E && _Codes[code - 0x20] == code)
+            return code - 0x20;
+        int low = 0;
+        int high = _Codes.Length - 1;
+        while (low <= high)
+        {
+            int middle = (low + high) / 2;
+            int c = _Codes[middle];
+            if (c == code)
+                return middle;
+            if (c < code)
+                low = middle + 1;
+            else
+                high = middle - 1;
+        }
+        return -1;
+    }
+
+    int _Glyph(int code)
+    {
+        int index = _Find(code);
+        if (index >= 0)
+            return index;
+        // a font with uppercase letters only (Tiny5x7): the uppercase letter
+        if ((code >= 'a' && code <= 'z') || (code >= 0xE0 && code <= 0xFE && code != 0xF7))
+        {
+            index = _Find(code - 32);
+            if (index >= 0)
+                return index;
+        }
+        return _Fallback;
+    }
+}
+
+/// The number of characters (code points) of UTF-8 text.
+int _CountChars(StringSlice text)
+{
+    int count = 0;
+    for (var i = 0; i < text.Length; i += 1)
+    {
+        if (((int)text[i] & 0xC0) != 0x80)
+            count += 1;
+    }
+    return count;
+}
+
+/// The code point that starts at byte `index` of UTF-8 text, and in `length` how many bytes it has. Broken sequences
+/// give 0xFFFD and a length of 1.
+int _DecodeChar(StringSlice text, int index, ref int length)
+{
+    int b = (int)text[index];
+    length = 1;
+    if (b < 0x80)
+        return b;
+    int count = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 0;
+    if (count == 0 || index + count > text.Length)
+        return 0xFFFD;
+    int code = b & (0x7F >> count);
+    for (var k = 1; k < count; k += 1)
+    {
+        int c = (int)text[index + k];
+        if ((c & 0xC0) != 0x80)
+            return 0xFFFD;
+        code = (code << 6) | (c & 0x3F);
+    }
+    length = count;
+    return code;
+}
+

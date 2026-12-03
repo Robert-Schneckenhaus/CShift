@@ -42,7 +42,7 @@ the git log.
       - AmigaOS: faster images (an area of 320 x 192 full of 32 x 32 tiles takes about 1.2 s per frame in FS-UAE with
         the AROS ROM: planar bitmaps per image made once, drawn with the blitter, `BltMaskBitMapRastPort` for
         transparency), a blinking text cursor and the delay of tooltips (timer.device is in the wait already:
-        `UiInput.Steady` turns them off for now), the shape of the mouse pointer, the dimming behind modal dialogs,
+        `Input.Steady` turns them off for now), the shape of the mouse pointer, the dimming behind modal dialogs,
         a whole frame as an image (`Window.Show(image)`), AmigaOS 2.x (fixed pens, no `AllocBitMap`); none of it
         checked on a real Amiga with AmigaOS 3.x yet;
       - text from TrueType fonts (proportional, smooth): a rasterizer in CShift and a font with a free license embedded

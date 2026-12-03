@@ -1,6 +1,7 @@
 namespace System.Image;
 
 using System;
+using System.Drawing;
 
 // BMP (Windows bitmap): decoding of the OS/2 and Windows headers (12 to 124 bytes), 1, 4, 8, 16, 24 and 32 bits per
 // pixel, RLE4/RLE8 and bit fields; encoding with 24 bits per pixel, or 32 bits with an alpha mask (BITMAPV4HEADER) when

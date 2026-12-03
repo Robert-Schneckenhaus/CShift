@@ -4,6 +4,8 @@
 
 using System;
 using System.Audio;
+using System.Drawing;
+using System.Graphics;
 using System.Ui;
 
 int Main()

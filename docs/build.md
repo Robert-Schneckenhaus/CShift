@@ -61,7 +61,7 @@ ships a schema that validates and auto-completes `cshift.json`.
 
 ```
 cshiftc new <folder>           a new project (cshift.json, src/main.cshift, .gitignore)
-cshiftc new game2d [folder]    a 2D game with a window (MiniFB), after a few questions (cli.md)
+cshiftc new game2d [folder]    a 2D game with a window (System.Graphics), after a few questions (cli.md)
 cshiftc build [project]        build it
 cshiftc run   [project]        build and run it; the arguments after -- go to the program:
                                cshiftc run -- input.txt --verbose

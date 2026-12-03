@@ -1,6 +1,8 @@
 namespace System.Ui;
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Image;
 
 //! User interfaces in immediate mode: the program describes its whole window again for every frame, from its own
@@ -8,6 +10,7 @@ using System.Image;
 //! events to unsubscribe, and the state stays in the program's own structs.
 //!
 //! ```
+//! using System.Graphics;
 //! using System.Ui;
 //!
 //! struct App { int Count; string Name; bool Loud; }
@@ -39,26 +42,13 @@ using System.Image;
 //! }
 //! ```
 //!
-//! A [Ui] draws into an [Image] with the software renderer of [Canvas], so it also works without a window (tests,
-//! screenshots: [Ui.Begin] with a [UiInput] of your own). Sizes are in pixels at a scale of 1 (96 dpi); a [Window]
-//! reports the scale of its screen, and the Ui picks a font and the sizes for it.
-
-/// The modifier keys held with a key press ([UiInput.Pressed] with modifiers, [UiInput.ModifiersAt]); they combine
-/// with `|`: `KeyModifiers.Ctrl | KeyModifiers.Shift`.
-enum KeyModifiers : int32
-{
-    /// No modifier key.
-    None = 0,
-    /// A Ctrl key.
-    Ctrl = 1,
-    /// A Shift key.
-    Shift = 2,
-    /// An Alt key.
-    Alt = 4
-}
+//! A [Ui] draws into an `Image` with the software renderer of `System.Graphics.Canvas`, so it also works without a
+//! window (tests, screenshots: [Ui.Begin] with an `Input` of your own). The window, the input, the keys, the canvas
+//! and the fonts are those of `System.Graphics`: System.Ui builds on it. Sizes are in pixels at a scale of 1 (96 dpi);
+//! a `Window` reports the scale of its screen, and the Ui picks a font and the sizes for it.
 
 // Removes the first press of a key (a popup took it).
-UiInput _UiRemoveKey(UiInput input, Key key)
+Input _UiRemoveKey(Input input, Key key)
 {
     if (!input.Keys.IsCreated())
         return input;
@@ -69,349 +59,6 @@ UiInput _UiRemoveKey(UiInput input, Key key)
     if (input.Modifiers.IsCreated() && i < input.Modifiers.Count())
         input.Modifiers.RemoveAt(i);
     return input;
-}
-
-// Ctrl, Shift and Alt also when they were held with a key of the frame (that ended before the frame did).
-UiInput _UiStickModifiers(UiInput input)
-{
-    if (!input.Modifiers.IsCreated())
-        return input;
-    foreach (var m in input.Modifiers)
-    {
-        if ((m & KeyModifiers.Ctrl) != KeyModifiers.None)
-            input.Ctrl = true;
-        if ((m & KeyModifiers.Shift) != KeyModifiers.None)
-            input.Shift = true;
-        if ((m & KeyModifiers.Alt) != KeyModifiers.None)
-            input.Alt = true;
-    }
-    return input;
-}
-
-// The modifier keys of these states (for the window layers).
-KeyModifiers _UiModifiers(bool ctrl, bool shift, bool alt)
-{
-    var m = KeyModifiers.None;
-    if (ctrl)
-        m = m | KeyModifiers.Ctrl;
-    if (shift)
-        m = m | KeyModifiers.Shift;
-    if (alt)
-        m = m | KeyModifiers.Alt;
-    return m;
-}
-
-/// The keys that [UiInput.Keys] reports.
-enum Key : int32
-{
-    /// No key.
-    None,
-    /// Enter (also the one of the number pad).
-    Enter,
-    /// Escape.
-    Escape,
-    /// Backspace.
-    Backspace,
-    /// Delete.
-    Delete,
-    /// Tab (with Shift: [UiInput.Shift]).
-    Tab,
-    /// The space bar.
-    Space,
-    /// Insert.
-    Insert,
-    /// Arrow left.
-    Left,
-    /// Arrow right.
-    Right,
-    /// Arrow up.
-    Up,
-    /// Arrow down.
-    Down,
-    /// Home.
-    Home,
-    /// End.
-    End,
-    /// Page up.
-    PageUp,
-    /// Page down.
-    PageDown,
-    /// The letter A.
-    A,
-    /// The letter B.
-    B,
-    /// The letter C.
-    C,
-    /// The letter D.
-    D,
-    /// The letter E.
-    E,
-    /// The letter F.
-    F,
-    /// The letter G.
-    G,
-    /// The letter H.
-    H,
-    /// The letter I.
-    I,
-    /// The letter J.
-    J,
-    /// The letter K.
-    K,
-    /// The letter L.
-    L,
-    /// The letter M.
-    M,
-    /// The letter N.
-    N,
-    /// The letter O.
-    O,
-    /// The letter P.
-    P,
-    /// The letter Q.
-    Q,
-    /// The letter R.
-    R,
-    /// The letter S.
-    S,
-    /// The letter T.
-    T,
-    /// The letter U.
-    U,
-    /// The letter V.
-    V,
-    /// The letter W.
-    W,
-    /// The letter X.
-    X,
-    /// The letter Y.
-    Y,
-    /// The letter Z.
-    Z,
-    /// The digit 0 (of the main keyboard).
-    D0,
-    /// The digit 1 (of the main keyboard).
-    D1,
-    /// The digit 2 (of the main keyboard).
-    D2,
-    /// The digit 3 (of the main keyboard).
-    D3,
-    /// The digit 4 (of the main keyboard).
-    D4,
-    /// The digit 5 (of the main keyboard).
-    D5,
-    /// The digit 6 (of the main keyboard).
-    D6,
-    /// The digit 7 (of the main keyboard).
-    D7,
-    /// The digit 8 (of the main keyboard).
-    D8,
-    /// The digit 9 (of the main keyboard).
-    D9,
-    /// The function key F1.
-    F1,
-    /// The function key F2.
-    F2,
-    /// The function key F3.
-    F3,
-    /// The function key F4.
-    F4,
-    /// The function key F5.
-    F5,
-    /// The function key F6.
-    F6,
-    /// The function key F7.
-    F7,
-    /// The function key F8.
-    F8,
-    /// The function key F9.
-    F9,
-    /// The function key F10.
-    F10,
-    /// The function key F11.
-    F11,
-    /// The function key F12.
-    F12,
-    /// Plus: the key of `+` (on a US keyboard the one of `=`, as browsers count it for zooming) and the one of the
-    /// number pad.
-    Plus,
-    /// Minus: the key of `-` and the one of the number pad.
-    Minus,
-    /// The comma.
-    Comma,
-    /// The period.
-    Period,
-    /// The digit 0 of the number pad.
-    NumPad0,
-    /// The digit 1 of the number pad.
-    NumPad1,
-    /// The digit 2 of the number pad.
-    NumPad2,
-    /// The digit 3 of the number pad.
-    NumPad3,
-    /// The digit 4 of the number pad.
-    NumPad4,
-    /// The digit 5 of the number pad.
-    NumPad5,
-    /// The digit 6 of the number pad.
-    NumPad6,
-    /// The digit 7 of the number pad.
-    NumPad7,
-    /// The digit 8 of the number pad.
-    NumPad8,
-    /// The digit 9 of the number pad.
-    NumPad9
-}
-
-/// The shape of the mouse pointer that a frame asks for (see [Ui.Cursor]).
-enum Cursor : int32
-{
-    /// The normal arrow.
-    Arrow = 0,
-    /// Over text that can be edited.
-    Text = 1,
-    /// Over something that can be clicked.
-    Hand = 2,
-    /// Cross hairs: for pointing at a pixel or a tile.
-    Crosshair = 3,
-    /// Arrows to all four sides: for moving something.
-    Move = 4,
-    /// Arrows to the left and the right: for changing a width (a [Ui.Splitter] between columns).
-    ResizeColumn = 5,
-    /// Arrows up and down: for changing a height (a [Ui.Splitter] between widgets of a column).
-    ResizeRow = 6
-}
-
-/// What the user did since the last frame: the state of the mouse and the keys that were pressed. A [Window] fills
-/// it in ([Window.Input]); for tests and screenshots a program can make its own.
-struct UiInput
-{
-    /// The position of the mouse in pixels of the frame (-1 when it is outside).
-    int MouseX;
-    /// The position of the mouse in pixels of the frame (-1 when it is outside).
-    int MouseY;
-    /// The left mouse button is held down.
-    bool MouseDown;
-    /// The left button went down since the last frame.
-    bool MousePressed;
-    /// The left button went up since the last frame (with MousePressed: a click within one frame).
-    bool MouseReleased;
-    /// The right mouse button is held down (on AmigaOS the menu button).
-    bool RightDown;
-    /// The right button went down since the last frame.
-    bool RightPressed;
-    /// The right button went up since the last frame.
-    bool RightReleased;
-    /// The middle mouse button (the wheel) is held down.
-    bool MiddleDown;
-    /// The middle button went down since the last frame.
-    bool MiddlePressed;
-    /// The middle button went up since the last frame.
-    bool MiddleReleased;
-    /// The mouse wheel, in notches since the last frame: positive when turned away from the user (scroll up).
-    int Wheel;
-    /// The horizontal wheel (tilting it, or the sideways swipe of a touchpad), in notches since the last frame:
-    /// positive to the right. 0 where the window does not report it (AmigaOS).
-    int WheelX;
-    /// The keys pressed since the last frame, in order, including the repeats of a key that is held.
-    List<Key> Keys;
-    /// The keys that are held down at the end of the frame (a game walks while an arrow key is held), without the
-    /// modifier keys (see [UiInput.Ctrl]). Losing the focus lets them go. Empty where the window does not report it
-    /// (AmigaOS, the browser with a cshift.js before 0.41).
-    List<Key> Held;
-    /// The modifier keys held at each key of [UiInput.Keys], in the same order (a [Window] fills it in; use
-    /// [UiInput.AddKey] to add a key with its modifiers). A key without an entry here, in an input that a program
-    /// made, counts with the state of Ctrl, Shift and Alt.
-    List<KeyModifiers> Modifiers;
-    /// The characters typed since the last frame (UTF-8); a window leaves out what was typed with Ctrl.
-    string Text;
-    /// A Ctrl key is held down, or was held with a key pressed since the last frame (so that `Ctrl && Pressed(Key.S)`
-    /// also sees a quick Ctrl+S that ended before the frame; [UiInput.Pressed] with modifiers is exact).
-    bool Ctrl;
-    /// A Shift key is held down, or was held with a key pressed since the last frame.
-    bool Shift;
-    /// An Alt key is held down, or was held with a key pressed since the last frame.
-    bool Alt;
-    /// Seconds since an arbitrary moment, from a monotonic clock (for animations, the blinking of the text cursor,
-    /// the delay of tooltips). 0 in an input that a program made itself (no clock).
-    double Time;
-    /// The window draws slowly (AmigaOS): the Ui asks for no frames of its own - the text cursor does not blink and
-    /// tooltips show at once. [Ui.RequestFrame] still works.
-    bool Steady;
-    /// The user asked to close the window (its close button, Alt+F4, the close gadget) and the window was told to ask
-    /// first ([Window.ConfirmClose]): it is still open. The program asks the user, then closes it with
-    /// [Window.Close], or keeps it open by doing nothing.
-    bool CloseRequested;
-
-    /// No mouse button, no keys, the mouse outside of everything.
-    static UiInput Create()
-    {
-        return UiInput { MouseX = -1, MouseY = -1, Keys = List<Key>.Create(), Held = List<Key>.Create(), Text = "" };
-    }
-
-    /// True if the key was pressed since the last frame.
-    bool Pressed(Key key)
-    {
-        if (!Keys.IsCreated())
-            return false;
-        foreach (var k in Keys)
-        {
-            if (k == key)
-                return true;
-        }
-        return false;
-    }
-
-    /// True if the key was pressed since the last frame with exactly these modifier keys held: a shortcut.
-    /// `Pressed(Key.S, KeyModifiers.Ctrl)` is Ctrl+S, but not Ctrl+Shift+S; `KeyModifiers.None` is the key alone.
-    /// It holds also when the whole shortcut (Ctrl down, S down and up, Ctrl up) was within one frame.
-    bool Pressed(Key key, KeyModifiers modifiers)
-    {
-        if (!Keys.IsCreated())
-            return false;
-        for (var i = 0; i < Keys.Count(); i += 1)
-        {
-            if (Keys.Get(i) == key && ModifiersAt(i) == modifiers)
-                return true;
-        }
-        return false;
-    }
-
-    /// The modifier keys held at the key `index` of [UiInput.Keys] (without an entry in [UiInput.Modifiers]: the
-    /// state of Ctrl, Shift and Alt).
-    KeyModifiers ModifiersAt(int index)
-    {
-        if (Modifiers.IsCreated() && index >= 0 && index < Modifiers.Count())
-            return Modifiers.Get(index);
-        return HeldModifiers();
-    }
-
-    /// Ctrl, Shift and Alt as [KeyModifiers].
-    KeyModifiers HeldModifiers()
-    {
-        var m = KeyModifiers.None;
-        if (Ctrl)
-            m = m | KeyModifiers.Ctrl;
-        if (Shift)
-            m = m | KeyModifiers.Shift;
-        if (Alt)
-            m = m | KeyModifiers.Alt;
-        return m;
-    }
-
-    /// Adds a key press with the modifier keys held at it (for an input of your own: tests, a recorded input).
-    void AddKey(Key key, KeyModifiers modifiers)
-    {
-        if (!Keys.IsCreated())
-            Keys = List<Key>.Create();
-        if (!Modifiers.IsCreated())
-            Modifiers = List<KeyModifiers>.Create();
-        var held = HeldModifiers();
-        while (Modifiers.Count() < Keys.Count())
-            Modifiers.Add(held);
-        Keys.Add(key);
-        Modifiers.Add(modifiers);
-    }
 }
 
 /// What a [Ui.FileDialog] chooses.
@@ -600,7 +247,7 @@ struct UiCommand
 /// out from top to bottom; [Ui.Row] puts them side by side, [Ui.Columns] into a grid. Every widget has an id, made from its
 /// label and the groups around it: two widgets with the same label in the same group need different ids, either with
 /// `##` (only what is before it is shown: `"Delete##3"`) or with `using (ui.Id(i))`.
-struct Ui
+struct Ui : IWindowFrame
 {
     _UiState[] _S;
 
@@ -633,14 +280,14 @@ struct Ui
     }
 
     /// Starts a frame of the given size in pixels; `scale` is 1 at 96 dpi.
-    void Begin(UiInput input, int width, int height, double scale)
+    void Begin(Input input, int width, int height, double scale)
     {
         _S[0].Begin(input, width, height, scale);
     }
 
     /// Starts a frame that is not drawn into an image but recorded as commands ([Ui.Commands]), for a renderer of
     /// your own; `font` gives the sizes of the text (see [Font.Metrics]).
-    void BeginCommands(UiInput input, int width, int height, double scale, Font font)
+    void BeginCommands(Input input, int width, int height, double scale, Font font)
     {
         _S[0].BeginCommands(input, width, height, scale, font);
     }
@@ -661,6 +308,19 @@ struct Ui
 
     /// The image of the last frame.
     Image Frame() { return _S[0].Frame; }
+
+    /// Ends the frame and shows it in `window`; `window.Show(ui)` calls it. The next `Window.Update` waits for input
+    /// as long as the frame allows ([Ui.WaitMilliseconds]).
+    void ShowIn(ref Window window)
+    {
+        var frame = End();
+        if (_UiOs.DrawsCommands())
+            _UiOs.PresentCommands(Commands(), CommandsHash());
+        else
+            window.Show(frame);
+        window.SetCursor(Cursor());
+        window.WaitAtMost(WaitMilliseconds());
+    }
 
     /// The mouse pointer that the last frame asks for.
     Cursor Cursor() { return _S[0].WantCursor; }
@@ -697,7 +357,7 @@ struct Ui
     Font Font() { return _S[0].Font; }
 
     /// The input of the current frame.
-    UiInput Input() { return _S[0].In; }
+    Input Input() { return _S[0].In; }
 
     /// The canvas that the current frame draws on, for drawing of your own (see [Ui.Area]); with commands
     /// ([Ui.BeginCommands]) it draws into an empty image.
@@ -1105,7 +765,7 @@ struct _UiState
     Font Font;
     double Scale;
     int ScaleQ;                 // Scale in 1/256 (Px)
-    UiInput In;
+    Input In;
     bool InFrame;               // between Begin and End
     bool PrevMouseDown;
 
@@ -1183,7 +843,7 @@ struct _UiState
             Theme = Theme.Light(),
             Font = Font.Fixed7x13(),
             Scale = 0.0,
-            In = UiInput.Create(),
+            In = Input.Create(),
             Stack = new _UiLayout[8],
             Commands = List<UiCommand>.Create(),
             FocusOrder = List<uint32>.Create(),
@@ -1213,7 +873,7 @@ struct _UiState
 
     // ---- frames ----
 
-    void Begin(UiInput input, int width, int height, double scale)
+    void Begin(Input input, int width, int height, double scale)
     {
         double s = scale > 0 ? scale : 1.0;
         if (s != Scale || Record)
@@ -1229,7 +889,7 @@ struct _UiState
         Start(input, w, h);
     }
 
-    void BeginCommands(UiInput input, int width, int height, double scale, Font font)
+    void BeginCommands(Input input, int width, int height, double scale, Font font)
     {
         double s = scale > 0 ? scale : 1.0;
         if (s != Scale || !Record || font.Width != FixedFont.Width || font.Height != FixedFont.Height)
@@ -1261,7 +921,7 @@ struct _UiState
     }
 
     // the rest of Begin: the background, the state of the frame, the root of the layout
-    void Start(UiInput input, int w, int h)
+    void Start(Input input, int w, int h)
     {
         Bounds = Rect.Create(0, 0, w, h);
         Clip = Bounds;
@@ -1270,7 +930,7 @@ struct _UiState
         InFrame = true;
         if (!In.Keys.IsCreated())
             In.Keys = List<Key>.Create();
-        In = _UiStickModifiers(In); // Ctrl, Shift and Alt also when they were held with a key of the frame
+        In = _GfxStickModifiers(In); // Ctrl, Shift and Alt also when they were held with a key of the frame
         if (FocusSet)
         {
             Focus = FocusNext;
@@ -3452,7 +3112,7 @@ struct _UiState
                 Anchor = Caret;
             BlinkStart = In.Time;
         }
-        // with the modifiers of each key (a window's input, UiInput.AddKey) the text has no characters typed with Ctrl;
+        // with the modifiers of each key (a window's input, Input.AddKey) the text has no characters typed with Ctrl;
         // in an input of the old kind, Ctrl drops it
         if (In.Text.Length > 0 && (In.Modifiers.IsCreated() || !In.Ctrl))
         {

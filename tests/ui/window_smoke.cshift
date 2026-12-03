@@ -3,14 +3,16 @@
 // On X11 it also checks, with a connection to the X server of its own:
 // - Ui.RequestFrame: frames come without input, about every 100 ms;
 // - Window.ConfirmClose: WM_DELETE_WINDOW (what the close button of a window manager sends) gives
-//   UiInput.CloseRequested and the window stays open until Window.Close; without ConfirmClose, Update returns false;
+//   Input.CloseRequested and the window stays open until Window.Close; without ConfirmClose, Update returns false;
 // - with the XTEST extension (libXtst): clicks of the right and the middle mouse button on the button, and a quick
-//   Ctrl+Q (Ctrl down, Q down and up, Ctrl up before the next frame: UiInput.Pressed(Key.Q, KeyModifiers.Ctrl)) -
+//   Ctrl+Q (Ctrl down, Q down and up, Ctrl up before the next frame: Input.Pressed(Key.Q, KeyModifiers.Ctrl)) -
 //   fake events of the X server; without XTEST that part is skipped.
 //
 //   cshiftc tests/ui/window_smoke.cshift -o smoke && xvfb-run -a ./smoke
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Ui;
 
 extern "C" void* dlopen(char* file, int mode);

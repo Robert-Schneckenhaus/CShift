@@ -1,277 +1,11 @@
-namespace System.Ui;
+namespace System.Graphics;
 
 using System;
+using System.Drawing;
 using System.Image;
 
-//! Drawing for System.Ui: [Canvas] draws rectangles, rounded rectangles, circles, lines, text and images into an
+//! Drawing into images: [Canvas] draws rectangles, rounded rectangles, circles, lines, text and images into an
 //! [Image] (with clipping, transparency and smooth edges); [Font] is a bitmap font for its text.
-
-/// A rectangle in pixels: X and Y are its top left corner.
-struct Rect : IEquatable<Rect>
-{
-    /// The left edge.
-    int X;
-    /// The top edge.
-    int Y;
-    /// The width in pixels.
-    int Width;
-    /// The height in pixels.
-    int Height;
-
-    /// A rectangle with its top left corner at (x, y).
-    static Rect Create(int x, int y, int width, int height)
-    {
-        return Rect { X = x, Y = y, Width = width, Height = height };
-    }
-
-    /// The first column to the right of the rectangle.
-    int Right() { return X + Width; }
-
-    /// The first row below the rectangle.
-    int Bottom() { return Y + Height; }
-
-    /// True if the point lies inside (the right and bottom edges are outside).
-    bool Contains(int x, int y)
-    {
-        return x >= X && y >= Y && x < X + Width && y < Y + Height;
-    }
-
-    /// The rectangle made smaller by `amount` on every side (larger for a negative amount).
-    Rect Shrink(int amount)
-    {
-        return Rect { X = X + amount, Y = Y + amount, Width = Math.Max(0, Width - 2 * amount), Height = Math.Max(0, Height - 2 * amount) };
-    }
-
-    /// The part that both rectangles cover (empty if they do not overlap).
-    Rect Intersect(Rect other)
-    {
-        int left = Math.Max(X, other.X);
-        int top = Math.Max(Y, other.Y);
-        int right = Math.Min(X + Width, other.X + other.Width);
-        int bottom = Math.Min(Y + Height, other.Y + other.Height);
-        return Rect { X = left, Y = top, Width = Math.Max(0, right - left), Height = Math.Max(0, bottom - top) };
-    }
-
-    /// True if it covers no pixel.
-    bool IsEmpty() { return Width <= 0 || Height <= 0; }
-
-    /// True if both have the same position and size.
-    bool Equals(Rect other)
-    {
-        return X == other.X && Y == other.Y && Width == other.Width && Height == other.Height;
-    }
-
-    /// "(x, y, width x height)".
-    string ToString()
-    {
-        return $"({X}, {Y}, {Width} x {Height})";
-    }
-}
-
-/// A bitmap font: every character is a cell of the same size. The two built-in fonts are the "fixed" fonts of X11,
-/// with ASCII, Latin-1 and a few typographic marks and arrows; other characters are drawn as `?`. `Zoom` draws every
-/// pixel of a glyph as a square of that many pixels.
-struct Font
-{
-    /// The width of a character cell in pixels (without the zoom).
-    int Width;
-    /// The height of a character cell in pixels (without the zoom).
-    int Height;
-    /// How far the baseline is below the top of a cell.
-    int Ascent;
-    /// Every font pixel becomes Zoom x Zoom pixels.
-    int Zoom;
-    int[] _Codes;    // the characters, sorted
-    uint16[] _Rows;  // Height rows per character, bit 15 = leftmost pixel
-    int _Fallback;   // the glyph for characters that the font does not have
-
-    /// 7 x 13 pixels: for a scale of 1 (96 dpi).
-    static Font Fixed7x13()
-    {
-        return _Make(_Font7x13Width, _Font7x13Height, _Font7x13Ascent, _Font7x13Codes, _Font7x13Bits);
-    }
-
-    /// 10 x 20 pixels: for a scale of about 1.5.
-    static Font Fixed10x20()
-    {
-        return _Make(_Font10x20Width, _Font10x20Height, _Font10x20Ascent, _Font10x20Codes, _Font10x20Bits);
-    }
-
-    /// The built-in font that suits a scale (1 = 96 dpi): 7x13, 10x20, and both zoomed for higher scales.
-    static Font ForScale(double scale)
-    {
-        if (scale < 1.375)
-            return Fixed7x13();
-        if (scale < 2.25)
-            return Fixed10x20();
-        if (scale < 3.0)
-            return Fixed7x13().Zoomed(2);
-        return Fixed10x20().Zoomed(2);
-    }
-
-    /// A font of which only the sizes are known: for a Ui that is drawn with commands ([Ui.BeginCommands]) by a
-    /// renderer with its own font (AmigaOS: the system font). It draws nothing itself.
-    static Font Metrics(int width, int height, int ascent)
-    {
-        return Font { Width = width, Height = height, Ascent = ascent, Zoom = 1, _Codes = new int[0], _Rows = new uint16[0], _Fallback = -1 };
-    }
-
-    static Font _Make(int width, int height, int ascent, ReadOnlySlice<int> codes, string bits)
-    {
-        int rowBytes = (width + 7) / 8;
-        var rows = new uint16[codes.Length * height];
-        int pos = 0;
-        for (var i = 0; i < rows.Length; i += 1)
-        {
-            int value = 0;
-            for (var b = 0; b < rowBytes * 2; b += 1)
-            {
-                value = value * 16 + Char.HexValue(bits[pos]);
-                pos += 1;
-            }
-            rows[i] = (uint16)(rowBytes == 1 ? value << 8 : value);
-        }
-        var font = Font { Width = width, Height = height, Ascent = ascent, Zoom = 1, _Codes = codes.ToArray(), _Rows = rows };
-        font._Fallback = font._Find('?');
-        return font;
-    }
-
-    /// The same font with every pixel drawn `zoom` x `zoom` times.
-    Font Zoomed(int zoom)
-    {
-        var font = Font { Width = Width, Height = Height, Ascent = Ascent, Zoom = Math.Max(1, zoom), _Codes = _Codes, _Rows = _Rows, _Fallback = _Fallback };
-        return font;
-    }
-
-    /// The width of one character on the screen.
-    int CharWidth() { return Width * Zoom; }
-
-    /// The height of a line on the screen.
-    int LineHeight() { return Height * Zoom; }
-
-    /// The width of a text on the screen (every character has the same width).
-    int Measure(StringSlice text)
-    {
-        return _CountChars(text) * Width * Zoom;
-    }
-
-    /// Draws text into a canvas with its top left corner at (x, y) and returns its width (see [Canvas.Text]).
-    int Draw(ref Canvas canvas, int x, int y, StringSlice text, Color color)
-    {
-        int cw = Width * Zoom;
-        int start = x;
-        int i = 0;
-        while (i < text.Length)
-        {
-            int length = 1;
-            int code = _DecodeChar(text, i, ref length);
-            i += length;
-            if (x + cw > canvas.Clip.X && x < canvas.Clip.X + canvas.Clip.Width && code != 0x20)
-                _DrawGlyph(ref canvas, _Glyph(code), x, y, color);
-            x += cw;
-        }
-        return x - start;
-    }
-
-    void _DrawGlyph(ref Canvas canvas, int glyph, int x, int y, Color color)
-    {
-        if (glyph < 0)
-            return;
-        uint32 argb = color.ToArgb();
-        bool opaque = color.A == 255;
-        var clip = canvas.Clip;
-        var pixels = canvas.Target.Pixels;
-        int stride = canvas.Target.Width;
-        int baseRow = glyph * Height;
-        for (var row = 0; row < Height; row += 1)
-        {
-            int bits = (int)_Rows[baseRow + row];
-            if (bits == 0)
-                continue;
-            for (var col = 0; col < Width; col += 1)
-            {
-                if ((bits & (0x8000 >> col)) == 0)
-                    continue;
-                for (var zy = 0; zy < Zoom; zy += 1)
-                {
-                    int py = y + row * Zoom + zy;
-                    for (var zx = 0; zx < Zoom; zx += 1)
-                    {
-                        int px = x + col * Zoom + zx;
-                        if (!clip.Contains(px, py))
-                            continue;
-                        if (opaque)
-                            pixels[py * stride + px] = argb;
-                        else
-                            canvas.Blend(px, py, color, 255);
-                    }
-                }
-            }
-        }
-    }
-
-    /// The index of a character's glyph, or -1.
-    int _Find(int code)
-    {
-        if (code >= 0x20 && code < 0x7F && _Codes.Length > 0x5E && _Codes[code - 0x20] == code)
-            return code - 0x20;
-        int low = 0;
-        int high = _Codes.Length - 1;
-        while (low <= high)
-        {
-            int middle = (low + high) / 2;
-            int c = _Codes[middle];
-            if (c == code)
-                return middle;
-            if (c < code)
-                low = middle + 1;
-            else
-                high = middle - 1;
-        }
-        return -1;
-    }
-
-    int _Glyph(int code)
-    {
-        int index = _Find(code);
-        return index >= 0 ? index : _Fallback;
-    }
-}
-
-/// The number of characters (code points) of UTF-8 text.
-int _CountChars(StringSlice text)
-{
-    int count = 0;
-    for (var i = 0; i < text.Length; i += 1)
-    {
-        if (((int)text[i] & 0xC0) != 0x80)
-            count += 1;
-    }
-    return count;
-}
-
-/// The code point that starts at byte `index` of UTF-8 text, and in `length` how many bytes it has. Broken sequences
-/// give 0xFFFD and a length of 1.
-int _DecodeChar(StringSlice text, int index, ref int length)
-{
-    int b = (int)text[index];
-    length = 1;
-    if (b < 0x80)
-        return b;
-    int count = b >= 0xF0 ? 4 : b >= 0xE0 ? 3 : b >= 0xC0 ? 2 : 0;
-    if (count == 0 || index + count > text.Length)
-        return 0xFFFD;
-    int code = b & (0x7F >> count);
-    for (var k = 1; k < count; k += 1)
-    {
-        int c = (int)text[index + k];
-        if ((c & 0xC0) != 0x80)
-            return 0xFFFD;
-        code = (code << 6) | (c & 0x3F);
-    }
-    length = count;
-    return code;
-}
 
 /// Draws into an [Image]: everything is clipped to `Clip`, colors with an alpha below 255 are blended with what is
 /// already there, and the edges of rounded rectangles, circles and lines are smooth. A canvas shares the pixels of its
@@ -623,13 +357,238 @@ struct Canvas
             }
         }
     }
+
+    /// Draws the part `source` of an image scaled to `target` (nearest neighbour), mirrored by `flip`: a sprite that
+    /// looks the other way. Blended by the alpha of its pixels.
+    void DrawImage(const ref Image image, Rect source, Rect target, Flip flip)
+    {
+        if (flip == Flip.None)
+        {
+            DrawImage(image, source, target);
+            return;
+        }
+        var src = source.Intersect(Rect.Create(0, 0, image.Width, image.Height));
+        if (src.IsEmpty() || target.IsEmpty() || !src.Equals(source))
+            return; // a mirrored part must lie inside the image
+        var area = target.Intersect(Clip);
+        bool flipX = ((int)flip & (int)Flip.Horizontal) != 0;
+        bool flipY = ((int)flip & (int)Flip.Vertical) != 0;
+        for (var py = area.Y; py < area.Bottom(); py += 1)
+        {
+            int v = (int)(((int64)(py - target.Y) * 2 + 1) * src.Height / ((int64)target.Height * 2));
+            int sy = flipY ? src.Bottom() - 1 - v : src.Y + v;
+            int srcRow = sy * image.Width;
+            int row = py * Target.Width;
+            for (var px = area.X; px < area.Right(); px += 1)
+            {
+                int u = (int)(((int64)(px - target.X) * 2 + 1) * src.Width / ((int64)target.Width * 2));
+                int sx = flipX ? src.Right() - 1 - u : src.X + u;
+                uint32 p = image.Pixels[srcRow + sx];
+                if ((p >> 24) == 255u)
+                    Target.Pixels[row + px] = p;
+                else if ((p >> 24) > 0u)
+                    Blend(px, py, Color.FromArgb(p), 255);
+            }
+        }
+    }
+
+    /// Draws the part `source` of an image unscaled at (x, y), mirrored by `flip`.
+    void DrawImage(const ref Image image, Rect source, int x, int y, Flip flip)
+    {
+        DrawImage(image, source, Rect.Create(x, y, source.Width, source.Height), flip);
+    }
+
+    // ---- pixel art: exact pixels, no smooth edges ----
+
+    /// Paints one pixel (blended by the alpha of the color).
+    void Plot(int x, int y, Color color)
+    {
+        Blend(x, y, color, 255);
+    }
+
+    /// Draws a line one pixel wide from (x0, y0) to (x1, y1), both ends included, without smooth edges (Bresenham):
+    /// for pixel art. [Canvas.Line] draws smooth lines of any width.
+    void PixelLine(int x0, int y0, int x1, int y1, Color color)
+    {
+        if (y0 == y1)
+        {
+            FillRect(Rect.Create(Math.Min(x0, x1), y0, Math.Abs(x1 - x0) + 1, 1), color);
+            return;
+        }
+        if (x0 == x1)
+        {
+            FillRect(Rect.Create(x0, Math.Min(y0, y1), 1, Math.Abs(y1 - y0) + 1), color);
+            return;
+        }
+        int dx = Math.Abs(x1 - x0);
+        int dy = -Math.Abs(y1 - y0);
+        int stepX = x0 < x1 ? 1 : -1;
+        int stepY = y0 < y1 ? 1 : -1;
+        int error = dx + dy;
+        int x = x0;
+        int y = y0;
+        while (true)
+        {
+            Blend(x, y, color, 255);
+            if (x == x1 && y == y1)
+                break;
+            int twice = 2 * error;
+            if (twice >= dy)
+            {
+                error += dy;
+                x += stepX;
+            }
+            if (twice <= dx)
+            {
+                error += dx;
+                y += stepY;
+            }
+        }
+    }
+
+    /// Draws the outline of a circle one pixel wide around the pixel (cx, cy), without smooth edges: for pixel art.
+    void PixelCircle(int cx, int cy, int radius, Color color)
+    {
+        if (radius < 0)
+            return;
+        int x = radius;
+        int y = 0;
+        int error = 1 - radius;
+        while (x >= y)
+        {
+            // each pixel once (a translucent color would show pixels painted twice)
+            _Plot4(cx, cy, x, y, color);
+            if (x != y)
+                _Plot4(cx, cy, y, x, color);
+            y += 1;
+            if (error < 0)
+            {
+                error += 2 * y + 1;
+            }
+            else
+            {
+                x -= 1;
+                error += 2 * (y - x) + 1;
+            }
+        }
+    }
+
+    /// Fills a circle around the pixel (cx, cy) without smooth edges: for pixel art. [Canvas.FillCircle] draws a smooth
+    /// one.
+    void FillPixelCircle(int cx, int cy, int radius, Color color)
+    {
+        if (radius < 0)
+            return;
+        int squared = radius * radius + radius; // a little more than r * r: rounder edges
+        for (var dy = -radius; dy <= radius; dy += 1)
+        {
+            int dx = (int)Math.Sqrt((double)(squared - dy * dy));
+            FillRect(Rect.Create(cx - dx, cy + dy, 2 * dx + 1, 1), color);
+        }
+    }
+
+    // the points (±x, ±y) around (cx, cy), each once
+    void _Plot4(int cx, int cy, int x, int y, Color color)
+    {
+        Blend(cx + x, cy + y, color, 255);
+        if (x != 0)
+            Blend(cx - x, cy + y, color, 255);
+        if (y != 0)
+        {
+            Blend(cx + x, cy - y, color, 255);
+            if (x != 0)
+                Blend(cx - x, cy - y, color, 255);
+        }
+    }
 }
 
-// ---- images for a screen of pens (the window of AmigaOS: stdlib/amiga/ui.cshift) ----
+/// How an image is mirrored when it is drawn ([Canvas.DrawImage] with a flip); the values combine with `|`.
+enum Flip : int32
+{
+    /// As it is.
+    None = 0,
+    /// Left and right swapped: a sprite that looks the other way.
+    Horizontal = 1,
+    /// Top and bottom swapped.
+    Vertical = 2,
+    /// Both: the same as a turn by 180 degrees.
+    Both = 3
+}
+
+/// An image cut into frames of the same size, from left to right and top to bottom: the tiles of a map, the frames of
+/// an animation.
+///
+/// ```
+/// var sheet = SpriteSheet.Create(try Image.Load("hero.png"), 16, 16);
+/// int frame = (int)(time * 8.0) % 4;                  // 8 frames a second
+/// sheet.Draw(ref canvas, frame, x, y, lookingLeft ? Flip.Horizontal : Flip.None);
+/// ```
+struct SpriteSheet
+{
+    /// The image with all frames.
+    Image Image;
+    /// The width of a frame.
+    int FrameWidth;
+    /// The height of a frame.
+    int FrameHeight;
+    /// Pixels between two frames and around them.
+    int Spacing;
+
+    /// A sheet of frames of `frameWidth` x `frameHeight` pixels without spacing.
+    static SpriteSheet Create(Image image, int frameWidth, int frameHeight)
+    {
+        return SpriteSheet { Image = image, FrameWidth = Math.Max(frameWidth, 1), FrameHeight = Math.Max(frameHeight, 1) };
+    }
+
+    /// The number of frames in a row.
+    int Columns()
+    {
+        return (Image.Width - Spacing) / (FrameWidth + Spacing);
+    }
+
+    /// The number of rows of frames.
+    int Rows()
+    {
+        return (Image.Height - Spacing) / (FrameHeight + Spacing);
+    }
+
+    /// The number of frames.
+    int Count()
+    {
+        return Columns() * Rows();
+    }
+
+    /// The rectangle of frame `index` (counted row by row) in [SpriteSheet.Image].
+    Rect Frame(int index)
+    {
+        int columns = Math.Max(Columns(), 1);
+        return Frame(index % columns, index / columns);
+    }
+
+    /// The rectangle of the frame in `column` and `row`.
+    Rect Frame(int column, int row)
+    {
+        return Rect.Create(Spacing + column * (FrameWidth + Spacing), Spacing + row * (FrameHeight + Spacing), FrameWidth, FrameHeight);
+    }
+
+    /// Draws frame `index` with its top left corner at (x, y).
+    void Draw(ref Canvas canvas, int index, int x, int y)
+    {
+        canvas.DrawImage(Image, Frame(index), x, y);
+    }
+
+    /// Draws frame `index` at (x, y), mirrored by `flip`.
+    void Draw(ref Canvas canvas, int index, int x, int y, Flip flip)
+    {
+        canvas.DrawImage(Image, Frame(index), x, y, flip);
+    }
+}
+
+// ---- images for a screen of pens (the window of AmigaOS: stdlib/amiga/window.cshift) ----
 
 // An image in the pens of a screen: one byte per pixel (the pen), and whether it is drawn (alpha >= 128; there is no
 // blending with pens). Made once per image and change (Image.Changes), then parts of it are drawn as often as needed.
-struct _UiChunky
+struct _GfxChunky
 {
     int Width;
     int Height;
@@ -641,10 +600,10 @@ struct _UiChunky
 }
 
 // The pens of an image: penOf gives the pen of a color (0xFFRRGGBB); runs of one color ask once.
-_UiChunky _UiChunkyOf(Image image, Func<uint32, int> penOf)
+_GfxChunky _GfxChunkyOf(Image image, Func<uint32, int> penOf)
 {
     int count = image.Width * image.Height;
-    var c = _UiChunky { Width = image.Width, Height = image.Height, Pens = new uint8[count], Opaque = new uint8[count],
+    var c = _GfxChunky { Width = image.Width, Height = image.Height, Pens = new uint8[count], Opaque = new uint8[count],
                         Pixels = image.Pixels, Changes = image.Changes };
     uint32 last = 0u;
     int lastPen = -1;
@@ -669,7 +628,7 @@ _UiChunky _UiChunkyOf(Image image, Func<uint32, int> penOf)
 }
 
 // True if the part of the image (in its bounds) has no transparent pixel: it can be written without the background.
-bool _UiChunkyOpaque(const ref _UiChunky c, Rect source)
+bool _GfxChunkyOpaque(const ref _GfxChunky c, Rect source)
 {
     if (!c.Transparent)
         return true;
@@ -688,24 +647,24 @@ bool _UiChunkyOpaque(const ref _UiChunky c, Rect source)
     return true;
 }
 
-// The columns of the image for the columns of a part (_UiChunkyPart), kept from call to call.
-int[] _UiColumns;
+// The columns of the image for the columns of a part (_GfxChunkyPart), kept from call to call.
+int[] _GfxColumns;
 
 // Draws the part `source` of the image scaled into `target` (nearest neighbour, the center of each target pixel), only
 // where it overlaps `area`: into `dest`, which holds `area` from its top left with `stride` bytes per row (at least
 // area.Width). Transparent pixels (and those outside of the image) leave `dest` as it is. It runs for every tile of a
 // frame on a 68020, so it works with pointers, and a row that repeats the one before (zoom) is copied.
-void _UiChunkyPart(const ref _UiChunky c, Rect source, Rect target, Rect area, uint8[] dest, int stride)
+void _GfxChunkyPart(const ref _GfxChunky c, Rect source, Rect target, Rect area, uint8[] dest, int stride)
 {
     var r = target.Intersect(area);
     if (r.Width <= 0 || r.Height <= 0 || source.Width <= 0 || source.Height <= 0)
         return;
-    bool opaque = _UiChunkyOpaque(c, source); // then every pixel of r is written, and all columns are in the image
-    if (_UiColumns.Length < r.Width)
-        _UiColumns = new int[Math.Max(r.Width, 256)];
+    bool opaque = _GfxChunkyOpaque(c, source); // then every pixel of r is written, and all columns are in the image
+    if (_GfxColumns.Length < r.Width)
+        _GfxColumns = new int[Math.Max(r.Width, 256)];
     unsafe
     {
-        int* columns = &_UiColumns[0];
+        int* columns = &_GfxColumns[0];
         for (var i = 0; i < r.Width; i += 1)
         {
             int sx = source.X + ((r.X + i - target.X) * 2 + 1) * source.Width / (target.Width * 2);

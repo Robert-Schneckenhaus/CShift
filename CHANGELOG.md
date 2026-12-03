@@ -6,6 +6,26 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### 2D graphics
+- **`System.Drawing`** ([graphics.md](docs/graphics.md)): the basic types `Color`, `Point`, `Size`, `Rect` and
+  `Vector2`, shared by System.Image, System.Graphics and System.Ui. `Color` has new members (`FromRgb(0xRRGGBBu)`,
+  `FromHsv`, `WithAlpha`, `Lerp`, `Scale`, `Over`, named colors such as `Red()` and `Orange()`), `Rect` has
+  `FromEdges`, `Center`, `Union`, `Offset`, `Shrink` and `Contains(rect)`.
+- **`System.Graphics`**: the window, the input and the drawing, for games as well as for System.Ui, which is now built on
+  it. New for games: `Window.SetFrameRate(fps)` and `Window.DeltaTime()` (a steady frame rate; in the browser the
+  page's frames set the pace), `Window.ShowScaled(image[, Scaling])` (a small picture shown with sharp pixels, whole
+  factors, fit or stretched), `Window.ToScreen`, `Input.IsDown(key)`, `JustPressed`, `JustReleased` and
+  `MousePosition()`, `Canvas.DrawImage` with `Flip`, pixel-exact `Plot`, `PixelLine`, `PixelCircle` and
+  `FillPixelCircle`, `SpriteSheet`, the font `Font.Tiny5x7()` and fonts of your own with `Font.Parse`.
+- **Breaking:** the types moved to the new namespaces, so programs add `using`s and rename two types:
+  `Color` (from System.Image) and `Rect` (from System.Ui) are in `using System.Drawing;`; `Window`, `Canvas`, `Font`,
+  `Key`, `KeyModifiers`, `Cursor` and `Clipboard` are in `using System.Graphics;` (System.Ui keeps `Ui`, `Theme`, the
+  widgets and `UiCommand`); `UiInput` is now `Input`, and `UiError` is `WindowError`. A program with a Ui typically needs
+  `using System.Drawing; using System.Graphics; using System.Ui;`; the compiler names the missing type.
+- `cshiftc new game2d` draws with System.Graphics instead of MiniFB: the project has no dependencies any more (no
+  `deps/minifb`, no X11 headers on Linux), and the question for the graphics library and `--graphics` are gone
+  ([cli.md](docs/cli.md#new-game2d)).
+
 ## [0.44] - 2026-12-03
 
 ### Language

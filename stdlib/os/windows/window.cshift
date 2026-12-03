@@ -1,0 +1,564 @@
+// The window part of the operating system layer on Windows (Win32 and GDI) for System.Graphics
+// (stdlib/graphics_window.cshift); see stdlib/os/posix/window.cshift for the same struct with X11. One window: its
+// state is in the global _GfxWin, which the window procedure (called by Windows during DispatchMessage) fills in. The
+// window is per-monitor DPI aware, so the frames are drawn in the screen's own pixels (Window.Scale) instead of being
+// stretched by Windows. A frame is copied to the window with SetDIBitsToDevice: the ARGB pixels of an Image are the
+// layout of a 32-bit DIB.
+
+namespace System.Graphics;
+
+using System;
+using System.Drawing;
+using System.Image;
+
+link "user32";
+link "gdi32";
+link "dwmapi";
+link "advapi32";
+link "winmm";
+
+extern "C" void* GetModuleHandleW(void* name);
+extern "C" uint16 RegisterClassExW(void* windowClass);
+extern "C" void* CreateWindowExW(uint32 exStyle, void* className, void* title, uint32 style, int x, int y, int width, int height,
+                                 void* parent, void* menu, void* instance, void* param);
+extern "C" nint DefWindowProcW(void* window, uint32 message, nuint wParam, nint lParam);
+extern "C" int PeekMessageW(void* message, void* window, uint32 first, uint32 last, uint32 remove);
+extern "C" int TranslateMessage(void* message);
+extern "C" nint DispatchMessageW(void* message);
+extern "C" uint32 MsgWaitForMultipleObjectsEx(uint32 count, void* handles, uint32 milliseconds, uint32 wakeMask, uint32 flags);
+extern "C" int ShowWindow(void* window, int command);
+extern "C" int DestroyWindow(void* window);
+extern "C" void* GetDC(void* window);
+extern "C" int ReleaseDC(void* window, void* dc);
+extern "C" void* BeginPaint(void* window, void* paint);
+extern "C" int EndPaint(void* window, void* paint);
+extern "C" int SetDIBitsToDevice(void* dc, int x, int y, uint32 width, uint32 height, int srcX, int srcY, uint32 startLine, uint32 lines,
+                                 void* bits, void* info, uint32 usage);
+extern "C" void* LoadCursorW(void* instance, nint name);
+extern "C" void* SetCursor(void* cursor);
+extern "C" void* SetCapture(void* window);
+extern "C" int ReleaseCapture();
+extern "C" int SetWindowTextW(void* window, void* text);
+extern "C" int DwmSetWindowAttribute(void* window, uint32 attribute, void* value, uint32 size);
+extern "C" int RegGetValueW(void* key, uint16* subKey, uint16* value, uint32 flags, uint32* type, void* data, uint32* size);
+extern "C" int SetWindowPos(void* window, void* after, int x, int y, int width, int height, uint32 flags);
+extern "C" int AdjustWindowRectExForDpi(int* rect, uint32 style, int menu, uint32 exStyle, uint32 dpi);
+extern "C" int SetProcessDpiAwarenessContext(nint context);
+extern "C" uint32 GetDpiForWindow(void* window);
+extern "C" int16 GetKeyState(int key);
+extern "C" uint32 timeBeginPeriod(uint32 milliseconds);
+extern "C" uint32 timeEndPeriod(uint32 milliseconds);
+extern "C" int OpenClipboard(void* window);
+extern "C" int CloseClipboard();
+extern "C" int EmptyClipboard();
+extern "C" void* GetClipboardData(uint32 format);
+extern "C" void* SetClipboardData(uint32 format, void* memory);
+extern "C" void* GlobalAlloc(uint32 flags, nuint bytes);
+extern "C" void* GlobalFree(void* memory);
+extern "C" void* GlobalLock(void* memory);
+extern "C" int GlobalUnlock(void* memory);
+extern "C" int WideCharToMultiByte(uint32 codePage, uint32 flags, uint16* wide, int wideLength, char* text, int length, void* defaultChar,
+                                   void* usedDefault);
+
+// The state of the window (zero until the first Open).
+struct _GfxWin32
+{
+    void* Hwnd;
+    bool Open;
+    bool Closed;          // the user asked to close it
+    bool Confirm;         // closing by the user only asks (Window.ConfirmClose)
+    bool CloseRequested;  // the user asked to close it (with Confirm)
+    int Width;
+    int Height;
+    uint32 Dpi;
+    int MouseX;
+    int MouseY;
+    bool MouseDown;
+    bool Pressed;
+    bool Released;
+    bool RightDown;
+    bool RightPressed;
+    bool RightReleased;
+    bool MiddleDown;
+    bool MiddlePressed;
+    bool MiddleReleased;
+    bool ButtonEvent;     // a button changed in this round of messages: stop, so that it gets a frame of its own
+    int WheelDelta;       // 1/120 notches
+    int WheelXDelta;
+    List<Key> Keys;
+    List<Key> Held;             // the keys that are down (WM_KEYDOWN adds, WM_KEYUP and WM_KILLFOCUS remove)
+    List<KeyModifiers> Mods;   // held at each of Keys
+    StringBuilder Text;
+    int HighSurrogate;
+    Image Last;           // the last frame, for WM_PAINT
+    void* CursorArrow;
+    void* CursorText;
+    void* CursorHand;
+    void* CursorCross;
+    void* CursorMove;
+    void* CursorResizeColumn;
+    void* CursorResizeRow;
+    void* Cursor;
+}
+
+_GfxWin32 _GfxWin;
+
+const uint32 _WmSize = 0x0005u;
+const uint32 _WmPaint = 0x000Fu;
+const uint32 _WmClose = 0x0010u;
+const uint32 _WmEraseBackground = 0x0014u;
+const uint32 _WmSetCursor = 0x0020u;
+const uint32 _WmKeyDown = 0x0100u;
+const uint32 _WmKeyUp = 0x0101u;
+const uint32 _WmSysKeyUp = 0x0105u;
+const uint32 _WmKillFocus = 0x0008u;
+const uint32 _WmChar = 0x0102u;
+const uint32 _WmSysKeyDown = 0x0104u;
+const uint32 _WmMouseMove = 0x0200u;
+const uint32 _WmLButtonDown = 0x0201u;
+const uint32 _WmLButtonUp = 0x0202u;
+const uint32 _WmRButtonDown = 0x0204u;
+const uint32 _WmRButtonUp = 0x0205u;
+const uint32 _WmMButtonDown = 0x0207u;
+const uint32 _WmMButtonUp = 0x0208u;
+const uint32 _WmMouseWheel = 0x020Au;
+const uint32 _WmMouseHWheel = 0x020Eu;
+const uint32 _WmDpiChanged = 0x02E0u;
+const uint32 _WsOverlappedWindow = 0x00CF0000u;
+
+// The window procedure: Windows calls it for the messages of the window.
+nint _GfxWndProc(void* hwnd, uint32 message, nuint wParam, nint lParam)
+{
+    uint64 w = (uint64)wParam; // the parts of the parameters, the same on 32 and 64 bits
+    int64 l = (int64)lParam;
+    unsafe
+    {
+        switch (message)
+        {
+        case _WmClose:
+            // the window stays: DestroyWindow comes from Close
+            if (_GfxWin.Confirm)
+            {
+                _GfxWin.CloseRequested = true;
+                _GfxWin.ButtonEvent = true; // a frame of its own
+            }
+            else
+                _GfxWin.Closed = true;
+            return 0;
+        case _WmSize:
+            _GfxWin.Width = (int)(l & 0xFFFF);
+            _GfxWin.Height = (int)((l >> 16) & 0xFFFF);
+            return 0;
+        case _WmEraseBackground:
+            return 1;
+        case _WmPaint:
+        {
+            var paint = new uint8[80]; // PAINTSTRUCT
+            void* dc = BeginPaint(hwnd, &paint[0]);
+            _GfxBlit(dc, _GfxWin.Last);
+            EndPaint(hwnd, &paint[0]);
+            return 0;
+        }
+        case _WmSetCursor:
+            if ((l & 0xFFFF) == 1 && _GfxWin.Cursor != null) // HTCLIENT
+            {
+                SetCursor(_GfxWin.Cursor);
+                return 1;
+            }
+            break;
+        case _WmMouseMove:
+            _GfxWin.MouseX = (int)(int16)(l & 0xFFFF);
+            _GfxWin.MouseY = (int)(int16)((l >> 16) & 0xFFFF);
+            return 0;
+        case _WmLButtonDown:
+        case _WmLButtonUp:
+        case _WmRButtonDown:
+        case _WmRButtonUp:
+        case _WmMButtonDown:
+        case _WmMButtonUp:
+        {
+            _GfxWin.MouseX = (int)(int16)(l & 0xFFFF);
+            _GfxWin.MouseY = (int)(int16)((l >> 16) & 0xFFFF);
+            bool down = message == _WmLButtonDown || message == _WmRButtonDown || message == _WmMButtonDown;
+            if (message == _WmLButtonDown || message == _WmLButtonUp)
+            {
+                _GfxWin.MouseDown = down;
+                if (down)
+                    _GfxWin.Pressed = true;
+                else
+                    _GfxWin.Released = true;
+            }
+            else if (message == _WmRButtonDown || message == _WmRButtonUp)
+            {
+                _GfxWin.RightDown = down;
+                if (down)
+                    _GfxWin.RightPressed = true;
+                else
+                    _GfxWin.RightReleased = true;
+            }
+            else
+            {
+                _GfxWin.MiddleDown = down;
+                if (down)
+                    _GfxWin.MiddlePressed = true;
+                else
+                    _GfxWin.MiddleReleased = true;
+            }
+            _GfxWin.ButtonEvent = true;
+            // the window keeps the mouse while a button is held (it may go up outside of it)
+            if (down)
+                SetCapture(hwnd);
+            else if (!_GfxWin.MouseDown && !_GfxWin.RightDown && !_GfxWin.MiddleDown)
+                ReleaseCapture();
+            return 0;
+        }
+        case _WmMouseWheel:
+            _GfxWin.WheelDelta += (int)(int16)((w >> 16) & 0xFFFFul);
+            return 0;
+        case _WmMouseHWheel:
+            _GfxWin.WheelXDelta += (int)(int16)((w >> 16) & 0xFFFFul);
+            return 0;
+        case _WmKeyDown:
+        case _WmSysKeyDown:
+        {
+            var key = _GfxKeyOfVk((int)(w & 0xFFul));
+            if (key != Key.None)
+            {
+                if (!_GfxWin.Held.Contains(key))
+                    _GfxWin.Held.Add(key);
+                _GfxWin.Keys.Add(key);
+                // the state of the modifier keys at this message
+                _GfxWin.Mods.Add(_GfxModifiers(GetKeyState(0x11) < 0, GetKeyState(0x10) < 0, GetKeyState(0x12) < 0));
+            }
+            if (message == _WmKeyDown)
+                return 0;
+            break; // Alt+F4 and the like
+        }
+        case _WmKeyUp:
+        case _WmSysKeyUp:
+            _GfxWin.Held.Remove(_GfxKeyOfVk((int)(w & 0xFFul)));
+            break;
+        case _WmKillFocus: // the keys that were held go up elsewhere
+            _GfxWin.Held.Clear();
+            break;
+        case _WmChar:
+            _GfxChar((int)(w & 0xFFFFul));
+            return 0;
+        case _WmDpiChanged:
+        {
+            _GfxWin.Dpi = (uint32)(w & 0xFFFFul);
+            int* r = (int*)lParam; // the suggested rectangle
+            SetWindowPos(hwnd, null, r[0], r[1], r[2] - r[0], r[3] - r[1], 0x0014u); // SWP_NOZORDER | SWP_NOACTIVATE
+            return 0;
+        }
+        default:
+            break;
+        }
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+}
+
+// A typed character (UTF-16 code unit, surrogate pairs are combined) as UTF-8 into the text of the frame.
+void _GfxChar(int unit)
+{
+    if (unit >= 0xD800 && unit < 0xDC00)
+    {
+        _GfxWin.HighSurrogate = unit;
+        return;
+    }
+    int code = unit;
+    if (unit >= 0xDC00 && unit < 0xE000)
+    {
+        if (_GfxWin.HighSurrogate == 0)
+            return;
+        code = 0x10000 + ((_GfxWin.HighSurrogate - 0xD800) << 10) + (unit - 0xDC00);
+        _GfxWin.HighSurrogate = 0;
+    }
+    if (code < 32 || code == 127)
+        return; // control characters come as keys
+    _GfxAppendUtf8(_GfxWin.Text, code);
+}
+
+// Copies an image to a device context (top-down, 32 bits per pixel).
+void _GfxBlit(void* dc, Image image)
+{
+    if (image.Width <= 0 || image.Height <= 0 || dc == null)
+        return;
+    unsafe
+    {
+        var info = new int32[10]; // BITMAPINFOHEADER
+        info[0] = 40;
+        info[1] = image.Width;
+        info[2] = -image.Height; // negative: the first row is the top one
+        info[3] = 1 | (32 << 16); // planes, bits per pixel
+        SetDIBitsToDevice(dc, 0, 0, (uint32)image.Width, (uint32)image.Height, 0, 0, 0u, (uint32)image.Height, &image.Pixels[0], &info[0], 0u);
+    }
+}
+
+// A string as a NUL-terminated UTF-16 string.
+uint16[] _GfxWide(string text)
+{
+    return _OsWide(text);
+}
+
+struct _WindowOs
+{
+    static bool Supported() { return true; }
+
+    // the window can wake the program for the blinking text cursor
+    static bool Blinks() { return true; }
+    // Update waits for the frames of Window.SetFrameRate itself (the browser has frames of its own)
+    static bool PacesFrames() { return false; }
+
+    // 0: open, 1: failed, 4: a window is already open
+    static int Open(string title, int width, int height)
+    {
+        if (_GfxWin.Open)
+            return 4;
+        unsafe
+        {
+            SetProcessDpiAwarenessContext(-4); // per monitor v2 (fails harmlessly if it was set before)
+            void* instance = GetModuleHandleW(null);
+            var className = _GfxWide("CShiftWindow");
+            Func<void*, uint32, nuint, nint, nint> proc = _GfxWndProc;
+            var wc = new int64[10]; // WNDCLASSEXW
+            wc[0] = 80 | (3L << 32); // cbSize, CS_HREDRAW | CS_VREDRAW
+            wc[1] = (int64)(nint)(void*)proc;
+            wc[3] = (int64)(nint)instance;
+            wc[8] = (int64)(nint)(void*)&className[0];
+            RegisterClassExW(&wc[0]); // fails the second time: the class exists already
+            var wideTitle = _GfxWide(title);
+            void* hwnd = CreateWindowExW(0u, &className[0], &wideTitle[0], _WsOverlappedWindow, (int)0x80000000u, (int)0x80000000u, width, height,
+                                         null, null, instance, null);
+            if (hwnd == null)
+                return 1;
+            _GfxWin = _GfxWin32 { Hwnd = hwnd, Open = true, Keys = List<Key>.Create(), Held = List<Key>.Create(), Mods = List<KeyModifiers>.Create(), Text = StringBuilder.Create(),
+                                Last = Image.Create(0, 0),
+                                MouseX = -1, MouseY = -1 };
+            _GfxWin.CursorArrow = LoadCursorW(null, 32512);
+            _GfxWin.CursorText = LoadCursorW(null, 32513);
+            _GfxWin.CursorHand = LoadCursorW(null, 32649);
+            _GfxWin.CursorCross = LoadCursorW(null, 32515); // IDC_CROSS
+            _GfxWin.CursorMove = LoadCursorW(null, 32646);  // IDC_SIZEALL
+            _GfxWin.CursorResizeColumn = LoadCursorW(null, 32644); // IDC_SIZEWE
+            _GfxWin.CursorResizeRow = LoadCursorW(null, 32645);    // IDC_SIZENS
+            _GfxWin.Cursor = _GfxWin.CursorArrow;
+            // the size for the screen's scale
+            _GfxWin.Dpi = GetDpiForWindow(hwnd);
+            if (_GfxWin.Dpi == 0u)
+                _GfxWin.Dpi = 96u;
+            var rect = new int[4];
+            rect[2] = (int)Math.Round((double)width * (double)_GfxWin.Dpi / 96.0);
+            rect[3] = (int)Math.Round((double)height * (double)_GfxWin.Dpi / 96.0);
+            AdjustWindowRectExForDpi(&rect[0], _WsOverlappedWindow, 0, 0u, _GfxWin.Dpi);
+            SetWindowPos(hwnd, null, 0, 0, rect[2] - rect[0], rect[3] - rect[1], 0x0016u); // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+            ShowWindow(hwnd, 1);
+            timeBeginPeriod(1u); // Sleep to the millisecond, for Window.SetFrameRate
+            return 0;
+        }
+    }
+
+    static bool Pump(int waitMs)
+    {
+        if (!_GfxWin.Open)
+            return false;
+        unsafe
+        {
+            if (waitMs != 0 && !_GfxWin.Closed)
+            {
+                uint32 ms = waitMs < 0 ? 0xFFFFFFFFu : (uint32)waitMs;
+                MsgWaitForMultipleObjectsEx(0u, null, ms, 0x04FFu, 0x0004u); // QS_ALLINPUT, MWMO_INPUTAVAILABLE
+            }
+            var msg = new int64[6]; // MSG
+            _GfxWin.ButtonEvent = false;
+            while (!_GfxWin.ButtonEvent && PeekMessageW(&msg[0], null, 0u, 0u, 1u) != 0) // PM_REMOVE
+            {
+                TranslateMessage(&msg[0]);
+                DispatchMessageW(&msg[0]);
+            }
+        }
+        return !_GfxWin.Closed;
+    }
+
+    static Input TakeInput()
+    {
+        var input = Input.Create();
+        if (!_GfxWin.Open)
+            return input;
+        input.MouseX = _GfxWin.MouseX;
+        input.MouseY = _GfxWin.MouseY;
+        input.MouseDown = _GfxWin.MouseDown;
+        input.MousePressed = _GfxWin.Pressed;
+        input.MouseReleased = _GfxWin.Released;
+        input.RightDown = _GfxWin.RightDown;
+        input.RightPressed = _GfxWin.RightPressed;
+        input.RightReleased = _GfxWin.RightReleased;
+        input.MiddleDown = _GfxWin.MiddleDown;
+        input.MiddlePressed = _GfxWin.MiddlePressed;
+        input.MiddleReleased = _GfxWin.MiddleReleased;
+        input.Wheel = _GfxWin.WheelDelta / 120;
+        _GfxWin.WheelDelta -= input.Wheel * 120;
+        input.WheelX = _GfxWin.WheelXDelta / 120;
+        _GfxWin.WheelXDelta -= input.WheelX * 120;
+        input.Modifiers = List<KeyModifiers>.Create();
+        input.Held.AddRange(_GfxWin.Held.ToArray());
+        for (var i = 0; i < _GfxWin.Keys.Count(); i += 1)
+            input.AddKey(_GfxWin.Keys.Get(i), _GfxWin.Mods.Get(i));
+        input.Text = _GfxWin.Text.ToString();
+        input.Ctrl = GetKeyState(0x11) < 0;
+        input.Shift = GetKeyState(0x10) < 0;
+        input.Alt = GetKeyState(0x12) < 0;
+        input.CloseRequested = _GfxWin.CloseRequested;
+        _GfxWin.CloseRequested = false;
+        _GfxWin.Pressed = false;
+        _GfxWin.Released = false;
+        _GfxWin.RightPressed = false;
+        _GfxWin.RightReleased = false;
+        _GfxWin.MiddlePressed = false;
+        _GfxWin.MiddleReleased = false;
+        _GfxWin.Keys.Clear();
+        _GfxWin.Mods.Clear();
+        _GfxWin.Text.Clear();
+        return input;
+    }
+
+    static int Width() { return _GfxWin.Width; }
+    static int Height() { return _GfxWin.Height; }
+    static double Scale() { return _GfxWin.Dpi > 0u ? (double)_GfxWin.Dpi / 96.0 : 1.0; }
+
+    static void Present(Image image)
+    {
+        if (!_GfxWin.Open)
+            return;
+        _GfxWin.Last = image;
+        unsafe
+        {
+            void* dc = GetDC(_GfxWin.Hwnd);
+            _GfxBlit(dc, image);
+            ReleaseDC(_GfxWin.Hwnd, dc);
+        }
+    }
+
+    static void SetPointer(Cursor cursor)
+    {
+        void* wanted = cursor == Cursor.Text ? _GfxWin.CursorText : cursor == Cursor.Hand ? _GfxWin.CursorHand :
+                       cursor == Cursor.Crosshair ? _GfxWin.CursorCross : cursor == Cursor.Move ? _GfxWin.CursorMove :
+                       cursor == Cursor.ResizeColumn ? _GfxWin.CursorResizeColumn : cursor == Cursor.ResizeRow ? _GfxWin.CursorResizeRow : _GfxWin.CursorArrow;
+        if (wanted != _GfxWin.Cursor)
+        {
+            _GfxWin.Cursor = wanted;
+            unsafe
+            {
+                SetCursor(wanted);
+            }
+        }
+    }
+
+    // the frame of the window (title bar, borders) in the dark colors of Windows 10 (20H1) and 11
+    static void DarkFrame(bool dark)
+    {
+        if (!_GfxWin.Open)
+            return;
+        unsafe
+        {
+            int value = dark ? 1 : 0;
+            // DWMWA_USE_IMMERSIVE_DARK_MODE: 20 since Windows 10 20H1, 19 before that
+            if (DwmSetWindowAttribute(_GfxWin.Hwnd, 20u, &value, 4u) != 0)
+                DwmSetWindowAttribute(_GfxWin.Hwnd, 19u, &value, 4u);
+            // the frame is drawn again: SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
+            SetWindowPos(_GfxWin.Hwnd, null, 0, 0, 0, 0, 0x0037u);
+        }
+    }
+
+    // 1 if the user chose dark apps in the settings of Windows (AppsUseLightTheme = 0), 0 for light, -1 unknown
+    static int SystemTheme()
+    {
+        unsafe
+        {
+            var key = _GfxWide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+            var name = _GfxWide("AppsUseLightTheme");
+            uint32 light = 1u;
+            uint32 size = 4u;
+            // HKEY_CURRENT_USER, RRF_RT_REG_DWORD
+            if (RegGetValueW((void*)(nuint)0x80000001u, &key[0], &name[0], 0x10u, null, &light, &size) != 0)
+                return -1;
+            return light == 0u ? 1 : 0;
+        }
+    }
+
+    static void SetTitle(string title)
+    {
+        if (!_GfxWin.Open)
+            return;
+        var wide = _GfxWide(title);
+        unsafe
+        {
+            SetWindowTextW(_GfxWin.Hwnd, &wide[0]);
+        }
+    }
+
+    static void ConfirmClose(bool confirm) { _GfxWin.Confirm = confirm; }
+
+    static void Close()
+    {
+        if (!_GfxWin.Open)
+            return;
+        unsafe
+        {
+            DestroyWindow(_GfxWin.Hwnd);
+            timeEndPeriod(1u);
+        }
+        _GfxWin = _GfxWin32 { };
+    }
+
+    static string GetClipboard()
+    {
+        unsafe
+        {
+            if (OpenClipboard(_GfxWin.Hwnd) == 0)
+                return "";
+            string text = "";
+            void* data = GetClipboardData(13u); // CF_UNICODETEXT
+            if (data != null)
+            {
+                uint16* wide = (uint16*)GlobalLock(data);
+                if (wide != null)
+                {
+                    int length = WideCharToMultiByte(65001u, 0u, wide, -1, null, 0, null, null);
+                    if (length > 0)
+                    {
+                        char* buffer = (char*)Memory.Allocate(length);
+                        WideCharToMultiByte(65001u, 0u, wide, -1, buffer, length, null, null);
+                        text = string.FromCStr(buffer);
+                        Memory.Free(buffer);
+                    }
+                    GlobalUnlock(data);
+                }
+            }
+            CloseClipboard();
+            return text;
+        }
+    }
+
+    static void SetClipboard(string text)
+    {
+        var wide = _GfxWide(text);
+        unsafe
+        {
+            if (OpenClipboard(_GfxWin.Hwnd) == 0)
+                return;
+            EmptyClipboard();
+            void* memory = GlobalAlloc(0x0002u, (nuint)(wide.Length * 2)); // GMEM_MOVEABLE
+            if (memory != null)
+            {
+                uint16* target = (uint16*)GlobalLock(memory);
+                for (var i = 0; i < wide.Length; i += 1)
+                    target[i] = wide[i];
+                GlobalUnlock(memory);
+                if (SetClipboardData(13u, memory) == null)
+                    GlobalFree(memory);
+            }
+            CloseClipboard();
+        }
+    }
+}

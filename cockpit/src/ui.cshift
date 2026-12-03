@@ -4,6 +4,8 @@
 
 using System;
 using System.Audio;
+using System.Drawing;
+using System.Graphics;
 using System.Image;
 using System.Ui;
 
@@ -957,7 +959,7 @@ int RenderToFile(string path, string view, string question)
     Image image = Image.Create(1, 1);
     for (var frame = 0; frame < 4; frame += 1)
     {
-        ui.Begin(UiInput.Create(), 1240, 780, 1.0);
+        ui.Begin(Input.Create(), 1240, 780, 1.0);
         s.Height = 780;
         DrawWindow(ui, ref app, ref s);
         image = ui.End();
@@ -979,7 +981,7 @@ test "Ctrl+D switches the theme, and the setting is kept"
     var ui = Ui.Create();
     TendTheme(ui, ref app, ref s);
     Assert.False(s.AppliedDark);
-    var input = UiInput.Create();
+    var input = Input.Create();
     input.AddKey(Key.D, KeyModifiers.Ctrl);
     ui.Begin(input, 1240, 780, 1.0);
     s.Height = 780;

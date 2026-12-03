@@ -1,0 +1,860 @@
+namespace System.Graphics;
+
+using System;
+using System.Drawing;
+using System.Image;
+
+//! Windows, the keyboard and the mouse: [Window] shows the frames of a program (images, or the frames of a
+//! `System.Ui.Ui`) and collects the [Input] of a frame. Windows has it with Win32 (stdlib/os/windows/window.cshift),
+//! Linux with X11 (stdlib/os/posix/window.cshift, libX11 is loaded when the first window opens, so programs without
+//! windows do not need it), the browser with a <canvas> (stdlib/os/wasi/window.cshift and web/cshift.js, --backend
+//! wasm), AmigaOS with Intuition and graphics.library (stdlib/amiga/window.cshift).
+//!
+//! A game draws its screen into an [Image] with a [Canvas] and shows it scaled up:
+//!
+//! ```
+//! using System.Drawing;
+//! using System.Graphics;
+//! using System.Image;
+//!
+//! var window = try Window.Open("Game", 320 * 3, 180 * 3);
+//! window.SetFrameRate(60);
+//! var screen = Image.Create(320, 180);
+//! var canvas = Canvas.Create(screen);
+//! var x = 0.0;
+//! while (window.Update())
+//! {
+//!     var input = window.Input();
+//!     if (input.IsDown(Key.Right))
+//!         x += 60.0 * window.DeltaTime();
+//!     canvas.Clear(Color.Black());
+//!     canvas.FillRect(Rect.Create((int)x, 80, 16, 16), Color.Orange());
+//!     window.ShowScaled(screen);
+//! }
+//! ```
+
+/// The errors of opening a window.
+error WindowError
+{
+    /// The target has no windows: macOS for now, WebAssembly outside of a browser, AmigaOS before 3.0.
+    NotSupported = 1,
+    /// There is no screen to show a window on (Linux: no X server, or libX11 is missing).
+    NoDisplay = 2,
+    /// The system refused to create the window.
+    CannotCreate = 3
+}
+
+/// How [Window.ShowScaled] fits a picture into the window. The picture keeps its pixels sharp (every pixel becomes a
+/// block of pixels); the rest of the window is black.
+enum Scaling : int32
+{
+    /// The largest whole factor that fits (2x, 3x, ...): all pixels the same size. Smaller than the picture: as Fit.
+    Integer = 0,
+    /// As large as fits, keeping the proportions.
+    Fit = 1,
+    /// The whole window, proportions or not.
+    Stretch = 2
+}
+
+/// What a window can show as a frame besides an image: a `System.Ui.Ui` shows its frame with
+/// `window.Show(ui)` this way.
+interface IWindowFrame
+{
+    /// Shows the frame in `window` (ends it, shows its pixels, sets the pointer and how long the next update waits).
+    void ShowIn(ref Window window);
+}
+
+/// A window that shows frames: images of a program (a game) or the frames of a `System.Ui.Ui`. One window at a time.
+///
+/// ```
+/// var window = try Window.Open("Demo", 400, 300);
+/// var ui = Ui.Create();
+/// while (window.Update())        // waits for input; false once the window was closed
+/// {
+///     ui.Begin(window);
+///     ui.Label("Hello");
+///     window.Show(ui);
+/// }
+/// ```
+struct Window : IDisposable
+{
+    int _Wait;             // what Update waits for: -1 input, 0 nothing, n milliseconds at most
+    int64 _FrameTicks;     // the time of a frame (SetFrameRate), 0: as fast as possible
+    int64 _NextFrame;      // when the next frame is due
+    int64 _LastUpdate;     // when Update returned last
+    double _Delta;         // the seconds between the last two updates
+    Image _Scaled;         // the picture of ShowScaled at the size of the window
+    Rect _Placed;          // where ShowScaled put the picture, in pixels of the window
+    int _ScreenWidth;      // the size of that picture
+    int _ScreenHeight;
+
+    /// Opens a window whose inside is `width` x `height` pixels at scale 1 (on a screen with a higher scale it is
+    /// larger by that factor).
+    static WindowError<Window> Open(string title, int width, int height)
+    {
+        if (!_WindowOs.Supported())
+            return error("this target has no windows", WindowError.NotSupported);
+        int code = _WindowOs.Open(title, Math.Max(1, width), Math.Max(1, height));
+        switch (code)
+        {
+        case 0:
+            return Window { _Wait = 0, _Scaled = Image.Create(0, 0), _LastUpdate = _Os.MonotonicTicks() };
+        case 2:
+            return error("cannot open a window: no display (is an X server running, and libX11 installed?)", WindowError.NoDisplay);
+        case 4:
+            return error("only one window can be open at a time", WindowError.CannotCreate);
+        case 5:
+            return error("windows need AmigaOS 3.0 or later", WindowError.NotSupported);
+        default:
+            return error("the system refused to create the window", WindowError.CannotCreate);
+        }
+    }
+
+    /// Handles the events of the window and waits first: for input, as long as the last frame asked for (see
+    /// [Window.WaitAtMost]; a `System.Ui.Ui` asks for it), or after [Window.Show] of an image until the next frame
+    /// of [Window.SetFrameRate] is due (without a frame rate it does not wait). False once the window was closed: by
+    /// the user (unless [Window.ConfirmClose] is on) or by [Window.Close].
+    bool Update()
+    {
+        if (_Wait == 0 && _FrameTicks > 0 && !_WindowOs.PacesFrames())
+        {
+            int64 now = _Os.MonotonicTicks();
+            if (_NextFrame > now)
+                _Os.Wait((int)((_NextFrame - now) / 10000L));
+            now = _Os.MonotonicTicks();
+            // a frame that came late (the window was dragged) starts the count again
+            _NextFrame = _NextFrame + _FrameTicks < now ? now + _FrameTicks : _NextFrame + _FrameTicks;
+        }
+        bool open = _WindowOs.Pump(_Wait);
+        _Wait = -1;
+        int64 ticks = _Os.MonotonicTicks();
+        _Delta = Math.Min((double)(ticks - _LastUpdate) / 10000000.0, 0.1);
+        _LastUpdate = ticks;
+        return open;
+    }
+
+    /// The input since the last frame.
+    Input Input()
+    {
+        var input = _WindowOs.TakeInput();
+        input.Time = (double)_Os.MonotonicTicks() / 10000000.0;
+        // Ctrl, Shift and Alt also when they were held with a key of the frame that ended before it (a quick Ctrl+S)
+        input = _GfxStickModifiers(input);
+        // a window that draws slowly: no frames for the blinking of the text cursor
+        input.Steady = !_WindowOs.Blinks();
+        // the keys held at the frame before, for JustPressed and JustReleased
+        input.HeldBefore = _gfxHeldBefore;
+        _gfxHeldBefore = List<Key>.Create();
+        if (input.Held.IsCreated())
+            _gfxHeldBefore.AddRange(input.Held.ToArray());
+        return input;
+    }
+
+    /// The width of the inside of the window in pixels.
+    int Width() { return _WindowOs.Width(); }
+
+    /// The height of the inside of the window in pixels.
+    int Height() { return _WindowOs.Height(); }
+
+    /// The scale of the screen the window is on: 1 at 96 dpi, 1.5 at 144 dpi, ...
+    double Scale() { return _WindowOs.Scale(); }
+
+    /// The seconds between the last two [Window.Update]s, at most a tenth of a second (so that a game does not jump
+    /// after the window was dragged): how far things move in this frame.
+    double DeltaTime() { return _Delta; }
+
+    /// Limits a loop of [Window.Update] and [Window.Show] of images to `framesPerSecond` (0: as fast as the program
+    /// can). In the browser the page's frames set the pace anyway.
+    void SetFrameRate(int framesPerSecond)
+    {
+        _FrameTicks = framesPerSecond > 0 ? 10000000L / (int64)framesPerSecond : 0L;
+        _NextFrame = _Os.MonotonicTicks() + _FrameTicks;
+    }
+
+    /// Shows a frame that is not an image: `window.Show(ui)` ends the frame of a `System.Ui.Ui` and shows it.
+    void Show(const ref IWindowFrame frame)
+    {
+        frame.ShowIn(ref this);
+    }
+
+    /// Shows an image (drawn from the top left corner, one pixel of the image on one of the window); the next
+    /// [Window.Update] does not wait for input, so a loop of Update and Show draws frames continuously (an animation,
+    /// a game; see [Window.SetFrameRate]).
+    void Show(Image image)
+    {
+        _WindowOs.Present(image);
+        _Wait = 0;
+        _Placed = Rect.Create(0, 0, image.Width, image.Height);
+        _ScreenWidth = image.Width;
+        _ScreenHeight = image.Height;
+    }
+
+    /// Shows an image scaled to the window with sharp pixels, the largest whole factor that fits (a game's screen of
+    /// 320 x 180 pixels in a window of any size). Its pixels count as opaque. [Window.ToScreen] gives the position of
+    /// the mouse in pixels of the image.
+    void ShowScaled(Image screen)
+    {
+        ShowScaled(screen, Scaling.Integer);
+    }
+
+    /// Shows an image scaled to the window as `scaling` says (see [Scaling]).
+    void ShowScaled(Image screen, Scaling scaling)
+    {
+        int width = Width();
+        int height = Height();
+        if (width <= 0 || height <= 0 || screen.Width <= 0 || screen.Height <= 0)
+            return;
+        if (_Scaled.Width != width || _Scaled.Height != height)
+            _Scaled = Image.Create(width, height);
+        var placed = _GfxPlace(screen.Width, screen.Height, width, height, scaling);
+        _GfxScaleInto(screen, ref _Scaled, placed);
+        _WindowOs.Present(_Scaled);
+        _Wait = 0;
+        _Placed = placed;
+        _ScreenWidth = screen.Width;
+        _ScreenHeight = screen.Height;
+    }
+
+    /// A position in pixels of the window (the mouse of [Input]) in pixels of the image that [Window.ShowScaled]
+    /// showed last; it may lie outside of the image (on the black border).
+    Point ToScreen(int x, int y)
+    {
+        if (_Placed.Width <= 0 || _Placed.Height <= 0)
+            return Point.Create(x, y);
+        return Point.Create(_GfxFloorDiv((x - _Placed.X) * _ScreenWidth, _Placed.Width),
+                            _GfxFloorDiv((y - _Placed.Y) * _ScreenHeight, _Placed.Height));
+    }
+
+    /// The position of the mouse in pixels of the image that [Window.ShowScaled] showed last.
+    Point ToScreen(const ref Input input)
+    {
+        return ToScreen(input.MouseX, input.MouseY);
+    }
+
+    /// How long the next [Window.Update] waits for input: -1 until there is input, 0 not at all, else at most that
+    /// many milliseconds. (A `System.Ui.Ui` sets it for its frames.)
+    void WaitAtMost(int milliseconds)
+    {
+        _Wait = milliseconds;
+    }
+
+    /// The shape of the mouse pointer over the window.
+    void SetCursor(Cursor cursor) { _WindowOs.SetPointer(cursor); }
+
+    /// Changes the text in the title bar.
+    void SetTitle(string title) { _WindowOs.SetTitle(title); }
+
+    /// Draws the frame of the window (the title bar and the borders) in dark colors, to go with a dark theme, or in
+    /// the light ones again. Windows 10 (20H1) and 11; elsewhere the window manager or the browser draws the frame, and
+    /// it does nothing.
+    void SetDarkFrame(bool dark) { _WindowOs.DarkFrame(dark); }
+
+    /// Whether the user chose dark colors for apps in the settings of the system: true or false on Windows (the
+    /// setting "Choose your app mode"), null where it is not known (Linux, the browser, AmigaOS). It can change
+    /// while the program runs; asking costs a look into the registry.
+    ///
+    /// ```
+    /// bool dark = Window.SystemPrefersDark() ?? false;
+    /// ui.SetTheme(dark ? Theme.Dark() : Theme.Light());
+    /// window.SetDarkFrame(dark);
+    /// ```
+    static Optional<bool> SystemPrefersDark()
+    {
+        int theme = _WindowOs.SystemTheme();
+        if (theme < 0)
+            return null;
+        return theme == 1;
+    }
+
+    /// When `confirm` is true, the user closing the window (its close button, Alt+F4, the close gadget) does not close
+    /// it: the next frame's input has [Input.CloseRequested], and [Window.Update] stays true. The program can then
+    /// ask ("Save the changes?") and close the window with [Window.Close], or do nothing to keep it open. False (the
+    /// default): closing it ends [Window.Update] at once. In the browser the page cannot be closed by the program, so
+    /// there it has no effect.
+    ///
+    /// ```
+    /// window.ConfirmClose(true);
+    /// while (window.Update())
+    /// {
+    ///     ui.Begin(window);
+    ///     if (ui.Input().CloseRequested)
+    ///         asking = true;
+    ///     if (asking)
+    ///     {
+    ///         using (ui.Modal("quit", "Quit without saving?"))
+    ///         {
+    ///             if (ui.Button("Quit"))
+    ///                 window.Close();
+    ///             if (ui.Button("Cancel"))
+    ///                 asking = false;
+    ///         }
+    ///     }
+    ///     window.Show(ui);
+    /// }
+    /// ```
+    void ConfirmClose(bool confirm) { _WindowOs.ConfirmClose(confirm); }
+
+    /// Closes the window: the next [Window.Update] returns false. The same as [Window.Dispose].
+    void Close() { _WindowOs.Close(); }
+
+    /// Closes the window.
+    void Dispose() { _WindowOs.Close(); }
+}
+
+// the keys held at the last Window.Input (Input.HeldBefore of the next one)
+List<Key> _gfxHeldBefore = List<Key>.Create();
+
+// Where a picture of width x height goes in a window of windowWidth x windowHeight, centered.
+Rect _GfxPlace(int width, int height, int windowWidth, int windowHeight, Scaling scaling)
+{
+    if (scaling == Scaling.Stretch)
+        return Rect.Create(0, 0, windowWidth, windowHeight);
+    int w = 0;
+    int h = 0;
+    int factor = Math.Min(windowWidth / width, windowHeight / height);
+    if (scaling == Scaling.Integer && factor >= 1)
+    {
+        w = width * factor;
+        h = height * factor;
+    }
+    else if ((int64)windowWidth * height <= (int64)windowHeight * width)
+    {
+        // the width decides
+        w = windowWidth;
+        h = (int)((int64)height * windowWidth / width);
+    }
+    else
+    {
+        w = (int)((int64)width * windowHeight / height);
+        h = windowHeight;
+    }
+    w = Math.Max(w, 1);
+    h = Math.Max(h, 1);
+    return Rect.Create((windowWidth - w) / 2, (windowHeight - h) / 2, w, h);
+}
+
+// Copies `screen` into `placed` of `target` (nearest pixel, opaque) and makes the rest of `target` black.
+void _GfxScaleInto(const ref Image screen, ref Image target, Rect placed)
+{
+    var to = target.Pixels;
+    var from = screen.Pixels;
+    int width = target.Width;
+    int height = target.Height;
+    var area = placed.Intersect(Rect.Create(0, 0, width, height));
+    // the border
+    for (var y = 0; y < height; y += 1)
+    {
+        int row = y * width;
+        if (y < area.Y || y >= area.Bottom())
+        {
+            for (var x = 0; x < width; x += 1)
+                to[row + x] = 0xFF000000u;
+            continue;
+        }
+        for (var x = 0; x < area.X; x += 1)
+            to[row + x] = 0xFF000000u;
+        for (var x = area.Right(); x < width; x += 1)
+            to[row + x] = 0xFF000000u;
+    }
+    if (area.IsEmpty())
+        return;
+    // the source column of each target column, in 16.16 fixed point from the centers of the pixels
+    int64 stepX = ((int64)screen.Width << 16) / (int64)placed.Width;
+    int64 stepY = ((int64)screen.Height << 16) / (int64)placed.Height;
+    int lastSy = -1;
+    for (var y = area.Y; y < area.Bottom(); y += 1)
+    {
+        int sy = (int)(((int64)(y - placed.Y) * stepY + stepY / 2L) >> 16);
+        int row = y * width;
+        if (sy == lastSy)
+        {
+            // the same row of the picture as the one above
+            int above = row - width;
+            for (var x = area.X; x < area.Right(); x += 1)
+                to[row + x] = to[above + x];
+            continue;
+        }
+        lastSy = sy;
+        int source = sy * screen.Width;
+        int64 fx = (int64)(area.X - placed.X) * stepX + stepX / 2L;
+        for (var x = area.X; x < area.Right(); x += 1)
+        {
+            to[row + x] = from[source + (int)(fx >> 16)] | 0xFF000000u;
+            fx += stepX;
+        }
+    }
+}
+
+// a / b rounded down (also for negative a)
+int _GfxFloorDiv(int a, int b)
+{
+    int q = a / b;
+    if ((a % b != 0) && ((a < 0) != (b < 0)))
+        q -= 1;
+    return q;
+}
+
+/// The text of the system's clipboard (`Ui.TextBox` uses it for Ctrl+C, Ctrl+X and Ctrl+V). Where there are no
+/// windows, it is kept inside the program.
+struct Clipboard
+{
+    /// The text on the clipboard ("" if there is none).
+    static string GetText() { return _WindowOs.GetClipboard(); }
+
+    /// Puts a text on the clipboard.
+    static void SetText(string text) { _WindowOs.SetClipboard(text); }
+}
+
+// The Key of a virtual key code of Windows (the browser's KeyboardEvent.keyCode has the same values), or Key.None.
+Key _GfxKeyOfVk(int vk)
+{
+    if (vk >= 0x41 && vk <= 0x5A)
+        return (Key)((int)Key.A + vk - 0x41);
+    if (vk >= 0x30 && vk <= 0x39)
+        return (Key)((int)Key.D0 + vk - 0x30);
+    if (vk >= 0x70 && vk <= 0x7B)
+        return (Key)((int)Key.F1 + vk - 0x70);
+    switch (vk)
+    {
+    case 0x0D: return Key.Enter;
+    case 0x1B: return Key.Escape;
+    case 0x08: return Key.Backspace;
+    case 0x2E: return Key.Delete;
+    case 0x09: return Key.Tab;
+    case 0x20: return Key.Space;
+    case 0x2D: return Key.Insert;
+    case 0x25: return Key.Left;
+    case 0x26: return Key.Up;
+    case 0x27: return Key.Right;
+    case 0x28: return Key.Down;
+    case 0x24: return Key.Home;
+    case 0x23: return Key.End;
+    case 0x21: return Key.PageUp;
+    case 0x22: return Key.PageDown;
+    case 0xBB: return Key.Plus;   // VK_OEM_PLUS: the key of + (=+ on a US keyboard)
+    case 0x6B: return Key.Plus;   // VK_ADD: the number pad
+    case 0x3D: return Key.Plus;   // the browser (Firefox): =
+    case 0xAB: return Key.Plus;   // the browser (Firefox): +
+    case 0xBD: return Key.Minus;  // VK_OEM_MINUS
+    case 0x6D: return Key.Minus;  // VK_SUBTRACT
+    case 0xAD: return Key.Minus;  // the browser (Firefox): -
+    case 0xBC: return Key.Comma;  // VK_OEM_COMMA
+    case 0xBE: return Key.Period; // VK_OEM_PERIOD
+    default:
+        if (vk >= 0x60 && vk <= 0x69)
+            return (Key)((int)Key.NumPad0 + vk - 0x60); // VK_NUMPAD0 ... VK_NUMPAD9
+        return Key.None;
+    }
+}
+
+// Appends a character (a code point) as UTF-8.
+void _GfxAppendUtf8(StringBuilder sb, int code)
+{
+    if (code < 0x80)
+        sb.Append((char)code);
+    else if (code < 0x800)
+    {
+        sb.Append((char)(0xC0 | (code >> 6)));
+        sb.Append((char)(0x80 | (code & 0x3F)));
+    }
+    else if (code < 0x10000)
+    {
+        sb.Append((char)(0xE0 | (code >> 12)));
+        sb.Append((char)(0x80 | ((code >> 6) & 0x3F)));
+        sb.Append((char)(0x80 | (code & 0x3F)));
+    }
+    else
+    {
+        sb.Append((char)(0xF0 | (code >> 18)));
+        sb.Append((char)(0x80 | ((code >> 12) & 0x3F)));
+        sb.Append((char)(0x80 | ((code >> 6) & 0x3F)));
+        sb.Append((char)(0x80 | (code & 0x3F)));
+    }
+}
+
+/// The modifier keys held with a key press ([Input.Pressed] with modifiers, [Input.ModifiersAt]); they combine
+/// with `|`: `KeyModifiers.Ctrl | KeyModifiers.Shift`.
+enum KeyModifiers : int32
+{
+    /// No modifier key.
+    None = 0,
+    /// A Ctrl key.
+    Ctrl = 1,
+    /// A Shift key.
+    Shift = 2,
+    /// An Alt key.
+    Alt = 4
+}
+
+// Ctrl, Shift and Alt also when they were held with a key of the frame (that ended before the frame did).
+Input _GfxStickModifiers(Input input)
+{
+    if (!input.Modifiers.IsCreated())
+        return input;
+    foreach (var m in input.Modifiers)
+    {
+        if ((m & KeyModifiers.Ctrl) != KeyModifiers.None)
+            input.Ctrl = true;
+        if ((m & KeyModifiers.Shift) != KeyModifiers.None)
+            input.Shift = true;
+        if ((m & KeyModifiers.Alt) != KeyModifiers.None)
+            input.Alt = true;
+    }
+    return input;
+}
+
+// The modifier keys of these states (for the window layers).
+KeyModifiers _GfxModifiers(bool ctrl, bool shift, bool alt)
+{
+    var m = KeyModifiers.None;
+    if (ctrl)
+        m = m | KeyModifiers.Ctrl;
+    if (shift)
+        m = m | KeyModifiers.Shift;
+    if (alt)
+        m = m | KeyModifiers.Alt;
+    return m;
+}
+
+/// The keys that [Input.Keys] reports.
+enum Key : int32
+{
+    /// No key.
+    None,
+    /// Enter (also the one of the number pad).
+    Enter,
+    /// Escape.
+    Escape,
+    /// Backspace.
+    Backspace,
+    /// Delete.
+    Delete,
+    /// Tab (with Shift: [Input.Shift]).
+    Tab,
+    /// The space bar.
+    Space,
+    /// Insert.
+    Insert,
+    /// Arrow left.
+    Left,
+    /// Arrow right.
+    Right,
+    /// Arrow up.
+    Up,
+    /// Arrow down.
+    Down,
+    /// Home.
+    Home,
+    /// End.
+    End,
+    /// Page up.
+    PageUp,
+    /// Page down.
+    PageDown,
+    /// The letter A.
+    A,
+    /// The letter B.
+    B,
+    /// The letter C.
+    C,
+    /// The letter D.
+    D,
+    /// The letter E.
+    E,
+    /// The letter F.
+    F,
+    /// The letter G.
+    G,
+    /// The letter H.
+    H,
+    /// The letter I.
+    I,
+    /// The letter J.
+    J,
+    /// The letter K.
+    K,
+    /// The letter L.
+    L,
+    /// The letter M.
+    M,
+    /// The letter N.
+    N,
+    /// The letter O.
+    O,
+    /// The letter P.
+    P,
+    /// The letter Q.
+    Q,
+    /// The letter R.
+    R,
+    /// The letter S.
+    S,
+    /// The letter T.
+    T,
+    /// The letter U.
+    U,
+    /// The letter V.
+    V,
+    /// The letter W.
+    W,
+    /// The letter X.
+    X,
+    /// The letter Y.
+    Y,
+    /// The letter Z.
+    Z,
+    /// The digit 0 (of the main keyboard).
+    D0,
+    /// The digit 1 (of the main keyboard).
+    D1,
+    /// The digit 2 (of the main keyboard).
+    D2,
+    /// The digit 3 (of the main keyboard).
+    D3,
+    /// The digit 4 (of the main keyboard).
+    D4,
+    /// The digit 5 (of the main keyboard).
+    D5,
+    /// The digit 6 (of the main keyboard).
+    D6,
+    /// The digit 7 (of the main keyboard).
+    D7,
+    /// The digit 8 (of the main keyboard).
+    D8,
+    /// The digit 9 (of the main keyboard).
+    D9,
+    /// The function key F1.
+    F1,
+    /// The function key F2.
+    F2,
+    /// The function key F3.
+    F3,
+    /// The function key F4.
+    F4,
+    /// The function key F5.
+    F5,
+    /// The function key F6.
+    F6,
+    /// The function key F7.
+    F7,
+    /// The function key F8.
+    F8,
+    /// The function key F9.
+    F9,
+    /// The function key F10.
+    F10,
+    /// The function key F11.
+    F11,
+    /// The function key F12.
+    F12,
+    /// Plus: the key of `+` (on a US keyboard the one of `=`, as browsers count it for zooming) and the one of the
+    /// number pad.
+    Plus,
+    /// Minus: the key of `-` and the one of the number pad.
+    Minus,
+    /// The comma.
+    Comma,
+    /// The period.
+    Period,
+    /// The digit 0 of the number pad.
+    NumPad0,
+    /// The digit 1 of the number pad.
+    NumPad1,
+    /// The digit 2 of the number pad.
+    NumPad2,
+    /// The digit 3 of the number pad.
+    NumPad3,
+    /// The digit 4 of the number pad.
+    NumPad4,
+    /// The digit 5 of the number pad.
+    NumPad5,
+    /// The digit 6 of the number pad.
+    NumPad6,
+    /// The digit 7 of the number pad.
+    NumPad7,
+    /// The digit 8 of the number pad.
+    NumPad8,
+    /// The digit 9 of the number pad.
+    NumPad9
+}
+
+/// The shape of the mouse pointer that a frame asks for (see `Ui.Cursor`).
+enum Cursor : int32
+{
+    /// The normal arrow.
+    Arrow = 0,
+    /// Over text that can be edited.
+    Text = 1,
+    /// Over something that can be clicked.
+    Hand = 2,
+    /// Cross hairs: for pointing at a pixel or a tile.
+    Crosshair = 3,
+    /// Arrows to all four sides: for moving something.
+    Move = 4,
+    /// Arrows to the left and the right: for changing a width (a `Ui.Splitter` between columns).
+    ResizeColumn = 5,
+    /// Arrows up and down: for changing a height (a `Ui.Splitter` between widgets of a column).
+    ResizeRow = 6
+}
+
+/// What the user did since the last frame: the state of the mouse and the keys that were pressed. A [Window] fills
+/// it in ([Window.Input]); for tests and screenshots a program can make its own.
+struct Input
+{
+    /// The position of the mouse in pixels of the frame (-1 when it is outside).
+    int MouseX;
+    /// The position of the mouse in pixels of the frame (-1 when it is outside).
+    int MouseY;
+    /// The left mouse button is held down.
+    bool MouseDown;
+    /// The left button went down since the last frame.
+    bool MousePressed;
+    /// The left button went up since the last frame (with MousePressed: a click within one frame).
+    bool MouseReleased;
+    /// The right mouse button is held down (on AmigaOS the menu button).
+    bool RightDown;
+    /// The right button went down since the last frame.
+    bool RightPressed;
+    /// The right button went up since the last frame.
+    bool RightReleased;
+    /// The middle mouse button (the wheel) is held down.
+    bool MiddleDown;
+    /// The middle button went down since the last frame.
+    bool MiddlePressed;
+    /// The middle button went up since the last frame.
+    bool MiddleReleased;
+    /// The mouse wheel, in notches since the last frame: positive when turned away from the user (scroll up).
+    int Wheel;
+    /// The horizontal wheel (tilting it, or the sideways swipe of a touchpad), in notches since the last frame:
+    /// positive to the right. 0 where the window does not report it (AmigaOS).
+    int WheelX;
+    /// The keys pressed since the last frame, in order, including the repeats of a key that is held.
+    List<Key> Keys;
+    /// The keys that are held down at the end of the frame (a game walks while an arrow key is held), without the
+    /// modifier keys (see [Input.Ctrl]). Losing the focus lets them go. Empty where the window does not report it
+    /// (AmigaOS, the browser with a cshift.js before 0.41).
+    List<Key> Held;
+    /// The keys that were held at the frame before ([Input.Held] of the last [Window.Input]): with Held it tells
+    /// which keys went down or up in this frame ([Input.JustPressed], [Input.JustReleased]).
+    List<Key> HeldBefore;
+    /// The modifier keys held at each key of [Input.Keys], in the same order (a [Window] fills it in; use
+    /// [Input.AddKey] to add a key with its modifiers). A key without an entry here, in an input that a program
+    /// made, counts with the state of Ctrl, Shift and Alt.
+    List<KeyModifiers> Modifiers;
+    /// The characters typed since the last frame (UTF-8); a window leaves out what was typed with Ctrl.
+    string Text;
+    /// A Ctrl key is held down, or was held with a key pressed since the last frame (so that `Ctrl && Pressed(Key.S)`
+    /// also sees a quick Ctrl+S that ended before the frame; [Input.Pressed] with modifiers is exact).
+    bool Ctrl;
+    /// A Shift key is held down, or was held with a key pressed since the last frame.
+    bool Shift;
+    /// An Alt key is held down, or was held with a key pressed since the last frame.
+    bool Alt;
+    /// Seconds since an arbitrary moment, from a monotonic clock (for animations, the blinking of the text cursor,
+    /// the delay of tooltips). 0 in an input that a program made itself (no clock).
+    double Time;
+    /// The window draws slowly (AmigaOS): the Ui asks for no frames of its own - the text cursor does not blink and
+    /// tooltips show at once. `Ui.RequestFrame` still works.
+    bool Steady;
+    /// The user asked to close the window (its close button, Alt+F4, the close gadget) and the window was told to ask
+    /// first ([Window.ConfirmClose]): it is still open. The program asks the user, then closes it with
+    /// [Window.Close], or keeps it open by doing nothing.
+    bool CloseRequested;
+
+    /// No mouse button, no keys, the mouse outside of everything.
+    static Input Create()
+    {
+        return Input { MouseX = -1, MouseY = -1, Keys = List<Key>.Create(), Held = List<Key>.Create(), HeldBefore = List<Key>.Create(), Text = "" };
+    }
+
+    /// True while the key is held down (a game moves while an arrow key is held). See [Input.Held].
+    bool IsDown(Key key)
+    {
+        return Held.IsCreated() && Held.Contains(key);
+    }
+
+    /// True if the key went down in this frame: once per press, without the repeats of a held key (a game jumps
+    /// once). [Input.Pressed] counts the repeats, as typing does.
+    bool JustPressed(Key key)
+    {
+        return IsDown(key) && !(HeldBefore.IsCreated() && HeldBefore.Contains(key));
+    }
+
+    /// True if the key went up in this frame.
+    bool JustReleased(Key key)
+    {
+        return !IsDown(key) && HeldBefore.IsCreated() && HeldBefore.Contains(key);
+    }
+
+    /// The position of the mouse in pixels of the window (-1, -1 when it is outside); `Window.ToScreen` gives it in
+    /// pixels of a scaled picture.
+    Point MousePosition()
+    {
+        return Point.Create(MouseX, MouseY);
+    }
+
+    /// True if the key was pressed since the last frame.
+    bool Pressed(Key key)
+    {
+        if (!Keys.IsCreated())
+            return false;
+        foreach (var k in Keys)
+        {
+            if (k == key)
+                return true;
+        }
+        return false;
+    }
+
+    /// True if the key was pressed since the last frame with exactly these modifier keys held: a shortcut.
+    /// `Pressed(Key.S, KeyModifiers.Ctrl)` is Ctrl+S, but not Ctrl+Shift+S; `KeyModifiers.None` is the key alone.
+    /// It holds also when the whole shortcut (Ctrl down, S down and up, Ctrl up) was within one frame.
+    bool Pressed(Key key, KeyModifiers modifiers)
+    {
+        if (!Keys.IsCreated())
+            return false;
+        for (var i = 0; i < Keys.Count(); i += 1)
+        {
+            if (Keys.Get(i) == key && ModifiersAt(i) == modifiers)
+                return true;
+        }
+        return false;
+    }
+
+    /// The modifier keys held at the key `index` of [Input.Keys] (without an entry in [Input.Modifiers]: the
+    /// state of Ctrl, Shift and Alt).
+    KeyModifiers ModifiersAt(int index)
+    {
+        if (Modifiers.IsCreated() && index >= 0 && index < Modifiers.Count())
+            return Modifiers.Get(index);
+        return HeldModifiers();
+    }
+
+    /// Ctrl, Shift and Alt as [KeyModifiers].
+    KeyModifiers HeldModifiers()
+    {
+        var m = KeyModifiers.None;
+        if (Ctrl)
+            m = m | KeyModifiers.Ctrl;
+        if (Shift)
+            m = m | KeyModifiers.Shift;
+        if (Alt)
+            m = m | KeyModifiers.Alt;
+        return m;
+    }
+
+    /// Adds a key press with the modifier keys held at it (for an input of your own: tests, a recorded input).
+    void AddKey(Key key, KeyModifiers modifiers)
+    {
+        if (!Keys.IsCreated())
+            Keys = List<Key>.Create();
+        if (!Modifiers.IsCreated())
+            Modifiers = List<KeyModifiers>.Create();
+        var held = HeldModifiers();
+        while (Modifiers.Count() < Keys.Count())
+            Modifiers.Add(held);
+        Keys.Add(key);
+        Modifiers.Add(modifiers);
+    }
+}
+

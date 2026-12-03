@@ -5,6 +5,8 @@
 // At the end it draws frames without input (Ui.RequestFrame), each about 30 ms after the one before.
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Ui;
 
 int Main()

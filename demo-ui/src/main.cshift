@@ -4,6 +4,8 @@
 // with open tasks: also when the window is closed), a number box, tooltips and an animation (Ui.RequestFrame).
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Image;
 using System.Ui;
 

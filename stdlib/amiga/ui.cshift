@@ -1,456 +1,103 @@
-// The window part of the operating system layer on AmigaOS for System.Ui (stdlib/ui_window.cshift; see
-// stdlib/os/windows/ui.cshift for the same struct with Win32): an Intuition window on the Workbench screen. A 68000 cannot
-// paint every pixel of a frame in 32 bits, so the Ui records its frames as commands (Ui.BeginCommands) and this layer
-// draws them with graphics.library: rectangles with RectFill (rounded corners and circles as runs of rows), lines with
-// Move/Draw, text with the system font (its sizes are the Ui's font: Font.Metrics), colors as pens of the screen
-// (ObtainBestPenA). It draws into a bitmap of its own and copies that into the window in one blit, so nothing
-// flickers. The bitmap has no layer, so everything is clipped here. Images are kept in the pens of the screen (one byte
-// per pixel, made once per image and Image.Changes: _UiChunkyOf in stdlib/ui_draw.cshift), and their parts are drawn
-// scaled with WritePixelArray8; with transparent pixels the background is read first (ReadPixelArray8). Needs AmigaOS
-// 3.0 (graphics.library and intuition.library 39). The clipboard is kept inside the program. A wait for at most some time
-// (Ui.RequestFrame) waits for the window's port and a request of timer.device (UNIT_VBLANK, 1/50 s) together.
+// The parts of the operating system layer on AmigaOS that only System.Ui needs (the window itself is in
+// stdlib/amiga/window.cshift, System.Graphics): a 68000 cannot paint every pixel of a frame in 32 bits, so the Ui records
+// its frames as commands (Ui.BeginCommands) and they are drawn here with graphics.library, into the bitmap of the
+// window (rectangles, rounded corners and circles as runs of rows, lines with Move/Draw, text with the system font,
+// whose sizes are the Ui's font: Font.Metrics). The user's files come from the file system itself.
 
 namespace System.Ui;
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Image;
 
-extern "C" void* __exec_OpenLibrary(char* name, int version);
-extern "C" void __exec_CloseLibrary(void* library);
-extern "C" void* __exec_WaitPort(void* port);
-extern "C" void* __exec_GetMsg(void* port);
-extern "C" void __exec_ReplyMsg(void* message);
-extern "C" int __exec_Wait(int signals);
-extern "C" int __exec_SetSignal(int newSignals, int mask);
-extern "C" void* __exec_CreateMsgPort();
-extern "C" void __exec_DeleteMsgPort(void* port);
-extern "C" void* __exec_CreateIORequest(void* port, int size);
-extern "C" void __exec_DeleteIORequest(void* request);
-extern "C" int __exec_OpenDevice(char* name, int unit, void* request, int flags);
-extern "C" void __exec_CloseDevice(void* request);
-extern "C" void __exec_SendIO(void* request);
-extern "C" void* __exec_CheckIO(void* request);
-extern "C" int __exec_WaitIO(void* request);
-extern "C" void __exec_AbortIO(void* request);
-extern "C" void __cs_amiga_set(int index, int value);
-extern "C" void __gfx_Text(void* rastPort, char* text, int count);
-extern "C" void __gfx_SetFont(void* rastPort, void* font);
-extern "C" void __gfx_InitRastPort(void* rastPort);
-extern "C" void __gfx_Move(void* rastPort, int x, int y);
-extern "C" void __gfx_Draw(void* rastPort, int x, int y);
-extern "C" void __gfx_RectFill(void* rastPort, int left, int top, int right, int bottom);
-extern "C" void __gfx_SetAPen(void* rastPort, int pen);
-extern "C" void __gfx_SetDrMd(void* rastPort, int mode);
-extern "C" void __gfx_BltBitMapRastPort(void* source, int sourceX, int sourceY, void* rastPort, int x, int y, int width, int height, int minterm);
-extern "C" int __gfx_ObtainBestPenA(void* colorMap, int red, int green, int blue, void* tags);
-extern "C" void* __gfx_AllocBitMap(int width, int height, int depth, int flags, void* friendBitMap);
-extern "C" void __gfx_FreeBitMap(void* bitMap);
-extern "C" void __gfx_ReleasePen(void* colorMap, int pen);
-extern "C" void __gfx_WaitBlit();
-extern "C" int __gfx_ReadPixelArray8(void* rastPort, int xStart, int yStart, int xStop, int yStop, void* array, void* tempRastPort);
-extern "C" int __gfx_WritePixelArray8(void* rastPort, int xStart, int yStart, int xStop, int yStop, void* array, void* tempRastPort);
-extern "C" void __gfx_WriteChunkyPixels(void* rastPort, int xStart, int yStart, int xStop, int yStop, void* array, int bytesPerRow);
-extern "C" void* __intuition_OpenWindowTagList(void* newWindow, void* tags);
-extern "C" void __intuition_CloseWindow(void* window);
-extern "C" int __intuition_ModifyIDCMP(void* window, int flags);
-extern "C" void __intuition_SetWindowTitles(void* window, char* title, char* screenTitle);
-
-// the slots of the library bases (__cs_amiga_set, see stdlib/amiga/libc.cshift and amiga-startup.s)
-const int _VarGfxBase = 10;
-const int _VarIntuitionBase = 11;
-
-// IDCMP classes and the codes of the mouse button
-const int _IdcmpNewSize = 0x2;
-const int _IdcmpMouseButtons = 0x8;
-const int _IdcmpMouseMove = 0x10;
-const int _IdcmpCloseWindow = 0x200;
-const int _IdcmpRawKey = 0x400;
-const int _IdcmpVanillaKey = 0x200000;
-const int _IdcmpBase = _IdcmpNewSize | _IdcmpMouseButtons | _IdcmpCloseWindow | _IdcmpRawKey | _IdcmpVanillaKey;
-const int _SelectDown = 0x68;
-const int _SelectUp = 0xE8;
-const int _MenuDown = 0x69;     // the right button (the window traps it: WA_RMBTrap, no menus)
-const int _MenuUp = 0xE9;
-const int _MiddleDown = 0x6A;
-const int _MiddleUp = 0xEA;
-
-// The state of the window (zero until the first Open).
-struct _UiAmiga
+struct _UiOs
 {
-    bool Open;
-    bool Closed;
-    bool Confirm;          // closing by the user only asks (Window.ConfirmClose)
-    bool CloseRequested;   // the user asked to close it (with Confirm)
-    void* TimerPort;       // the reply port and the timerequest of timer.device (null until the first timed wait)
-    void* TimerIo;
-    bool NoTimer;          // timer.device could not be opened: a timed wait waits for input
-    void* Gfx;
-    void* Intuition;
-    void* Window;
-    void* Port;
-    void* ColorMap;
-    void* Font;
-    int FontWidth;
-    int FontHeight;
-    int FontBaseline;
-    int Width;
-    int Height;
-    uint8[] RastPort;      // the RastPort of the bitmap (100 bytes)
-    void* BitMap;
-    int BitMapWidth;
-    int BitMapHeight;
-    Dictionary<uint32, int> Pens;
-    int Pen;               // the pen set in RastPort (-1: none yet)
-    Color PenColor;        // the color of that pen
-    Rect Clip;
-    uint8[] Title;         // the window keeps a pointer to it
-    int MouseX;
-    int MouseY;
-    bool MouseDown;
-    bool Pressed;
-    bool Released;
-    bool RightDown;
-    bool RightPressed;
-    bool RightReleased;
-    bool MiddleDown;
-    bool MiddlePressed;
-    bool MiddleReleased;
-    int Wheel;
-    bool Ctrl;
-    bool Shift;
-    bool Alt;
-    List<Key> Keys;
-    List<KeyModifiers> Mods;   // held at each of Keys (the qualifier of its message)
-    StringBuilder Text;
-    List<int[]> Insets;    // the indents of the rows of a rounded corner, by radius (_UiInsets)
-    uint8[] Chars;         // a line of text as Latin-1 (_UiText)
-    uint32 ShownHash;      // of the commands of the frame in the window (Ui.CommandsHash): an equal one is not drawn again
-    bool Stale;            // the window must be drawn again (a new size)
-    List<_UiChunky> Images; // the images in pens, the one used last at the end (at most _UiImageCache)
-    uint8[] TempRastPort;  // the RastPort of one row for Read/WritePixelArray8 (100 bytes)
-    void* TempBitMap;
-    int TempWidth;
-    uint8[] Chunky;        // the pens of a part of an image, rows of 16-pixel multiples
-}
+    // the window draws the frames of a Ui itself, from its commands
+    static bool DrawsCommands() { return true; }
 
-// the number of images kept in pens (an atlas of tiles and a few more)
-const int _UiImageCache = 32;
+    static Font UiFont() { return Font.Metrics(Math.Max(1, _GfxA.FontWidth), Math.Max(1, _GfxA.FontHeight), _GfxA.FontBaseline); }
 
-_UiAmiga _UiA;
-string _UiClipboardText;
-
-// UTF-8 as Latin-1 (the characters of AmigaOS), NUL-terminated; other characters become '?'.
-uint8[] _UiLatin1(StringSlice text)
-{
-    var bytes = List<uint8>.Create();
-    int i = 0;
-    while (i < text.Length)
+    static void PresentCommands(List<UiCommand> commands, uint32 hash)
     {
-        int length = 1;
-        int code = _DecodeChar(text, i, ref length);
-        i += length;
-        bytes.Add(code < 256 ? (uint8)code : (uint8)'?');
-    }
-    bytes.Add(0);
-    return bytes.ToArray();
-}
-
-// The square root of n, rounded down (integers only: floating point is software on a 68000 and a 68020 without FPU).
-int _UiSqrt(int n)
-{
-    if (n <= 0)
-        return 0;
-    int x = n;
-    int y = (x + 1) / 2;
-    while (y < x)
-    {
-        x = y;
-        y = (x + n / x) / 2;
-    }
-    return x;
-}
-
-// The pen nearest to a color (obtained once, released when the window closes).
-int _UiPen(Color color)
-{
-    uint32 key = color.ToArgb() & 0xFFFFFFu;
-    var found = _UiA.Pens.TryGet(key);
-    if (found is int known)
-        return known;
-    int pen = 1;
-    unsafe
-    {
-        // the components as 32-bit fractions: 0xFF -> 0xFFFFFFFF
-        int r = unchecked((int)((uint32)color.R * 0x01010101u));
-        int g = unchecked((int)((uint32)color.G * 0x01010101u));
-        int b = unchecked((int)((uint32)color.B * 0x01010101u));
-        pen = __gfx_ObtainBestPenA(_UiA.ColorMap, r, g, b, null);
-    }
-    if (pen < 0)
-        pen = 1;
-    _UiA.Pens.Set(key, pen);
-    return pen;
-}
-
-// The pen of a color for the pixels of an image (0xFFRRGGBB).
-int _UiImagePen(uint32 rgb)
-{
-    return _UiPen(Color.FromArgb(rgb));
-}
-
-// The image in pens: from the cache when its pixels and changes are the same, else made (and the oldest one dropped).
-_UiChunky _UiChunkyFor(Image image)
-{
-    unsafe
-    {
-        void* pixels = &image.Pixels[0];
-        for (var i = _UiA.Images.Count() - 1; i >= 0; i -= 1)
+        if (!_GfxA.Open || (hash == _GfxA.ShownHash && !_GfxA.Stale) || !_GfxBitMap())
+            return; // nothing changed (the mouse moved over nothing): the window shows it already
+        var bounds = Rect.Create(0, 0, _GfxA.BitMapWidth, _GfxA.BitMapHeight);
+        _GfxA.Clip = bounds;
+        foreach (var c in commands)
         {
-            var c = _UiA.Images.Get(i);
-            if ((void*)&c.Pixels[0] == pixels && c.Width == image.Width && c.Height == image.Height)
+            switch (c.Kind)
             {
-                if (c.Changes == image.Changes)
-                {
-                    if (i != _UiA.Images.Count() - 1)
-                    {
-                        _UiA.Images.RemoveAt(i); // the one used last goes to the end
-                        _UiA.Images.Add(c);
-                    }
-                    return c;
-                }
-                _UiA.Images.RemoveAt(i); // changed: made again
+            case UiCommandKind.Clear:
+                _GfxSetPen(c.Color);
+                _GfxSpan(0, 0, bounds.Width - 1, bounds.Height - 1);
+                break;
+            case UiCommandKind.Clip:
+                _GfxA.Clip = c.Rect.Intersect(bounds);
+                break;
+            case UiCommandKind.FillRect:
+                _GfxSetPen(c.Color);
+                _GfxSpan(c.Rect.X, c.Rect.Y, c.Rect.X + c.Rect.Width - 1, c.Rect.Y + c.Rect.Height - 1);
+                break;
+            case UiCommandKind.FillRoundRect:
+                _GfxSetPen(c.Color);
+                _GfxRoundRect(c.Rect, c.Radius, 0);
+                break;
+            case UiCommandKind.StrokeRoundRect:
+                _GfxSetPen(c.Color);
+                _GfxRoundRect(c.Rect, c.Radius, Math.Max(1, c.Width));
+                break;
+            case UiCommandKind.FillCircle:
+                _GfxSetPen(c.Color);
+                _GfxCircle(c.X0, c.Y0, c.Size);
+                break;
+            case UiCommandKind.Line:
+                _GfxSetPen(c.Color);
+                _UiLine(c);
+                break;
+            case UiCommandKind.Text:
+                _GfxSetPen(c.Color);
+                _UiText(c);
+                break;
+            case UiCommandKind.Image:
+                _GfxImage(c.Image, Rect.Create(0, 0, c.Image.Width, c.Image.Height), c.Rect);
+                break;
+            case UiCommandKind.ImagePart:
+                _GfxImage(c.Image, c.Source, c.Rect);
                 break;
             }
         }
-    }
-    if (_UiA.Images.Count() >= _UiImageCache)
-        _UiA.Images.RemoveAt(0);
-    var made = _UiChunkyOf(image, _UiImagePen);
-    _UiA.Images.Add(made);
-    return made;
-}
-
-// The RastPort of one row that Read/WritePixelArray8 need, at least `width` pixels wide.
-bool _UiTempRastPort(int width)
-{
-    if (_UiA.TempBitMap != null && _UiA.TempWidth >= width)
-        return true;
-    unsafe
-    {
-        if (_UiA.TempBitMap != null)
+        unsafe
         {
-            __gfx_WaitBlit();
-            __gfx_FreeBitMap(_UiA.TempBitMap);
-            _UiA.TempBitMap = null;
+            uint8* w = (uint8*)_GfxA.Window;
+            void* windowRp = *(void**)(w + 50);
+            __gfx_BltBitMapRastPort(_GfxA.BitMap, 0, 0, windowRp, (int)w[54], (int)w[55], _GfxA.BitMapWidth, _GfxA.BitMapHeight, 0xC0);
         }
-        int w = Math.Max(width, _UiA.Width);
-        int depth = (int)*((uint8*)_UiA.BitMap + 5); // BitMap.Depth of the frame's bitmap
-        _UiA.TempBitMap = __gfx_AllocBitMap((w + 15) & ~15, 1, depth, 0, null);
-        if (_UiA.TempBitMap == null)
-            return false;
-        _UiA.TempWidth = w;
-        // a copy of the frame's RastPort (no layer) with the bitmap of one row
-        for (var i = 0; i < 100; i += 1)
-            _UiA.TempRastPort[i] = _UiA.RastPort[i];
-        *(void**)(&_UiA.TempRastPort[0] + 4) = _UiA.TempBitMap;
-        return true;
+        _GfxA.ShownHash = hash;
+        _GfxA.Stale = false;
     }
-}
 
-// Draws the part `source` of an image scaled into `target` (nearest neighbour), within the clip rectangle.
-void _UiImage(Image image, Rect source, Rect target)
-{
-    if (image.Width <= 0 || image.Height <= 0 || source.Width <= 0 || source.Height <= 0)
-        return;
-    var area = target.Intersect(_UiA.Clip);
-    if (area.Width <= 0 || area.Height <= 0 || !_UiTempRastPort(area.Width))
-        return;
-    var c = _UiChunkyFor(image);
-    int stride = (area.Width + 15) & ~15; // the rows of Read/WritePixelArray8
-    int size = stride * area.Height;
-    if (_UiA.Chunky.Length < size)
-        _UiA.Chunky = new uint8[size];
-    unsafe
-    {
-        void* rp = &_UiA.RastPort[0];
-        void* temp = &_UiA.TempRastPort[0];
-        void* buffer = &_UiA.Chunky[0];
-        int x1 = area.X + area.Width - 1;
-        int y1 = area.Y + area.Height - 1;
-        // with transparent pixels, the background first: they keep it
-        if (!_UiChunkyOpaque(c, source))
-        {
-            __gfx_WaitBlit(); // the rectangles before it are drawn
-            __gfx_ReadPixelArray8(rp, area.X, area.Y, x1, y1, buffer, temp);
-        }
-        _UiChunkyPart(c, source, target, area, _UiA.Chunky, stride);
-        // WriteChunkyPixels (graphics.library 40, AmigaOS 3.1) is the faster one
-        if ((int)*(uint16*)((uint8*)_UiA.Gfx + 20) >= 40) // lib_Version
-            __gfx_WriteChunkyPixels(rp, area.X, area.Y, x1, y1, buffer, stride);
-        else
-            __gfx_WritePixelArray8(rp, area.X, area.Y, x1, y1, buffer, temp);
-    }
-    _UiA.Pen = -1; // the pixel functions may change the pen of the RastPort
-}
+    // the user's files come from the file system itself (the browser has a chooser of its own: os/wasi/ui.cshift)
+    static bool FilePicker() { return false; }
 
-void _UiSetPen(Color color)
-{
-    if (_UiA.Pen >= 0 && color.Equals(_UiA.PenColor))
-        return;
-    _UiA.PenColor = color;
-    int pen = _UiPen(color);
-    if (pen == _UiA.Pen)
-        return;
-    _UiA.Pen = pen;
-    unsafe
-    {
-        __gfx_SetAPen(&_UiA.RastPort[0], pen);
-    }
-}
+    static void FileArm(int mode, Rect button) { }
 
-// Fills the rows top..bottom from left to right (inclusive), within the clip rectangle.
-void _UiSpan(int left, int top, int right, int bottom)
-{
-    var c = _UiA.Clip;
-    int x0 = Math.Max(left, c.X);
-    int y0 = Math.Max(top, c.Y);
-    int x1 = Math.Min(right, c.X + c.Width - 1);
-    int y1 = Math.Min(bottom, c.Y + c.Height - 1);
-    if (x0 > x1 || y0 > y1)
-        return;
-    unsafe
-    {
-        __gfx_RectFill(&_UiA.RastPort[0], x0, y0, x1, y1);
-    }
-}
-
-// How far each row of a rounded corner of the radius is indented (index: the row from the top or the bottom), computed
-// once per radius: radius - sqrt(radius^2 - (radius - row - 0.5)^2), rounded, in integers (in half pixels).
-int[] _UiInsets(int radius)
-{
-    while (_UiA.Insets.Count() <= radius)
-        _UiA.Insets.Add(new int[0]);
-    var known = _UiA.Insets.Get(radius);
-    if (known.Length == radius)
-        return known;
-    var rows = new int[radius];
-    for (var dy = 0; dy < radius; dy += 1)
-    {
-        int d2 = 2 * radius - 2 * dy - 1; // (radius - dy - 0.5) in half pixels
-        int half2 = _UiSqrt(4 * radius * radius - d2 * d2); // the half width at that row, in half pixels
-        rows[dy] = radius - (half2 + 1) / 2;
-    }
-    _UiA.Insets.Set(radius, rows);
-    return rows;
-}
-
-void _UiRoundRect(Rect r, int radius, int width)
-{
-    if (r.Width <= 0 || r.Height <= 0)
-        return;
-    int rad = Math.Clamp(radius, 0, Math.Min(r.Width, r.Height) / 2);
-    var insets = _UiInsets(rad);
-    int right = r.X + r.Width - 1;
-    int bottom = r.Y + r.Height - 1;
-    if (width <= 0)
-    {
-        // filled: the corner rows (runs of equal indents), then the middle
-        int dy = 0;
-        while (dy < rad)
-        {
-            int inset = insets[dy];
-            int end = dy;
-            while (end + 1 < rad && insets[end + 1] == inset)
-                end += 1;
-            _UiSpan(r.X + inset, r.Y + dy, right - inset, r.Y + end);
-            _UiSpan(r.X + inset, bottom - end, right - inset, bottom - dy);
-            dy = end + 1;
-        }
-        _UiSpan(r.X, r.Y + rad, right, bottom - rad);
-        return;
-    }
-    // an outline: the bands at the top and the bottom, the sides between them
-    int w = Math.Min(width, Math.Min(r.Width, r.Height) / 2);
-    for (var dy = 0; dy < Math.Max(rad, w); dy += 1)
-    {
-        int inset = dy < rad ? insets[dy] : 0;
-        if (dy < w)
-        {
-            _UiSpan(r.X + inset, r.Y + dy, right - inset, r.Y + dy);
-            _UiSpan(r.X + inset, bottom - dy, right - inset, bottom - dy);
-        }
-        else
-        {
-            _UiSpan(r.X + inset, r.Y + dy, r.X + inset + w - 1, r.Y + dy);
-            _UiSpan(right - inset - w + 1, r.Y + dy, right - inset, r.Y + dy);
-            _UiSpan(r.X + inset, bottom - dy, r.X + inset + w - 1, bottom - dy);
-            _UiSpan(right - inset - w + 1, bottom - dy, right - inset, bottom - dy);
-        }
-    }
-    int top = r.Y + Math.Max(rad, w);
-    int low = bottom - Math.Max(rad, w);
-    _UiSpan(r.X, top, r.X + w - 1, low);
-    _UiSpan(right - w + 1, top, right, low);
-}
-
-// A coordinate of a command (1/16 pixels) in half pixels, rounded.
-int _UiHalves(int v)
-{
-    return v >= 0 ? (v + 4) >> 3 : -((-v + 3) >> 3);
-}
-
-// floor(a / 2) for negative numbers too
-int _UiHalf(int a)
-{
-    return a >= 0 ? a / 2 : -((-a + 1) / 2);
-}
-
-void _UiCircle(int cx, int cy, int radius)
-{
-    // in half pixels: the rows from the top, each a run of pixels around the center
-    int cx2 = _UiHalves(cx);
-    int cy2 = _UiHalves(cy);
-    int r2 = _UiHalves(radius);
-    int top = _UiHalf(cy2 - r2) - 1;
-    int bottom = _UiHalf(cy2 + r2) + 1;
-    int runStart = top;
-    int runLeft = 0;
-    int runRight = -1;
-    for (var y = top; y <= bottom + 1; y += 1)
-    {
-        int left = 0;
-        int right = -1;
-        int dy2 = 2 * y + 1 - cy2; // the center of the row, relative to the center of the circle
-        if (y <= bottom && dy2 < r2 && -dy2 < r2)
-        {
-            int half2 = _UiSqrt(r2 * r2 - dy2 * dy2);
-            left = _UiHalf(cx2 - half2 + 1);
-            right = _UiHalf(cx2 + half2 + 1) - 1;
-        }
-        if (left != runLeft || right != runRight)
-        {
-            if (runRight >= runLeft)
-                _UiSpan(runLeft, runStart, runRight, y - 1);
-            runStart = y;
-            runLeft = left;
-            runRight = right;
-        }
-    }
+    static int FileResult(List<string> paths) { return -1; }
 }
 
 void _UiLine(UiCommand c)
 {
-    int x0 = _UiHalf(_UiHalves(c.X0) + 1);
-    int y0 = _UiHalf(_UiHalves(c.Y0) + 1);
-    int x1 = _UiHalf(_UiHalves(c.X1) + 1);
-    int y1 = _UiHalf(_UiHalves(c.Y1) + 1);
-    var clip = _UiA.Clip;
+    int x0 = _GfxHalf(_GfxHalves(c.X0) + 1);
+    int y0 = _GfxHalf(_GfxHalves(c.Y0) + 1);
+    int x1 = _GfxHalf(_GfxHalves(c.X1) + 1);
+    int y1 = _GfxHalf(_GfxHalves(c.Y1) + 1);
+    var clip = _GfxA.Clip;
     // the RastPort has no layer: a line that leaves the clip rectangle is not drawn
     if (!clip.Contains(x0, y0) || !clip.Contains(x1, y1) || !clip.Contains(x0 + 1, y0) || !clip.Contains(x1 + 1, y1))
         return;
     unsafe
     {
-        void* rp = &_UiA.RastPort[0];
+        void* rp = &_GfxA.RastPort[0];
         __gfx_Move(rp, x0, y0);
         __gfx_Draw(rp, x1, y1);
         if (c.Size >= 24) // 1.5 pixels
@@ -464,16 +111,16 @@ void _UiLine(UiCommand c)
 
 void _UiText(UiCommand c)
 {
-    var clip = _UiA.Clip;
-    int cw = _UiA.FontWidth;
+    var clip = _GfxA.Clip;
+    int cw = _GfxA.FontWidth;
     int y = c.Rect.Y;
-    if (y < clip.Y || y + _UiA.FontHeight > clip.Y + clip.Height || cw <= 0)
+    if (y < clip.Y || y + _GfxA.FontHeight > clip.Y + clip.Height || cw <= 0)
         return; // a line that is cut off at the top or the bottom (in a scroll area) is left out
     // UTF-8 as Latin-1 (the characters of AmigaOS; others become '?') into the buffer
     var text = c.Text;
-    if (_UiA.Chars.Length < text.Length)
-        _UiA.Chars = new uint8[text.Length + 32];
-    var chars = _UiA.Chars;
+    if (_GfxA.Chars.Length < text.Length)
+        _GfxA.Chars = new uint8[text.Length + 32];
+    var chars = _GfxA.Chars;
     int count = 0;
     int i = 0;
     while (i < text.Length)
@@ -504,495 +151,8 @@ void _UiText(UiCommand c)
         return;
     unsafe
     {
-        void* rp = &_UiA.RastPort[0];
-        __gfx_Move(rp, c.Rect.X + first * cw, y + _UiA.FontBaseline);
+        void* rp = &_GfxA.RastPort[0];
+        __gfx_Move(rp, c.Rect.X + first * cw, y + _GfxA.FontBaseline);
         __gfx_Text(rp, (char*)&chars[first], last - first);
     }
-}
-
-// A bitmap of the size of the inside of the window, like the screen's (friend), and the RastPort for it.
-bool _UiBitMap()
-{
-    if (_UiA.BitMap != null && _UiA.BitMapWidth == _UiA.Width && _UiA.BitMapHeight == _UiA.Height)
-        return true;
-    unsafe
-    {
-        if (_UiA.BitMap != null)
-        {
-            __gfx_WaitBlit();
-            __gfx_FreeBitMap(_UiA.BitMap);
-            _UiA.BitMap = null;
-        }
-        if (_UiA.Width <= 0 || _UiA.Height <= 0)
-            return false;
-        void* windowRp = *(void**)((uint8*)_UiA.Window + 50);    // Window.RPort
-        void* friendBm = *(void**)((uint8*)windowRp + 4);          // RastPort.BitMap
-        int depth = (int)*((uint8*)friendBm + 5);                  // BitMap.Depth
-        _UiA.BitMap = __gfx_AllocBitMap(_UiA.Width, _UiA.Height, depth, 0, friendBm);
-        if (_UiA.BitMap == null)
-            return false;
-        _UiA.BitMapWidth = _UiA.Width;
-        _UiA.BitMapHeight = _UiA.Height;
-        void* rp = &_UiA.RastPort[0];
-        __gfx_InitRastPort(rp);
-        *(void**)((uint8*)rp + 4) = _UiA.BitMap;
-        __gfx_SetFont(rp, _UiA.Font);
-        __gfx_SetDrMd(rp, 0); // JAM1: text without a background
-        _UiA.Pen = -1;
-        return true;
-    }
-}
-
-// The size of the inside of the window (without its borders).
-void _UiInnerSize()
-{
-    unsafe
-    {
-        uint8* w = (uint8*)_UiA.Window;
-        _UiA.Width = (int)*(int16*)(w + 8) - (int)w[54] - (int)w[56];
-        _UiA.Height = (int)*(int16*)(w + 10) - (int)w[55] - (int)w[57];
-    }
-}
-
-// One IntuiMessage: class at 20, code at 24, qualifier at 26, the mouse at 32 and 34 (relative to the window).
-// A key press with the modifier keys of its message (Ctrl, Shift and Alt are set from the qualifier first).
-void _UiAKey(Key key)
-{
-    _UiA.Keys.Add(key);
-    _UiA.Mods.Add(_UiModifiers(_UiA.Ctrl, _UiA.Shift, _UiA.Alt));
-}
-
-void _UiMessage(uint8* m)
-{
-    unsafe
-    {
-        int cls = *(int*)(m + 20);
-        int code = (int)*(uint16*)(m + 24);
-        int qualifier = (int)*(uint16*)(m + 26);
-        uint8* w = (uint8*)_UiA.Window;
-        int mx = (int)*(int16*)(m + 32) - (int)w[54];
-        int my = (int)*(int16*)(m + 34) - (int)w[55];
-        _UiA.Shift = (qualifier & 3) != 0;
-        _UiA.Ctrl = (qualifier & 8) != 0;
-        _UiA.Alt = (qualifier & 0x30) != 0;
-        switch (cls)
-        {
-        case _IdcmpCloseWindow:
-            if (_UiA.Confirm)
-                _UiA.CloseRequested = true;
-            else
-                _UiA.Closed = true;
-            break;
-        case _IdcmpNewSize:
-            _UiInnerSize();
-            _UiA.Stale = true;
-            break;
-        case _IdcmpMouseMove:
-            _UiA.MouseX = mx;
-            _UiA.MouseY = my;
-            break;
-        case _IdcmpMouseButtons:
-            _UiA.MouseX = mx;
-            _UiA.MouseY = my;
-            if (code == _SelectDown)
-            {
-                _UiA.MouseDown = true;
-                _UiA.Pressed = true;
-            }
-            else if (code == _SelectUp)
-            {
-                _UiA.MouseDown = false;
-                _UiA.Released = true;
-            }
-            else if (code == _MenuDown)
-            {
-                _UiA.RightDown = true;
-                _UiA.RightPressed = true;
-            }
-            else if (code == _MenuUp)
-            {
-                _UiA.RightDown = false;
-                _UiA.RightReleased = true;
-            }
-            else if (code == _MiddleDown)
-            {
-                _UiA.MiddleDown = true;
-                _UiA.MiddlePressed = true;
-            }
-            else if (code == _MiddleUp)
-            {
-                _UiA.MiddleDown = false;
-                _UiA.MiddleReleased = true;
-            }
-            // follow the mouse while a button is held
-            bool held = _UiA.MouseDown || _UiA.RightDown || _UiA.MiddleDown;
-            __intuition_ModifyIDCMP(_UiA.Window, held ? _IdcmpBase | _IdcmpMouseMove : _IdcmpBase);
-            break;
-        case _IdcmpVanillaKey:
-            _UiVanilla(code);
-            break;
-        case _IdcmpRawKey:
-            _UiRawKey(code);
-            break;
-        default:
-            break;
-        }
-    }
-}
-
-// A key with a character (VANILLAKEY: Latin-1, control characters for Ctrl+letter).
-void _UiVanilla(int c)
-{
-    switch (c)
-    {
-    case 8: _UiAKey(Key.Backspace); return;
-    case 9: _UiAKey(Key.Tab); return;
-    case 13: _UiAKey(Key.Enter); return;
-    case 27: _UiAKey(Key.Escape); return;
-    case 127: _UiAKey(Key.Delete); return;
-    default: break;
-    }
-    if (c >= 1 && c <= 26)
-    {
-        _UiAKey((Key)((int)Key.A + c - 1)); // Ctrl+A ... Ctrl+Z
-        return;
-    }
-    if (c == 32)
-        _UiAKey(Key.Space);
-    else if (c == 43) // +
-        _UiAKey(Key.Plus);
-    else if (c == 45) // -
-        _UiAKey(Key.Minus);
-    else if (c == 44) // ,
-        _UiAKey(Key.Comma);
-    else if (c == 46) // .
-        _UiAKey(Key.Period);
-    if (c >= 32 && c != 127 && !(c >= 128 && c < 160))
-        _UiAppendUtf8(_UiA.Text, c);
-}
-
-// A key without a character (RAWKEY): the cursor keys, the function keys, the wheel of NewMouse.
-void _UiRawKey(int code)
-{
-    switch (code)
-    {
-    case 0x4C: _UiAKey(Key.Up); break;
-    case 0x4D: _UiAKey(Key.Down); break;
-    case 0x4E: _UiAKey(Key.Right); break;
-    case 0x4F: _UiAKey(Key.Left); break;
-    case 0x7A: _UiA.Wheel += 1; break;
-    case 0x7B: _UiA.Wheel -= 1; break;
-    default:
-        if (code >= 0x50 && code <= 0x59)
-            _UiAKey((Key)((int)Key.F1 + code - 0x50));
-        break;
-    }
-}
-
-// Opens timer.device for the timed waits of Pump (once); false if it cannot be opened.
-bool _UiTimer()
-{
-    if (_UiA.TimerIo != null)
-        return true;
-    if (_UiA.NoTimer)
-        return false;
-    unsafe
-    {
-        void* port = __exec_CreateMsgPort();
-        void* io = port != null ? __exec_CreateIORequest(port, 40) : null; // struct timerequest
-        if (io != null && __exec_OpenDevice("timer.device".CStr(), 1, io, 0) == 0) // UNIT_VBLANK
-        {
-            _UiA.TimerPort = port;
-            _UiA.TimerIo = io;
-            return true;
-        }
-        if (io != null)
-            __exec_DeleteIORequest(io);
-        if (port != null)
-            __exec_DeleteMsgPort(port);
-    }
-    _UiA.NoTimer = true;
-    return false;
-}
-
-struct _UiOs
-{
-    static bool Supported() { return true; }
-
-    // the window draws the frames of a Ui itself, from its commands
-    static bool DrawsCommands() { return true; }
-    static Font UiFont() { return Font.Metrics(Math.Max(1, _UiA.FontWidth), Math.Max(1, _UiA.FontHeight), _UiA.FontBaseline); }
-    // a frame takes long: the Ui wakes the program for no frames of its own (the text cursor does not blink)
-    static bool Blinks() { return false; }
-
-    // 0: open, 3: failed, 4: a window is already open, 5: AmigaOS is older than 3.0
-    static int Open(string title, int width, int height)
-    {
-        if (_UiA.Open)
-            return 4;
-        unsafe
-        {
-            void* gfx = __exec_OpenLibrary("graphics.library".CStr(), 39);
-            void* intuition = __exec_OpenLibrary("intuition.library".CStr(), 39);
-            if (gfx == null || intuition == null)
-            {
-                if (gfx != null)
-                    __exec_CloseLibrary(gfx);
-                if (intuition != null)
-                    __exec_CloseLibrary(intuition);
-                return 5;
-            }
-            __cs_amiga_set(_VarGfxBase, (int)(nint)gfx);
-            __cs_amiga_set(_VarIntuitionBase, (int)(nint)intuition);
-            _UiA = _UiAmiga { Gfx = gfx, Intuition = intuition, Pens = Dictionary<uint32, int>.Create(), Keys = List<Key>.Create(), Mods = List<KeyModifiers>.Create(),
-                              Images = List<_UiChunky>.Create(), TempRastPort = new uint8[100], Chunky = new uint8[0],
-                              Text = StringBuilder.Create(), RastPort = new uint8[100], Pen = -1, MouseX = -1, MouseY = -1,
-                              Insets = List<int[]>.Create(), Chars = new uint8[256], Stale = true };
-            _UiA.Title = _UiLatin1(title);
-            // the mouse moving is reported only while the button is held (dragging a slider, selecting text): a frame
-            // for every move, to see what is under the mouse, takes too long on a 68000
-            int idcmp = _IdcmpBase;
-            int[] tags = [
-                unchecked((int)0x80000076u), width,                         // WA_InnerWidth
-                unchecked((int)0x80000077u), height,                        // WA_InnerHeight
-                unchecked((int)0x8000006Eu), (int)(nint)&_UiA.Title[0],     // WA_Title
-                unchecked((int)0x8000006Au), idcmp,                         // WA_IDCMP
-                unchecked((int)0x80000082u), 1,                             // WA_DragBar
-                unchecked((int)0x80000083u), 1,                             // WA_DepthGadget
-                unchecked((int)0x80000084u), 1,                             // WA_CloseGadget
-                unchecked((int)0x80000081u), 1,                             // WA_SizeGadget
-                unchecked((int)0x80000072u), 120,                           // WA_MinWidth
-                unchecked((int)0x80000073u), 60,                            // WA_MinHeight
-                unchecked((int)0x80000074u), -1,                            // WA_MaxWidth: the screen's
-                unchecked((int)0x80000075u), -1,                            // WA_MaxHeight
-                unchecked((int)0x80000086u), 1,                             // WA_ReportMouse
-                unchecked((int)0x8000008Au), 1,                             // WA_RMBTrap: no menus
-                unchecked((int)0x8000008Du), 1,                             // WA_SmartRefresh
-                unchecked((int)0x80000087u), 1,                             // WA_NoCareRefresh
-                unchecked((int)0x80000089u), 1,                             // WA_Activate
-                0];                                                         // TAG_DONE
-            void* window = __intuition_OpenWindowTagList(null, &tags[0]);
-            if (window == null)
-            {
-                __exec_CloseLibrary(intuition);
-                __exec_CloseLibrary(gfx);
-                _UiA = _UiAmiga { };
-                return 3;
-            }
-            _UiA.Window = window;
-            _UiA.Open = true;
-            _UiA.Port = *(void**)((uint8*)window + 86);                  // Window.UserPort
-            void* screen = *(void**)((uint8*)window + 46);                // Window.WScreen
-            _UiA.ColorMap = *(void**)((uint8*)screen + 44 + 4);           // Screen.ViewPort.ColorMap
-            // the system font (fixed width): GfxBase->DefaultFont
-            void* font = *(void**)((uint8*)gfx + 154);
-            _UiA.Font = font;
-            _UiA.FontHeight = (int)*(uint16*)((uint8*)font + 20);        // tf_YSize
-            _UiA.FontWidth = (int)*(uint16*)((uint8*)font + 24);         // tf_XSize
-            _UiA.FontBaseline = (int)*(uint16*)((uint8*)font + 26);      // tf_Baseline
-            _UiInnerSize();
-            return 0;
-        }
-    }
-
-    static bool Pump(int waitMs)
-    {
-        if (!_UiA.Open)
-            return false;
-        unsafe
-        {
-            // a wait for input (WaitPort returns at once if a message is there), or for input or the timer: the port is
-            // empty here (every message was taken in the last round), so a message that came since has set its signal
-            if (waitMs > 0 && !_UiA.Closed && _UiTimer())
-            {
-                uint8* io = (uint8*)_UiA.TimerIo;
-                *(uint16*)(io + 28) = 9;                          // io_Command: TR_ADDREQUEST
-                *(int*)(io + 32) = waitMs / 1000;                 // tv_secs
-                *(int*)(io + 36) = (waitMs % 1000) * 1000;        // tv_micro
-                __exec_SendIO(io);
-                int portSignal = 1 << (int)*((uint8*)_UiA.Port + 15);      // mp_SigBit
-                int timerSignal = 1 << (int)*((uint8*)_UiA.TimerPort + 15);
-                __exec_Wait(portSignal | timerSignal);
-                if (__exec_CheckIO(io) == null)
-                    __exec_AbortIO(io);
-                __exec_WaitIO(io);
-                __exec_SetSignal(0, timerSignal);
-            }
-            else if (waitMs != 0 && !_UiA.Closed)
-                __exec_WaitPort(_UiA.Port);
-            // everything that is waiting goes into one frame: a quick click (pressed and released) is one frame, which a
-            // Ui handles as a click
-            while (true)
-            {
-                uint8* m = (uint8*)__exec_GetMsg(_UiA.Port);
-                if (m == null)
-                    break;
-                _UiMessage(m);
-                __exec_ReplyMsg(m);
-            }
-        }
-        return !_UiA.Closed;
-    }
-
-    static UiInput TakeInput()
-    {
-        var input = UiInput.Create();
-        if (!_UiA.Open)
-            return input;
-        input.MouseX = _UiA.MouseX;
-        input.MouseY = _UiA.MouseY;
-        input.MouseDown = _UiA.MouseDown;
-        input.MousePressed = _UiA.Pressed;
-        input.MouseReleased = _UiA.Released;
-        input.RightDown = _UiA.RightDown;
-        input.RightPressed = _UiA.RightPressed;
-        input.RightReleased = _UiA.RightReleased;
-        input.MiddleDown = _UiA.MiddleDown;
-        input.MiddlePressed = _UiA.MiddlePressed;
-        input.MiddleReleased = _UiA.MiddleReleased;
-        input.Wheel = _UiA.Wheel;
-        input.Modifiers = List<KeyModifiers>.Create();
-        for (var i = 0; i < _UiA.Keys.Count(); i += 1)
-            input.AddKey(_UiA.Keys.Get(i), _UiA.Mods.Get(i));
-        input.Text = _UiA.Text.ToString();
-        input.Ctrl = _UiA.Ctrl;
-        input.Shift = _UiA.Shift;
-        input.Alt = _UiA.Alt;
-        input.CloseRequested = _UiA.CloseRequested;
-        _UiA.CloseRequested = false;
-        _UiA.Pressed = false;
-        _UiA.Released = false;
-        _UiA.RightPressed = false;
-        _UiA.RightReleased = false;
-        _UiA.MiddlePressed = false;
-        _UiA.MiddleReleased = false;
-        _UiA.Wheel = 0;
-        _UiA.Keys.Clear();
-        _UiA.Mods.Clear();
-        _UiA.Text.Clear();
-        return input;
-    }
-
-    static int Width() { return _UiA.Width; }
-    static int Height() { return _UiA.Height; }
-    static double Scale() { return 1.0; }
-
-    static void Present(Image image) { } // a whole frame as an image (Window.Show(image)) is not shown
-
-    static void PresentCommands(List<UiCommand> commands, uint32 hash)
-    {
-        if (!_UiA.Open || (hash == _UiA.ShownHash && !_UiA.Stale) || !_UiBitMap())
-            return; // nothing changed (the mouse moved over nothing): the window shows it already
-        var bounds = Rect.Create(0, 0, _UiA.BitMapWidth, _UiA.BitMapHeight);
-        _UiA.Clip = bounds;
-        foreach (var c in commands)
-        {
-            switch (c.Kind)
-            {
-            case UiCommandKind.Clear:
-                _UiSetPen(c.Color);
-                _UiSpan(0, 0, bounds.Width - 1, bounds.Height - 1);
-                break;
-            case UiCommandKind.Clip:
-                _UiA.Clip = c.Rect.Intersect(bounds);
-                break;
-            case UiCommandKind.FillRect:
-                _UiSetPen(c.Color);
-                _UiSpan(c.Rect.X, c.Rect.Y, c.Rect.X + c.Rect.Width - 1, c.Rect.Y + c.Rect.Height - 1);
-                break;
-            case UiCommandKind.FillRoundRect:
-                _UiSetPen(c.Color);
-                _UiRoundRect(c.Rect, c.Radius, 0);
-                break;
-            case UiCommandKind.StrokeRoundRect:
-                _UiSetPen(c.Color);
-                _UiRoundRect(c.Rect, c.Radius, Math.Max(1, c.Width));
-                break;
-            case UiCommandKind.FillCircle:
-                _UiSetPen(c.Color);
-                _UiCircle(c.X0, c.Y0, c.Size);
-                break;
-            case UiCommandKind.Line:
-                _UiSetPen(c.Color);
-                _UiLine(c);
-                break;
-            case UiCommandKind.Text:
-                _UiSetPen(c.Color);
-                _UiText(c);
-                break;
-            case UiCommandKind.Image:
-                _UiImage(c.Image, Rect.Create(0, 0, c.Image.Width, c.Image.Height), c.Rect);
-                break;
-            case UiCommandKind.ImagePart:
-                _UiImage(c.Image, c.Source, c.Rect);
-                break;
-            }
-        }
-        unsafe
-        {
-            uint8* w = (uint8*)_UiA.Window;
-            void* windowRp = *(void**)(w + 50);
-            __gfx_BltBitMapRastPort(_UiA.BitMap, 0, 0, windowRp, (int)w[54], (int)w[55], _UiA.BitMapWidth, _UiA.BitMapHeight, 0xC0);
-        }
-        _UiA.ShownHash = hash;
-        _UiA.Stale = false;
-    }
-
-    static void SetPointer(Cursor cursor) { }
-
-    // the frame is drawn by the window manager (X11), the browser or Intuition: no dark frame to ask for
-    static void DarkFrame(bool dark) { }
-
-    // there is no setting of the system to read (yet): unknown
-    static int SystemTheme() { return -1; }
-
-    static void SetTitle(string title)
-    {
-        if (!_UiA.Open)
-            return;
-        _UiA.Title = _UiLatin1(title);
-        unsafe
-        {
-            __intuition_SetWindowTitles(_UiA.Window, (char*)&_UiA.Title[0], (char*)(nint)(-1));
-        }
-    }
-
-    // the user's files come from the file system itself (the browser has a chooser of its own: os/wasi/ui.cshift)
-    static bool FilePicker() { return false; }
-    static void FileArm(int mode, Rect button) { }
-    static int FileResult(List<string> paths) { return -1; }
-
-    static void ConfirmClose(bool confirm) { _UiA.Confirm = confirm; }
-
-    static void Close()
-    {
-        if (!_UiA.Open)
-            return;
-        unsafe
-        {
-            if (_UiA.TimerIo != null)
-            {
-                __exec_CloseDevice(_UiA.TimerIo);
-                __exec_DeleteIORequest(_UiA.TimerIo);
-            }
-            if (_UiA.TimerPort != null)
-                __exec_DeleteMsgPort(_UiA.TimerPort);
-            __intuition_CloseWindow(_UiA.Window);
-            __gfx_WaitBlit();
-            if (_UiA.BitMap != null)
-                __gfx_FreeBitMap(_UiA.BitMap);
-            if (_UiA.TempBitMap != null)
-                __gfx_FreeBitMap(_UiA.TempBitMap);
-            foreach (var pen in _UiA.Pens.Values())
-                __gfx_ReleasePen(_UiA.ColorMap, pen);
-            __exec_CloseLibrary(_UiA.Intuition);
-            __exec_CloseLibrary(_UiA.Gfx);
-            __cs_amiga_set(_VarIntuitionBase, 0);
-            __cs_amiga_set(_VarGfxBase, 0);
-        }
-        _UiA = _UiAmiga { };
-    }
-
-    static string GetClipboard() { return _UiClipboardText; }
-    static void SetClipboard(string text) { _UiClipboardText = text; }
 }

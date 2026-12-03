@@ -1,0 +1,862 @@
+// The window part of the operating system layer on AmigaOS for System.Graphics (stdlib/graphics_window.cshift; see
+// stdlib/os/windows/window.cshift for the same struct with Win32): an Intuition window on the Workbench screen. A 68000
+// cannot paint every pixel of a frame in 32 bits, so a System.Ui frame is recorded as commands and drawn with
+// graphics.library (stdlib/amiga/ui.cshift, with the primitives below: colors as pens of the screen with ObtainBestPenA,
+// rectangles with RectFill, rounded corners and circles as runs of rows). It draws into a bitmap of its own and copies
+// that into the window in one blit, so nothing flickers. The bitmap has no layer, so everything is clipped here.
+// Images are kept in the pens of the screen (one byte per pixel, made once per image and Image.Changes: _GfxChunkyOf in
+// stdlib/graphics_canvas.cshift), and their parts are drawn scaled with WritePixelArray8; with transparent pixels the
+// background is read first (ReadPixelArray8). A whole frame as an image (Window.Show(image)) is not shown yet. Needs
+// AmigaOS 3.0 (graphics.library and intuition.library 39). The clipboard is kept inside the program. A wait for at
+// most some time waits for the window's port and a request of timer.device (UNIT_VBLANK, 1/50 s) together.
+
+namespace System.Graphics;
+
+using System;
+using System.Drawing;
+using System.Image;
+
+extern "C" void* __exec_OpenLibrary(char* name, int version);
+extern "C" void __exec_CloseLibrary(void* library);
+extern "C" void* __exec_WaitPort(void* port);
+extern "C" void* __exec_GetMsg(void* port);
+extern "C" void __exec_ReplyMsg(void* message);
+extern "C" int __exec_Wait(int signals);
+extern "C" int __exec_SetSignal(int newSignals, int mask);
+extern "C" void* __exec_CreateMsgPort();
+extern "C" void __exec_DeleteMsgPort(void* port);
+extern "C" void* __exec_CreateIORequest(void* port, int size);
+extern "C" void __exec_DeleteIORequest(void* request);
+extern "C" int __exec_OpenDevice(char* name, int unit, void* request, int flags);
+extern "C" void __exec_CloseDevice(void* request);
+extern "C" void __exec_SendIO(void* request);
+extern "C" void* __exec_CheckIO(void* request);
+extern "C" int __exec_WaitIO(void* request);
+extern "C" void __exec_AbortIO(void* request);
+extern "C" void __cs_amiga_set(int index, int value);
+extern "C" void __gfx_Text(void* rastPort, char* text, int count);
+extern "C" void __gfx_SetFont(void* rastPort, void* font);
+extern "C" void __gfx_InitRastPort(void* rastPort);
+extern "C" void __gfx_Move(void* rastPort, int x, int y);
+extern "C" void __gfx_Draw(void* rastPort, int x, int y);
+extern "C" void __gfx_RectFill(void* rastPort, int left, int top, int right, int bottom);
+extern "C" void __gfx_SetAPen(void* rastPort, int pen);
+extern "C" void __gfx_SetDrMd(void* rastPort, int mode);
+extern "C" void __gfx_BltBitMapRastPort(void* source, int sourceX, int sourceY, void* rastPort, int x, int y, int width, int height, int minterm);
+extern "C" int __gfx_ObtainBestPenA(void* colorMap, int red, int green, int blue, void* tags);
+extern "C" void* __gfx_AllocBitMap(int width, int height, int depth, int flags, void* friendBitMap);
+extern "C" void __gfx_FreeBitMap(void* bitMap);
+extern "C" void __gfx_ReleasePen(void* colorMap, int pen);
+extern "C" void __gfx_WaitBlit();
+extern "C" int __gfx_ReadPixelArray8(void* rastPort, int xStart, int yStart, int xStop, int yStop, void* array, void* tempRastPort);
+extern "C" int __gfx_WritePixelArray8(void* rastPort, int xStart, int yStart, int xStop, int yStop, void* array, void* tempRastPort);
+extern "C" void __gfx_WriteChunkyPixels(void* rastPort, int xStart, int yStart, int xStop, int yStop, void* array, int bytesPerRow);
+extern "C" void* __intuition_OpenWindowTagList(void* newWindow, void* tags);
+extern "C" void __intuition_CloseWindow(void* window);
+extern "C" int __intuition_ModifyIDCMP(void* window, int flags);
+extern "C" void __intuition_SetWindowTitles(void* window, char* title, char* screenTitle);
+
+// the slots of the library bases (__cs_amiga_set, see stdlib/amiga/libc.cshift and amiga-startup.s)
+const int _VarGfxBase = 10;
+const int _VarIntuitionBase = 11;
+
+// IDCMP classes and the codes of the mouse button
+const int _IdcmpNewSize = 0x2;
+const int _IdcmpMouseButtons = 0x8;
+const int _IdcmpMouseMove = 0x10;
+const int _IdcmpCloseWindow = 0x200;
+const int _IdcmpRawKey = 0x400;
+const int _IdcmpVanillaKey = 0x200000;
+const int _IdcmpBase = _IdcmpNewSize | _IdcmpMouseButtons | _IdcmpCloseWindow | _IdcmpRawKey | _IdcmpVanillaKey;
+const int _SelectDown = 0x68;
+const int _SelectUp = 0xE8;
+const int _MenuDown = 0x69;     // the right button (the window traps it: WA_RMBTrap, no menus)
+const int _MenuUp = 0xE9;
+const int _MiddleDown = 0x6A;
+const int _MiddleUp = 0xEA;
+
+// The state of the window (zero until the first Open).
+struct _GfxAmiga
+{
+    bool Open;
+    bool Closed;
+    bool Confirm;          // closing by the user only asks (Window.ConfirmClose)
+    bool CloseRequested;   // the user asked to close it (with Confirm)
+    void* TimerPort;       // the reply port and the timerequest of timer.device (null until the first timed wait)
+    void* TimerIo;
+    bool NoTimer;          // timer.device could not be opened: a timed wait waits for input
+    void* Gfx;
+    void* Intuition;
+    void* Window;
+    void* Port;
+    void* ColorMap;
+    void* Font;
+    int FontWidth;
+    int FontHeight;
+    int FontBaseline;
+    int Width;
+    int Height;
+    uint8[] RastPort;      // the RastPort of the bitmap (100 bytes)
+    void* BitMap;
+    int BitMapWidth;
+    int BitMapHeight;
+    Dictionary<uint32, int> Pens;
+    int Pen;               // the pen set in RastPort (-1: none yet)
+    Color PenColor;        // the color of that pen
+    Rect Clip;
+    uint8[] Title;         // the window keeps a pointer to it
+    int MouseX;
+    int MouseY;
+    bool MouseDown;
+    bool Pressed;
+    bool Released;
+    bool RightDown;
+    bool RightPressed;
+    bool RightReleased;
+    bool MiddleDown;
+    bool MiddlePressed;
+    bool MiddleReleased;
+    int Wheel;
+    bool Ctrl;
+    bool Shift;
+    bool Alt;
+    List<Key> Keys;
+    List<KeyModifiers> Mods;   // held at each of Keys (the qualifier of its message)
+    StringBuilder Text;
+    List<int[]> Insets;    // the indents of the rows of a rounded corner, by radius (_GfxInsets)
+    uint8[] Chars;         // a line of text as Latin-1 (_GfxText)
+    uint32 ShownHash;      // of the commands of the frame in the window (Ui.CommandsHash): an equal one is not drawn again
+    bool Stale;            // the window must be drawn again (a new size)
+    List<_GfxChunky> Images; // the images in pens, the one used last at the end (at most _GfxImageCache)
+    uint8[] TempRastPort;  // the RastPort of one row for Read/WritePixelArray8 (100 bytes)
+    void* TempBitMap;
+    int TempWidth;
+    uint8[] Chunky;        // the pens of a part of an image, rows of 16-pixel multiples
+}
+
+// the number of images kept in pens (an atlas of tiles and a few more)
+const int _GfxImageCache = 32;
+
+_GfxAmiga _GfxA;
+string _GfxClipboardText;
+
+// UTF-8 as Latin-1 (the characters of AmigaOS), NUL-terminated; other characters become '?'.
+uint8[] _GfxLatin1(StringSlice text)
+{
+    var bytes = List<uint8>.Create();
+    int i = 0;
+    while (i < text.Length)
+    {
+        int length = 1;
+        int code = _DecodeChar(text, i, ref length);
+        i += length;
+        bytes.Add(code < 256 ? (uint8)code : (uint8)'?');
+    }
+    bytes.Add(0);
+    return bytes.ToArray();
+}
+
+// The square root of n, rounded down (integers only: floating point is software on a 68000 and a 68020 without FPU).
+int _GfxSqrt(int n)
+{
+    if (n <= 0)
+        return 0;
+    int x = n;
+    int y = (x + 1) / 2;
+    while (y < x)
+    {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    return x;
+}
+
+// The pen nearest to a color (obtained once, released when the window closes).
+int _GfxPen(Color color)
+{
+    uint32 key = color.ToArgb() & 0xFFFFFFu;
+    var found = _GfxA.Pens.TryGet(key);
+    if (found is int known)
+        return known;
+    int pen = 1;
+    unsafe
+    {
+        // the components as 32-bit fractions: 0xFF -> 0xFFFFFFFF
+        int r = unchecked((int)((uint32)color.R * 0x01010101u));
+        int g = unchecked((int)((uint32)color.G * 0x01010101u));
+        int b = unchecked((int)((uint32)color.B * 0x01010101u));
+        pen = __gfx_ObtainBestPenA(_GfxA.ColorMap, r, g, b, null);
+    }
+    if (pen < 0)
+        pen = 1;
+    _GfxA.Pens.Set(key, pen);
+    return pen;
+}
+
+// The pen of a color for the pixels of an image (0xFFRRGGBB).
+int _GfxImagePen(uint32 rgb)
+{
+    return _GfxPen(Color.FromArgb(rgb));
+}
+
+// The image in pens: from the cache when its pixels and changes are the same, else made (and the oldest one dropped).
+_GfxChunky _GfxChunkyFor(Image image)
+{
+    unsafe
+    {
+        void* pixels = &image.Pixels[0];
+        for (var i = _GfxA.Images.Count() - 1; i >= 0; i -= 1)
+        {
+            var c = _GfxA.Images.Get(i);
+            if ((void*)&c.Pixels[0] == pixels && c.Width == image.Width && c.Height == image.Height)
+            {
+                if (c.Changes == image.Changes)
+                {
+                    if (i != _GfxA.Images.Count() - 1)
+                    {
+                        _GfxA.Images.RemoveAt(i); // the one used last goes to the end
+                        _GfxA.Images.Add(c);
+                    }
+                    return c;
+                }
+                _GfxA.Images.RemoveAt(i); // changed: made again
+                break;
+            }
+        }
+    }
+    if (_GfxA.Images.Count() >= _GfxImageCache)
+        _GfxA.Images.RemoveAt(0);
+    var made = _GfxChunkyOf(image, _GfxImagePen);
+    _GfxA.Images.Add(made);
+    return made;
+}
+
+// The RastPort of one row that Read/WritePixelArray8 need, at least `width` pixels wide.
+bool _GfxTempRastPort(int width)
+{
+    if (_GfxA.TempBitMap != null && _GfxA.TempWidth >= width)
+        return true;
+    unsafe
+    {
+        if (_GfxA.TempBitMap != null)
+        {
+            __gfx_WaitBlit();
+            __gfx_FreeBitMap(_GfxA.TempBitMap);
+            _GfxA.TempBitMap = null;
+        }
+        int w = Math.Max(width, _GfxA.Width);
+        int depth = (int)*((uint8*)_GfxA.BitMap + 5); // BitMap.Depth of the frame's bitmap
+        _GfxA.TempBitMap = __gfx_AllocBitMap((w + 15) & ~15, 1, depth, 0, null);
+        if (_GfxA.TempBitMap == null)
+            return false;
+        _GfxA.TempWidth = w;
+        // a copy of the frame's RastPort (no layer) with the bitmap of one row
+        for (var i = 0; i < 100; i += 1)
+            _GfxA.TempRastPort[i] = _GfxA.RastPort[i];
+        *(void**)(&_GfxA.TempRastPort[0] + 4) = _GfxA.TempBitMap;
+        return true;
+    }
+}
+
+// Draws the part `source` of an image scaled into `target` (nearest neighbour), within the clip rectangle.
+void _GfxImage(Image image, Rect source, Rect target)
+{
+    if (image.Width <= 0 || image.Height <= 0 || source.Width <= 0 || source.Height <= 0)
+        return;
+    var area = target.Intersect(_GfxA.Clip);
+    if (area.Width <= 0 || area.Height <= 0 || !_GfxTempRastPort(area.Width))
+        return;
+    var c = _GfxChunkyFor(image);
+    int stride = (area.Width + 15) & ~15; // the rows of Read/WritePixelArray8
+    int size = stride * area.Height;
+    if (_GfxA.Chunky.Length < size)
+        _GfxA.Chunky = new uint8[size];
+    unsafe
+    {
+        void* rp = &_GfxA.RastPort[0];
+        void* temp = &_GfxA.TempRastPort[0];
+        void* buffer = &_GfxA.Chunky[0];
+        int x1 = area.X + area.Width - 1;
+        int y1 = area.Y + area.Height - 1;
+        // with transparent pixels, the background first: they keep it
+        if (!_GfxChunkyOpaque(c, source))
+        {
+            __gfx_WaitBlit(); // the rectangles before it are drawn
+            __gfx_ReadPixelArray8(rp, area.X, area.Y, x1, y1, buffer, temp);
+        }
+        _GfxChunkyPart(c, source, target, area, _GfxA.Chunky, stride);
+        // WriteChunkyPixels (graphics.library 40, AmigaOS 3.1) is the faster one
+        if ((int)*(uint16*)((uint8*)_GfxA.Gfx + 20) >= 40) // lib_Version
+            __gfx_WriteChunkyPixels(rp, area.X, area.Y, x1, y1, buffer, stride);
+        else
+            __gfx_WritePixelArray8(rp, area.X, area.Y, x1, y1, buffer, temp);
+    }
+    _GfxA.Pen = -1; // the pixel functions may change the pen of the RastPort
+}
+
+void _GfxSetPen(Color color)
+{
+    if (_GfxA.Pen >= 0 && color.Equals(_GfxA.PenColor))
+        return;
+    _GfxA.PenColor = color;
+    int pen = _GfxPen(color);
+    if (pen == _GfxA.Pen)
+        return;
+    _GfxA.Pen = pen;
+    unsafe
+    {
+        __gfx_SetAPen(&_GfxA.RastPort[0], pen);
+    }
+}
+
+// Fills the rows top..bottom from left to right (inclusive), within the clip rectangle.
+void _GfxSpan(int left, int top, int right, int bottom)
+{
+    var c = _GfxA.Clip;
+    int x0 = Math.Max(left, c.X);
+    int y0 = Math.Max(top, c.Y);
+    int x1 = Math.Min(right, c.X + c.Width - 1);
+    int y1 = Math.Min(bottom, c.Y + c.Height - 1);
+    if (x0 > x1 || y0 > y1)
+        return;
+    unsafe
+    {
+        __gfx_RectFill(&_GfxA.RastPort[0], x0, y0, x1, y1);
+    }
+}
+
+// How far each row of a rounded corner of the radius is indented (index: the row from the top or the bottom), computed
+// once per radius: radius - sqrt(radius^2 - (radius - row - 0.5)^2), rounded, in integers (in half pixels).
+int[] _GfxInsets(int radius)
+{
+    while (_GfxA.Insets.Count() <= radius)
+        _GfxA.Insets.Add(new int[0]);
+    var known = _GfxA.Insets.Get(radius);
+    if (known.Length == radius)
+        return known;
+    var rows = new int[radius];
+    for (var dy = 0; dy < radius; dy += 1)
+    {
+        int d2 = 2 * radius - 2 * dy - 1; // (radius - dy - 0.5) in half pixels
+        int half2 = _GfxSqrt(4 * radius * radius - d2 * d2); // the half width at that row, in half pixels
+        rows[dy] = radius - (half2 + 1) / 2;
+    }
+    _GfxA.Insets.Set(radius, rows);
+    return rows;
+}
+
+void _GfxRoundRect(Rect r, int radius, int width)
+{
+    if (r.Width <= 0 || r.Height <= 0)
+        return;
+    int rad = Math.Clamp(radius, 0, Math.Min(r.Width, r.Height) / 2);
+    var insets = _GfxInsets(rad);
+    int right = r.X + r.Width - 1;
+    int bottom = r.Y + r.Height - 1;
+    if (width <= 0)
+    {
+        // filled: the corner rows (runs of equal indents), then the middle
+        int dy = 0;
+        while (dy < rad)
+        {
+            int inset = insets[dy];
+            int end = dy;
+            while (end + 1 < rad && insets[end + 1] == inset)
+                end += 1;
+            _GfxSpan(r.X + inset, r.Y + dy, right - inset, r.Y + end);
+            _GfxSpan(r.X + inset, bottom - end, right - inset, bottom - dy);
+            dy = end + 1;
+        }
+        _GfxSpan(r.X, r.Y + rad, right, bottom - rad);
+        return;
+    }
+    // an outline: the bands at the top and the bottom, the sides between them
+    int w = Math.Min(width, Math.Min(r.Width, r.Height) / 2);
+    for (var dy = 0; dy < Math.Max(rad, w); dy += 1)
+    {
+        int inset = dy < rad ? insets[dy] : 0;
+        if (dy < w)
+        {
+            _GfxSpan(r.X + inset, r.Y + dy, right - inset, r.Y + dy);
+            _GfxSpan(r.X + inset, bottom - dy, right - inset, bottom - dy);
+        }
+        else
+        {
+            _GfxSpan(r.X + inset, r.Y + dy, r.X + inset + w - 1, r.Y + dy);
+            _GfxSpan(right - inset - w + 1, r.Y + dy, right - inset, r.Y + dy);
+            _GfxSpan(r.X + inset, bottom - dy, r.X + inset + w - 1, bottom - dy);
+            _GfxSpan(right - inset - w + 1, bottom - dy, right - inset, bottom - dy);
+        }
+    }
+    int top = r.Y + Math.Max(rad, w);
+    int low = bottom - Math.Max(rad, w);
+    _GfxSpan(r.X, top, r.X + w - 1, low);
+    _GfxSpan(right - w + 1, top, right, low);
+}
+
+// A coordinate of a command (1/16 pixels) in half pixels, rounded.
+int _GfxHalves(int v)
+{
+    return v >= 0 ? (v + 4) >> 3 : -((-v + 3) >> 3);
+}
+
+// floor(a / 2) for negative numbers too
+int _GfxHalf(int a)
+{
+    return a >= 0 ? a / 2 : -((-a + 1) / 2);
+}
+
+void _GfxCircle(int cx, int cy, int radius)
+{
+    // in half pixels: the rows from the top, each a run of pixels around the center
+    int cx2 = _GfxHalves(cx);
+    int cy2 = _GfxHalves(cy);
+    int r2 = _GfxHalves(radius);
+    int top = _GfxHalf(cy2 - r2) - 1;
+    int bottom = _GfxHalf(cy2 + r2) + 1;
+    int runStart = top;
+    int runLeft = 0;
+    int runRight = -1;
+    for (var y = top; y <= bottom + 1; y += 1)
+    {
+        int left = 0;
+        int right = -1;
+        int dy2 = 2 * y + 1 - cy2; // the center of the row, relative to the center of the circle
+        if (y <= bottom && dy2 < r2 && -dy2 < r2)
+        {
+            int half2 = _GfxSqrt(r2 * r2 - dy2 * dy2);
+            left = _GfxHalf(cx2 - half2 + 1);
+            right = _GfxHalf(cx2 + half2 + 1) - 1;
+        }
+        if (left != runLeft || right != runRight)
+        {
+            if (runRight >= runLeft)
+                _GfxSpan(runLeft, runStart, runRight, y - 1);
+            runStart = y;
+            runLeft = left;
+            runRight = right;
+        }
+    }
+}
+
+// A bitmap of the size of the inside of the window, like the screen's (friend), and the RastPort for it.
+bool _GfxBitMap()
+{
+    if (_GfxA.BitMap != null && _GfxA.BitMapWidth == _GfxA.Width && _GfxA.BitMapHeight == _GfxA.Height)
+        return true;
+    unsafe
+    {
+        if (_GfxA.BitMap != null)
+        {
+            __gfx_WaitBlit();
+            __gfx_FreeBitMap(_GfxA.BitMap);
+            _GfxA.BitMap = null;
+        }
+        if (_GfxA.Width <= 0 || _GfxA.Height <= 0)
+            return false;
+        void* windowRp = *(void**)((uint8*)_GfxA.Window + 50);    // Window.RPort
+        void* friendBm = *(void**)((uint8*)windowRp + 4);          // RastPort.BitMap
+        int depth = (int)*((uint8*)friendBm + 5);                  // BitMap.Depth
+        _GfxA.BitMap = __gfx_AllocBitMap(_GfxA.Width, _GfxA.Height, depth, 0, friendBm);
+        if (_GfxA.BitMap == null)
+            return false;
+        _GfxA.BitMapWidth = _GfxA.Width;
+        _GfxA.BitMapHeight = _GfxA.Height;
+        void* rp = &_GfxA.RastPort[0];
+        __gfx_InitRastPort(rp);
+        *(void**)((uint8*)rp + 4) = _GfxA.BitMap;
+        __gfx_SetFont(rp, _GfxA.Font);
+        __gfx_SetDrMd(rp, 0); // JAM1: text without a background
+        _GfxA.Pen = -1;
+        return true;
+    }
+}
+
+// The size of the inside of the window (without its borders).
+void _GfxInnerSize()
+{
+    unsafe
+    {
+        uint8* w = (uint8*)_GfxA.Window;
+        _GfxA.Width = (int)*(int16*)(w + 8) - (int)w[54] - (int)w[56];
+        _GfxA.Height = (int)*(int16*)(w + 10) - (int)w[55] - (int)w[57];
+    }
+}
+
+// One IntuiMessage: class at 20, code at 24, qualifier at 26, the mouse at 32 and 34 (relative to the window).
+// A key press with the modifier keys of its message (Ctrl, Shift and Alt are set from the qualifier first).
+void _GfxAKey(Key key)
+{
+    _GfxA.Keys.Add(key);
+    _GfxA.Mods.Add(_GfxModifiers(_GfxA.Ctrl, _GfxA.Shift, _GfxA.Alt));
+}
+
+void _GfxMessage(uint8* m)
+{
+    unsafe
+    {
+        int cls = *(int*)(m + 20);
+        int code = (int)*(uint16*)(m + 24);
+        int qualifier = (int)*(uint16*)(m + 26);
+        uint8* w = (uint8*)_GfxA.Window;
+        int mx = (int)*(int16*)(m + 32) - (int)w[54];
+        int my = (int)*(int16*)(m + 34) - (int)w[55];
+        _GfxA.Shift = (qualifier & 3) != 0;
+        _GfxA.Ctrl = (qualifier & 8) != 0;
+        _GfxA.Alt = (qualifier & 0x30) != 0;
+        switch (cls)
+        {
+        case _IdcmpCloseWindow:
+            if (_GfxA.Confirm)
+                _GfxA.CloseRequested = true;
+            else
+                _GfxA.Closed = true;
+            break;
+        case _IdcmpNewSize:
+            _GfxInnerSize();
+            _GfxA.Stale = true;
+            break;
+        case _IdcmpMouseMove:
+            _GfxA.MouseX = mx;
+            _GfxA.MouseY = my;
+            break;
+        case _IdcmpMouseButtons:
+            _GfxA.MouseX = mx;
+            _GfxA.MouseY = my;
+            if (code == _SelectDown)
+            {
+                _GfxA.MouseDown = true;
+                _GfxA.Pressed = true;
+            }
+            else if (code == _SelectUp)
+            {
+                _GfxA.MouseDown = false;
+                _GfxA.Released = true;
+            }
+            else if (code == _MenuDown)
+            {
+                _GfxA.RightDown = true;
+                _GfxA.RightPressed = true;
+            }
+            else if (code == _MenuUp)
+            {
+                _GfxA.RightDown = false;
+                _GfxA.RightReleased = true;
+            }
+            else if (code == _MiddleDown)
+            {
+                _GfxA.MiddleDown = true;
+                _GfxA.MiddlePressed = true;
+            }
+            else if (code == _MiddleUp)
+            {
+                _GfxA.MiddleDown = false;
+                _GfxA.MiddleReleased = true;
+            }
+            // follow the mouse while a button is held
+            bool held = _GfxA.MouseDown || _GfxA.RightDown || _GfxA.MiddleDown;
+            __intuition_ModifyIDCMP(_GfxA.Window, held ? _IdcmpBase | _IdcmpMouseMove : _IdcmpBase);
+            break;
+        case _IdcmpVanillaKey:
+            _GfxVanilla(code);
+            break;
+        case _IdcmpRawKey:
+            _GfxRawKey(code);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+// A key with a character (VANILLAKEY: Latin-1, control characters for Ctrl+letter).
+void _GfxVanilla(int c)
+{
+    switch (c)
+    {
+    case 8: _GfxAKey(Key.Backspace); return;
+    case 9: _GfxAKey(Key.Tab); return;
+    case 13: _GfxAKey(Key.Enter); return;
+    case 27: _GfxAKey(Key.Escape); return;
+    case 127: _GfxAKey(Key.Delete); return;
+    default: break;
+    }
+    if (c >= 1 && c <= 26)
+    {
+        _GfxAKey((Key)((int)Key.A + c - 1)); // Ctrl+A ... Ctrl+Z
+        return;
+    }
+    if (c == 32)
+        _GfxAKey(Key.Space);
+    else if (c == 43) // +
+        _GfxAKey(Key.Plus);
+    else if (c == 45) // -
+        _GfxAKey(Key.Minus);
+    else if (c == 44) // ,
+        _GfxAKey(Key.Comma);
+    else if (c == 46) // .
+        _GfxAKey(Key.Period);
+    if (c >= 32 && c != 127 && !(c >= 128 && c < 160))
+        _GfxAppendUtf8(_GfxA.Text, c);
+}
+
+// A key without a character (RAWKEY): the cursor keys, the function keys, the wheel of NewMouse.
+void _GfxRawKey(int code)
+{
+    switch (code)
+    {
+    case 0x4C: _GfxAKey(Key.Up); break;
+    case 0x4D: _GfxAKey(Key.Down); break;
+    case 0x4E: _GfxAKey(Key.Right); break;
+    case 0x4F: _GfxAKey(Key.Left); break;
+    case 0x7A: _GfxA.Wheel += 1; break;
+    case 0x7B: _GfxA.Wheel -= 1; break;
+    default:
+        if (code >= 0x50 && code <= 0x59)
+            _GfxAKey((Key)((int)Key.F1 + code - 0x50));
+        break;
+    }
+}
+
+// Opens timer.device for the timed waits of Pump (once); false if it cannot be opened.
+bool _GfxTimer()
+{
+    if (_GfxA.TimerIo != null)
+        return true;
+    if (_GfxA.NoTimer)
+        return false;
+    unsafe
+    {
+        void* port = __exec_CreateMsgPort();
+        void* io = port != null ? __exec_CreateIORequest(port, 40) : null; // struct timerequest
+        if (io != null && __exec_OpenDevice("timer.device".CStr(), 1, io, 0) == 0) // UNIT_VBLANK
+        {
+            _GfxA.TimerPort = port;
+            _GfxA.TimerIo = io;
+            return true;
+        }
+        if (io != null)
+            __exec_DeleteIORequest(io);
+        if (port != null)
+            __exec_DeleteMsgPort(port);
+    }
+    _GfxA.NoTimer = true;
+    return false;
+}
+
+struct _WindowOs
+{
+    static bool Supported() { return true; }
+
+    // a frame takes long: the Ui wakes the program for no frames of its own (the text cursor does not blink)
+    static bool Blinks() { return false; }
+    // Update waits for the frames of Window.SetFrameRate itself
+    static bool PacesFrames() { return false; }
+
+    // 0: open, 3: failed, 4: a window is already open, 5: AmigaOS is older than 3.0
+    static int Open(string title, int width, int height)
+    {
+        if (_GfxA.Open)
+            return 4;
+        unsafe
+        {
+            void* gfx = __exec_OpenLibrary("graphics.library".CStr(), 39);
+            void* intuition = __exec_OpenLibrary("intuition.library".CStr(), 39);
+            if (gfx == null || intuition == null)
+            {
+                if (gfx != null)
+                    __exec_CloseLibrary(gfx);
+                if (intuition != null)
+                    __exec_CloseLibrary(intuition);
+                return 5;
+            }
+            __cs_amiga_set(_VarGfxBase, (int)(nint)gfx);
+            __cs_amiga_set(_VarIntuitionBase, (int)(nint)intuition);
+            _GfxA = _GfxAmiga { Gfx = gfx, Intuition = intuition, Pens = Dictionary<uint32, int>.Create(), Keys = List<Key>.Create(), Mods = List<KeyModifiers>.Create(),
+                              Images = List<_GfxChunky>.Create(), TempRastPort = new uint8[100], Chunky = new uint8[0],
+                              Text = StringBuilder.Create(), RastPort = new uint8[100], Pen = -1, MouseX = -1, MouseY = -1,
+                              Insets = List<int[]>.Create(), Chars = new uint8[256], Stale = true };
+            _GfxA.Title = _GfxLatin1(title);
+            // the mouse moving is reported only while the button is held (dragging a slider, selecting text): a frame
+            // for every move, to see what is under the mouse, takes too long on a 68000
+            int idcmp = _IdcmpBase;
+            int[] tags = [
+                unchecked((int)0x80000076u), width,                         // WA_InnerWidth
+                unchecked((int)0x80000077u), height,                        // WA_InnerHeight
+                unchecked((int)0x8000006Eu), (int)(nint)&_GfxA.Title[0],     // WA_Title
+                unchecked((int)0x8000006Au), idcmp,                         // WA_IDCMP
+                unchecked((int)0x80000082u), 1,                             // WA_DragBar
+                unchecked((int)0x80000083u), 1,                             // WA_DepthGadget
+                unchecked((int)0x80000084u), 1,                             // WA_CloseGadget
+                unchecked((int)0x80000081u), 1,                             // WA_SizeGadget
+                unchecked((int)0x80000072u), 120,                           // WA_MinWidth
+                unchecked((int)0x80000073u), 60,                            // WA_MinHeight
+                unchecked((int)0x80000074u), -1,                            // WA_MaxWidth: the screen's
+                unchecked((int)0x80000075u), -1,                            // WA_MaxHeight
+                unchecked((int)0x80000086u), 1,                             // WA_ReportMouse
+                unchecked((int)0x8000008Au), 1,                             // WA_RMBTrap: no menus
+                unchecked((int)0x8000008Du), 1,                             // WA_SmartRefresh
+                unchecked((int)0x80000087u), 1,                             // WA_NoCareRefresh
+                unchecked((int)0x80000089u), 1,                             // WA_Activate
+                0];                                                         // TAG_DONE
+            void* window = __intuition_OpenWindowTagList(null, &tags[0]);
+            if (window == null)
+            {
+                __exec_CloseLibrary(intuition);
+                __exec_CloseLibrary(gfx);
+                _GfxA = _GfxAmiga { };
+                return 3;
+            }
+            _GfxA.Window = window;
+            _GfxA.Open = true;
+            _GfxA.Port = *(void**)((uint8*)window + 86);                  // Window.UserPort
+            void* screen = *(void**)((uint8*)window + 46);                // Window.WScreen
+            _GfxA.ColorMap = *(void**)((uint8*)screen + 44 + 4);           // Screen.ViewPort.ColorMap
+            // the system font (fixed width): GfxBase->DefaultFont
+            void* font = *(void**)((uint8*)gfx + 154);
+            _GfxA.Font = font;
+            _GfxA.FontHeight = (int)*(uint16*)((uint8*)font + 20);        // tf_YSize
+            _GfxA.FontWidth = (int)*(uint16*)((uint8*)font + 24);         // tf_XSize
+            _GfxA.FontBaseline = (int)*(uint16*)((uint8*)font + 26);      // tf_Baseline
+            _GfxInnerSize();
+            return 0;
+        }
+    }
+
+    static bool Pump(int waitMs)
+    {
+        if (!_GfxA.Open)
+            return false;
+        unsafe
+        {
+            // a wait for input (WaitPort returns at once if a message is there), or for input or the timer: the port is
+            // empty here (every message was taken in the last round), so a message that came since has set its signal
+            if (waitMs > 0 && !_GfxA.Closed && _GfxTimer())
+            {
+                uint8* io = (uint8*)_GfxA.TimerIo;
+                *(uint16*)(io + 28) = 9;                          // io_Command: TR_ADDREQUEST
+                *(int*)(io + 32) = waitMs / 1000;                 // tv_secs
+                *(int*)(io + 36) = (waitMs % 1000) * 1000;        // tv_micro
+                __exec_SendIO(io);
+                int portSignal = 1 << (int)*((uint8*)_GfxA.Port + 15);      // mp_SigBit
+                int timerSignal = 1 << (int)*((uint8*)_GfxA.TimerPort + 15);
+                __exec_Wait(portSignal | timerSignal);
+                if (__exec_CheckIO(io) == null)
+                    __exec_AbortIO(io);
+                __exec_WaitIO(io);
+                __exec_SetSignal(0, timerSignal);
+            }
+            else if (waitMs != 0 && !_GfxA.Closed)
+                __exec_WaitPort(_GfxA.Port);
+            // everything that is waiting goes into one frame: a quick click (pressed and released) is one frame, which a
+            // Ui handles as a click
+            while (true)
+            {
+                uint8* m = (uint8*)__exec_GetMsg(_GfxA.Port);
+                if (m == null)
+                    break;
+                _GfxMessage(m);
+                __exec_ReplyMsg(m);
+            }
+        }
+        return !_GfxA.Closed;
+    }
+
+    static Input TakeInput()
+    {
+        var input = Input.Create();
+        if (!_GfxA.Open)
+            return input;
+        input.MouseX = _GfxA.MouseX;
+        input.MouseY = _GfxA.MouseY;
+        input.MouseDown = _GfxA.MouseDown;
+        input.MousePressed = _GfxA.Pressed;
+        input.MouseReleased = _GfxA.Released;
+        input.RightDown = _GfxA.RightDown;
+        input.RightPressed = _GfxA.RightPressed;
+        input.RightReleased = _GfxA.RightReleased;
+        input.MiddleDown = _GfxA.MiddleDown;
+        input.MiddlePressed = _GfxA.MiddlePressed;
+        input.MiddleReleased = _GfxA.MiddleReleased;
+        input.Wheel = _GfxA.Wheel;
+        input.Modifiers = List<KeyModifiers>.Create();
+        for (var i = 0; i < _GfxA.Keys.Count(); i += 1)
+            input.AddKey(_GfxA.Keys.Get(i), _GfxA.Mods.Get(i));
+        input.Text = _GfxA.Text.ToString();
+        input.Ctrl = _GfxA.Ctrl;
+        input.Shift = _GfxA.Shift;
+        input.Alt = _GfxA.Alt;
+        input.CloseRequested = _GfxA.CloseRequested;
+        _GfxA.CloseRequested = false;
+        _GfxA.Pressed = false;
+        _GfxA.Released = false;
+        _GfxA.RightPressed = false;
+        _GfxA.RightReleased = false;
+        _GfxA.MiddlePressed = false;
+        _GfxA.MiddleReleased = false;
+        _GfxA.Wheel = 0;
+        _GfxA.Keys.Clear();
+        _GfxA.Mods.Clear();
+        _GfxA.Text.Clear();
+        return input;
+    }
+
+    static int Width() { return _GfxA.Width; }
+    static int Height() { return _GfxA.Height; }
+    static double Scale() { return 1.0; }
+
+    static void Present(Image image) { } // a whole frame as an image (Window.Show(image)) is not shown
+
+    static void SetPointer(Cursor cursor) { }
+
+    // the frame is drawn by the window manager (X11), the browser or Intuition: no dark frame to ask for
+    static void DarkFrame(bool dark) { }
+
+    // there is no setting of the system to read (yet): unknown
+    static int SystemTheme() { return -1; }
+
+    static void SetTitle(string title)
+    {
+        if (!_GfxA.Open)
+            return;
+        _GfxA.Title = _GfxLatin1(title);
+        unsafe
+        {
+            __intuition_SetWindowTitles(_GfxA.Window, (char*)&_GfxA.Title[0], (char*)(nint)(-1));
+        }
+    }
+
+    static void ConfirmClose(bool confirm) { _GfxA.Confirm = confirm; }
+
+    static void Close()
+    {
+        if (!_GfxA.Open)
+            return;
+        unsafe
+        {
+            if (_GfxA.TimerIo != null)
+            {
+                __exec_CloseDevice(_GfxA.TimerIo);
+                __exec_DeleteIORequest(_GfxA.TimerIo);
+            }
+            if (_GfxA.TimerPort != null)
+                __exec_DeleteMsgPort(_GfxA.TimerPort);
+            __intuition_CloseWindow(_GfxA.Window);
+            __gfx_WaitBlit();
+            if (_GfxA.BitMap != null)
+                __gfx_FreeBitMap(_GfxA.BitMap);
+            if (_GfxA.TempBitMap != null)
+                __gfx_FreeBitMap(_GfxA.TempBitMap);
+            foreach (var pen in _GfxA.Pens.Values())
+                __gfx_ReleasePen(_GfxA.ColorMap, pen);
+            __exec_CloseLibrary(_GfxA.Intuition);
+            __exec_CloseLibrary(_GfxA.Gfx);
+            __cs_amiga_set(_VarIntuitionBase, 0);
+            __cs_amiga_set(_VarGfxBase, 0);
+        }
+        _GfxA = _GfxAmiga { };
+    }
+
+    static string GetClipboard() { return _GfxClipboardText; }
+    static void SetClipboard(string text) { _GfxClipboardText = text; }
+}

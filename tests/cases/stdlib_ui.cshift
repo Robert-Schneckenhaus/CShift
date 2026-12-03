@@ -13,6 +13,8 @@
 // expect-exit: 0
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Image;
 using System.Ui;
 
@@ -103,9 +105,9 @@ void Draw(Ui ui, ref App app, ref Rects rects)
     }
 }
 
-UiInput Click(Rect r)
+Input Click(Rect r)
 {
-    var input = UiInput.Create();
+    var input = Input.Create();
     input.MouseX = r.X + r.Width / 2;
     input.MouseY = r.Y + r.Height / 2;
     input.MousePressed = true;
@@ -113,16 +115,16 @@ UiInput Click(Rect r)
     return input;
 }
 
-UiInput Keys(ReadOnlySlice<Key> keys, string text)
+Input Keys(ReadOnlySlice<Key> keys, string text)
 {
-    var input = UiInput.Create();
+    var input = Input.Create();
     foreach (var k in keys)
         input.Keys.Add(k);
     input.Text = text;
     return input;
 }
 
-Image Frame(Ui ui, ref App app, ref Rects rects, UiInput input)
+Image Frame(Ui ui, ref App app, ref Rects rects, Input input)
 {
     ui.Begin(input, 300, 600, 1.0);
     Draw(ui, ref app, ref rects);
@@ -134,7 +136,7 @@ int Main()
     var ui = Ui.Create();
     var app = App { Name = "", Picked = -1 };
     var rects = Rects { };
-    var none = UiInput.Create();
+    var none = Input.Create();
 
     // the first frame: the panel does not know its height yet, so the Ui asks for another frame at once
     Frame(ui, ref app, ref rects, none);
@@ -174,7 +176,7 @@ int Main()
     Check(ui.HasFocus("Check"), "the check box has the focus after Tab");
 
     // the slider: pressed at its left end, then one step to the right with the keyboard
-    var press = UiInput.Create();
+    var press = Input.Create();
     press.MouseX = rects.Level.X;
     press.MouseY = rects.Level.Y + rects.Level.Height / 2;
     press.MousePressed = true;
@@ -195,7 +197,7 @@ int Main()
 
     // the mouse wheel moves the content of the scroll area up
     int before = rects.Item0.Y;
-    var wheel = UiInput.Create();
+    var wheel = Input.Create();
     wheel.MouseX = rects.Scroll.X + 10;
     wheel.MouseY = rects.Scroll.Y + 10;
     wheel.Wheel = -1;

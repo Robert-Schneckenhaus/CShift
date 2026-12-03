@@ -1,6 +1,7 @@
 namespace System.Image;
 
 using System;
+using System.Drawing;
 using System.Compression;
 
 // PNG (ISO/IEC 15948): decoding of all color types, bit depths and interlacing; encoding with a palette for up to 256

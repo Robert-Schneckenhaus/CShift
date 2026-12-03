@@ -1,0 +1,575 @@
+namespace System.Drawing;
+
+using System;
+
+//! The basic types of 2D graphics that [System.Image], [System.Graphics] and [System.Ui] share: [Color], [Point],
+//! [Size], [Rect] and [Vector2]. Positions are in pixels, `X` to the right and `Y` down from the top left corner.
+//!
+//! ```
+//! using System.Drawing;
+//!
+//! var player = Rect.Create(10, 20, 16, 16);
+//! var coin = Rect.Create(18, 30, 8, 8);
+//! if (player.Intersects(coin))
+//!     Console.WriteLine("collected at " + coin.Center().ToString());
+//! var shadow = Color.Black().WithAlpha(128);
+//! ```
+
+/// A color: alpha, red, green and blue, from 0 to 255 each (an alpha of 0 is transparent, 255 opaque).
+///
+/// ```
+/// var red = Color.FromRgb(255, 0, 0);
+/// uint32 argb = red.ToArgb();                 // 0xFFFF0000
+/// var same = Color.FromArgb(argb);
+/// var sky = Color.FromRgb(0x87CEEBu);         // 0xRRGGBB, as in CSS
+/// ```
+struct Color : IEquatable<Color>, IHashable
+{
+    /// Alpha: 0 is transparent, 255 opaque.
+    uint8 A;
+    /// Red.
+    uint8 R;
+    /// Green.
+    uint8 G;
+    /// Blue.
+    uint8 B;
+
+    /// A color from its four components (0 to 255 each).
+    /// @panics when a component is not 0 to 255.
+    static Color FromArgb(int alpha, int red, int green, int blue)
+    {
+        if (alpha < 0 || alpha > 255 || red < 0 || red > 255 || green < 0 || green > 255 || blue < 0 || blue > 255)
+            Environment.Panic("Color.FromArgb: the components must be 0 to 255 (" + alpha.ToString() + ", " + red.ToString() + ", " +
+                              green.ToString() + ", " + blue.ToString() + ")");
+        return Color { A = (uint8)alpha, R = (uint8)red, G = (uint8)green, B = (uint8)blue };
+    }
+
+    /// An opaque color from red, green and blue (0 to 255 each).
+    /// @panics when a component is not 0 to 255.
+    static Color FromRgb(int red, int green, int blue)
+    {
+        return FromArgb(255, red, green, blue);
+    }
+
+    /// A color from a 32-bit value `0xAARRGGBB` (the value of [Color.ToArgb] and of `Image.Pixels`).
+    static Color FromArgb(uint32 argb)
+    {
+        return Color { A = (uint8)(argb >> 24), R = (uint8)(argb >> 16), G = (uint8)(argb >> 8), B = (uint8)argb };
+    }
+
+    /// An opaque color from a 24-bit value `0xRRGGBB` (the notation of CSS and of paint programs).
+    static Color FromRgb(uint32 rgb)
+    {
+        return FromArgb(0xFF000000u | (rgb & 0x00FFFFFFu));
+    }
+
+    /// An opaque color from hue (degrees, 0 red, 120 green, 240 blue; any value, it wraps around), saturation and
+    /// value (0.0 to 1.0 each; clamped). Useful for rainbows and for colors that change smoothly.
+    static Color FromHsv(double hue, double saturation, double value)
+    {
+        double s = Math.Clamp(saturation, 0.0, 1.0);
+        double v = Math.Clamp(value, 0.0, 1.0);
+        double h = hue - Math.Floor(hue / 360.0) * 360.0;
+        double c = v * s;
+        double x = c * (1.0 - Math.Abs(h / 60.0 - Math.Floor(h / 120.0) * 2.0 - 1.0));
+        double m = v - c;
+        double r = 0.0;
+        double g = 0.0;
+        double b = 0.0;
+        if (h < 60.0)
+        {
+            r = c;
+            g = x;
+        }
+        else if (h < 120.0)
+        {
+            r = x;
+            g = c;
+        }
+        else if (h < 180.0)
+        {
+            g = c;
+            b = x;
+        }
+        else if (h < 240.0)
+        {
+            g = x;
+            b = c;
+        }
+        else if (h < 300.0)
+        {
+            r = x;
+            b = c;
+        }
+        else
+        {
+            r = c;
+            b = x;
+        }
+        return FromRgb(_Channel(r + m), _Channel(g + m), _Channel(b + m));
+    }
+
+    /// The color as a 32-bit value `0xAARRGGBB`.
+    uint32 ToArgb()
+    {
+        return ((uint32)A << 24) | ((uint32)R << 16) | ((uint32)G << 8) | B;
+    }
+
+    /// The same color with another alpha (0 to 255; clamped).
+    Color WithAlpha(int alpha)
+    {
+        return Color { A = (uint8)Math.Clamp(alpha, 0, 255), R = R, G = G, B = B };
+    }
+
+    /// The color between this one (`t` = 0.0) and `other` (`t` = 1.0; clamped), all four components mixed.
+    Color Lerp(Color other, double t)
+    {
+        double k = Math.Clamp(t, 0.0, 1.0);
+        return Color
+        {
+            A = (uint8)_Mix((int)A, (int)other.A, k),
+            R = (uint8)_Mix((int)R, (int)other.R, k),
+            G = (uint8)_Mix((int)G, (int)other.G, k),
+            B = (uint8)_Mix((int)B, (int)other.B, k)
+        };
+    }
+
+    /// Red, green and blue multiplied by `factor` (below 1.0 darker, above brighter; each clamped to 255), the same
+    /// alpha.
+    Color Scale(double factor)
+    {
+        double f = Math.Max(factor, 0.0);
+        return Color { A = A, R = (uint8)_Channel((double)R * f / 255.0), G = (uint8)_Channel((double)G * f / 255.0), B = (uint8)_Channel((double)B * f / 255.0) };
+    }
+
+    /// This color painted over `background` with its alpha ("source over"): what a canvas does with a pixel.
+    Color Over(Color background)
+    {
+        int alpha = (int)A;
+        if (alpha == 255)
+            return this;
+        if (alpha == 0)
+            return background;
+        int outAlpha = alpha + (int)background.A * (255 - alpha) / 255;
+        if (outAlpha == 0)
+            return Transparent();
+        return Color
+        {
+            A = (uint8)outAlpha,
+            R = (uint8)(((int)R * alpha + (int)background.R * (int)background.A * (255 - alpha) / 255) / outAlpha),
+            G = (uint8)(((int)G * alpha + (int)background.G * (int)background.A * (255 - alpha) / 255) / outAlpha),
+            B = (uint8)(((int)B * alpha + (int)background.B * (int)background.A * (255 - alpha) / 255) / outAlpha)
+        };
+    }
+
+    /// Whether the alpha is 255.
+    bool IsOpaque() { return A == 255; }
+
+    /// Whether the alpha is 0.
+    bool IsTransparent() { return A == 0; }
+
+    /// Transparent white, `0x00FFFFFF` (like `Color.Transparent` of .NET; `Image.Create` fills with transparent
+    /// black, 0).
+    static Color Transparent() { return FromArgb(0x00FFFFFFu); }
+    /// Opaque black.
+    static Color Black() { return FromArgb(0xFF000000u); }
+    /// Opaque white.
+    static Color White() { return FromArgb(0xFFFFFFFFu); }
+    /// Gray, `#808080`.
+    static Color Gray() { return FromArgb(0xFF808080u); }
+    /// Dark gray, `#404040`.
+    static Color DarkGray() { return FromArgb(0xFF404040u); }
+    /// Light gray, `#C0C0C0`.
+    static Color LightGray() { return FromArgb(0xFFC0C0C0u); }
+    /// Red, `#FF0000`.
+    static Color Red() { return FromArgb(0xFFFF0000u); }
+    /// Green, `#00FF00`.
+    static Color Green() { return FromArgb(0xFF00FF00u); }
+    /// Blue, `#0000FF`.
+    static Color Blue() { return FromArgb(0xFF0000FFu); }
+    /// Yellow, `#FFFF00`.
+    static Color Yellow() { return FromArgb(0xFFFFFF00u); }
+    /// Cyan, `#00FFFF`.
+    static Color Cyan() { return FromArgb(0xFF00FFFFu); }
+    /// Magenta, `#FF00FF`.
+    static Color Magenta() { return FromArgb(0xFFFF00FFu); }
+    /// Orange, `#FFA500`.
+    static Color Orange() { return FromArgb(0xFFFFA500u); }
+
+    /// Whether all four components are the same.
+    bool Equals(Color other)
+    {
+        return A == other.A && R == other.R && G == other.G && B == other.B;
+    }
+
+    /// A hash code (the ARGB value).
+    int GetHashCode()
+    {
+        return (int)ToArgb();
+    }
+
+    /// The color as text: `#AARRGGBB`.
+    string ToString()
+    {
+        return "#" + ToArgb().ToString("X8");
+    }
+
+    // 0.0 .. 1.0 -> 0 .. 255
+    static int _Channel(double value)
+    {
+        return Math.Clamp((int)Math.Round(value * 255.0), 0, 255);
+    }
+
+    static int _Mix(int a, int b, double t)
+    {
+        return a + (int)Math.Round((double)(b - a) * t);
+    }
+}
+
+/// A position in pixels: `X` to the right, `Y` down; (0, 0) is the top left corner.
+struct Point : IEquatable<Point>, IHashable
+{
+    /// The horizontal position.
+    int X;
+    /// The vertical position.
+    int Y;
+
+    /// The point (`x`, `y`).
+    static Point Create(int x, int y)
+    {
+        return Point { X = x, Y = y };
+    }
+
+    /// The point (0, 0).
+    static Point Zero()
+    {
+        return Point { X = 0, Y = 0 };
+    }
+
+    /// This point moved by `other`.
+    Point Add(Point other)
+    {
+        return Point { X = X + other.X, Y = Y + other.Y };
+    }
+
+    /// This point moved back by `other`: the distance from `other` to this point.
+    Point Subtract(Point other)
+    {
+        return Point { X = X - other.X, Y = Y - other.Y };
+    }
+
+    /// This point moved by (`dx`, `dy`).
+    Point Offset(int dx, int dy)
+    {
+        return Point { X = X + dx, Y = Y + dy };
+    }
+
+    /// Both coordinates multiplied by `factor`.
+    Point Scale(int factor)
+    {
+        return Point { X = X * factor, Y = Y * factor };
+    }
+
+    /// The point as a [Vector2].
+    Vector2 ToVector()
+    {
+        return Vector2 { X = (double)X, Y = (double)Y };
+    }
+
+    /// Whether both coordinates are equal.
+    bool Equals(Point other)
+    {
+        return X == other.X && Y == other.Y;
+    }
+
+    /// A hash code of both coordinates.
+    int GetHashCode()
+    {
+        return unchecked(X * 73856093 ^ Y * 19349663);
+    }
+
+    /// "(x, y)".
+    string ToString()
+    {
+        return $"({X}, {Y})";
+    }
+}
+
+/// A size in pixels.
+struct Size : IEquatable<Size>, IHashable
+{
+    /// The width.
+    int Width;
+    /// The height.
+    int Height;
+
+    /// A size of `width` x `height`.
+    static Size Create(int width, int height)
+    {
+        return Size { Width = width, Height = height };
+    }
+
+    /// Whether the width or the height is 0 or less.
+    bool IsEmpty()
+    {
+        return Width <= 0 || Height <= 0;
+    }
+
+    /// The number of pixels (0 for an empty size).
+    int Area()
+    {
+        return IsEmpty() ? 0 : Width * Height;
+    }
+
+    /// Both sides multiplied by `factor`.
+    Size Scale(int factor)
+    {
+        return Size { Width = Width * factor, Height = Height * factor };
+    }
+
+    /// Whether both sides are equal.
+    bool Equals(Size other)
+    {
+        return Width == other.Width && Height == other.Height;
+    }
+
+    /// A hash code of both sides.
+    int GetHashCode()
+    {
+        return unchecked(Width * 73856093 ^ Height * 19349663);
+    }
+
+    /// "width x height".
+    string ToString()
+    {
+        return $"{Width} x {Height}";
+    }
+}
+
+/// A rectangle in pixels: X and Y are its top left corner. The right and bottom edges are outside: the rectangle
+/// covers the columns `X` to `X + Width - 1`.
+struct Rect : IEquatable<Rect>, IHashable
+{
+    /// The left edge.
+    int X;
+    /// The top edge.
+    int Y;
+    /// The width in pixels.
+    int Width;
+    /// The height in pixels.
+    int Height;
+
+    /// A rectangle with its top left corner at (x, y).
+    static Rect Create(int x, int y, int width, int height)
+    {
+        return Rect { X = x, Y = y, Width = width, Height = height };
+    }
+
+    /// A rectangle with its top left corner at `position`.
+    static Rect Create(Point position, Size size)
+    {
+        return Rect { X = position.X, Y = position.Y, Width = size.Width, Height = size.Height };
+    }
+
+    /// The rectangle from (`left`, `top`) to (`right`, `bottom`), which are outside.
+    static Rect FromEdges(int left, int top, int right, int bottom)
+    {
+        return Rect { X = left, Y = top, Width = right - left, Height = bottom - top };
+    }
+
+    /// The first column to the right of the rectangle.
+    int Right() { return X + Width; }
+
+    /// The first row below the rectangle.
+    int Bottom() { return Y + Height; }
+
+    /// The top left corner.
+    Point Position() { return Point { X = X, Y = Y }; }
+
+    /// The width and the height.
+    Size Size() { return System.Drawing.Size { Width = Width, Height = Height }; }
+
+    /// The center (rounded down).
+    Point Center() { return Point { X = X + Width / 2, Y = Y + Height / 2 }; }
+
+    /// True if the point lies inside (the right and bottom edges are outside).
+    bool Contains(int x, int y)
+    {
+        return x >= X && y >= Y && x < X + Width && y < Y + Height;
+    }
+
+    /// True if the point lies inside (the right and bottom edges are outside).
+    bool Contains(Point point)
+    {
+        return Contains(point.X, point.Y);
+    }
+
+    /// True if `other` lies completely inside.
+    bool Contains(Rect other)
+    {
+        return other.X >= X && other.Y >= Y && other.X + other.Width <= X + Width && other.Y + other.Height <= Y + Height;
+    }
+
+    /// True if both rectangles share at least one pixel (a collision of two sprites).
+    bool Intersects(Rect other)
+    {
+        return !IsEmpty() && !other.IsEmpty() && other.X < X + Width && X < other.X + other.Width && other.Y < Y + Height &&
+               Y < other.Y + other.Height;
+    }
+
+    /// The part that both rectangles cover (empty if they do not overlap).
+    Rect Intersect(Rect other)
+    {
+        int left = Math.Max(X, other.X);
+        int top = Math.Max(Y, other.Y);
+        int right = Math.Min(X + Width, other.X + other.Width);
+        int bottom = Math.Min(Y + Height, other.Y + other.Height);
+        return Rect { X = left, Y = top, Width = Math.Max(0, right - left), Height = Math.Max(0, bottom - top) };
+    }
+
+    /// The smallest rectangle that covers both (an empty one does not count).
+    Rect Union(Rect other)
+    {
+        if (IsEmpty())
+            return other;
+        if (other.IsEmpty())
+            return this;
+        return FromEdges(Math.Min(X, other.X), Math.Min(Y, other.Y), Math.Max(X + Width, other.X + other.Width),
+                         Math.Max(Y + Height, other.Y + other.Height));
+    }
+
+    /// The rectangle moved by (`dx`, `dy`).
+    Rect Offset(int dx, int dy)
+    {
+        return Rect { X = X + dx, Y = Y + dy, Width = Width, Height = Height };
+    }
+
+    /// The rectangle moved by `delta`.
+    Rect Offset(Point delta)
+    {
+        return Offset(delta.X, delta.Y);
+    }
+
+    /// The rectangle made smaller by `amount` on every side (larger for a negative amount).
+    Rect Shrink(int amount)
+    {
+        return Rect { X = X + amount, Y = Y + amount, Width = Math.Max(0, Width - 2 * amount), Height = Math.Max(0, Height - 2 * amount) };
+    }
+
+    /// True if it covers no pixel.
+    bool IsEmpty() { return Width <= 0 || Height <= 0; }
+
+    /// True if both have the same position and size.
+    bool Equals(Rect other)
+    {
+        return X == other.X && Y == other.Y && Width == other.Width && Height == other.Height;
+    }
+
+    /// A hash code of the position and the size.
+    int GetHashCode()
+    {
+        return unchecked(X * 73856093 ^ Y * 19349663 ^ Width * 83492791 ^ Height * 50331653);
+    }
+
+    /// "(x, y, width x height)".
+    string ToString()
+    {
+        return $"({X}, {Y}, {Width} x {Height})";
+    }
+}
+
+/// A position or a direction with fractions, for movement and physics; [Vector2.ToPoint] rounds it to a pixel.
+///
+/// ```
+/// var velocity = Vector2.Create(1.0, -0.5).Normalized().Scale(120.0);   // 120 pixels a second
+/// position = position.Add(velocity.Scale(window.DeltaTime()));
+/// canvas.DrawImage(sprite, position.ToPoint().X, position.ToPoint().Y);
+/// ```
+struct Vector2 : IEquatable<Vector2>
+{
+    /// The horizontal part.
+    double X;
+    /// The vertical part.
+    double Y;
+
+    /// The vector (`x`, `y`).
+    static Vector2 Create(double x, double y)
+    {
+        return Vector2 { X = x, Y = y };
+    }
+
+    /// The vector (0, 0).
+    static Vector2 Zero()
+    {
+        return Vector2 { X = 0.0, Y = 0.0 };
+    }
+
+    /// The sum of both vectors.
+    Vector2 Add(Vector2 other)
+    {
+        return Vector2 { X = X + other.X, Y = Y + other.Y };
+    }
+
+    /// This vector minus `other`.
+    Vector2 Subtract(Vector2 other)
+    {
+        return Vector2 { X = X - other.X, Y = Y - other.Y };
+    }
+
+    /// Both parts multiplied by `factor`.
+    Vector2 Scale(double factor)
+    {
+        return Vector2 { X = X * factor, Y = Y * factor };
+    }
+
+    /// The dot product.
+    double Dot(Vector2 other)
+    {
+        return X * other.X + Y * other.Y;
+    }
+
+    /// The length.
+    double Length()
+    {
+        return Math.Sqrt(X * X + Y * Y);
+    }
+
+    /// The distance to `other`.
+    double DistanceTo(Vector2 other)
+    {
+        return Subtract(other).Length();
+    }
+
+    /// The same direction with length 1 (the zero vector stays zero).
+    Vector2 Normalized()
+    {
+        double length = Length();
+        if (length == 0.0)
+            return this;
+        return Vector2 { X = X / length, Y = Y / length };
+    }
+
+    /// The vector between this one (`t` = 0.0) and `other` (`t` = 1.0).
+    Vector2 Lerp(Vector2 other, double t)
+    {
+        return Vector2 { X = X + (other.X - X) * t, Y = Y + (other.Y - Y) * t };
+    }
+
+    /// The nearest pixel.
+    Point ToPoint()
+    {
+        return Point { X = (int)Math.Round(X), Y = (int)Math.Round(Y) };
+    }
+
+    /// Whether both parts are equal.
+    bool Equals(Vector2 other)
+    {
+        return X == other.X && Y == other.Y;
+    }
+
+    /// "(x, y)".
+    string ToString()
+    {
+        return $"({X}, {Y})";
+    }
+}
