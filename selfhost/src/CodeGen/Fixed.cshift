@@ -54,7 +54,9 @@ int FixedCount(const ref Compiler cg, TypeRef arg, int file)
     else if (node.Kind == TypeRefKind.Named && node.Args.Length == 0)
     {
         string dotted = string.Join(".", node.Path);
-        int c = LookupConst(cg, file, dotted);
+        int c = StructConst(cg, cg.St[0].FieldOwnerStruct, dotted); // a constant of the struct, in a field's type
+        if (c < 0)
+            c = LookupConst(cg, file, dotted);
         if (c < 0)
             return RecoverCount(cg, node.Loc, "the size of Fixed<T, N> must be a number or an integer constant, not '" + dotted + "'");
         ConstVal v = ConstEvalDecl(cg, c);

@@ -269,15 +269,7 @@ struct Parser
         else if (Check(TokenKind.KwConst))
         {
             Advance();
-            var c = ConstDecl { };
-            c.Type = try ParseType();
-            c.Loc = Cur().Loc;
-            c.Name = try ExpectIdent("constant name");
-            try Expect(TokenKind.Assign, "'=' (a constant must be initialized, e.g. const int X = 5;)");
-            c.Init = try ParseExpr();
-            try Expect(TokenKind.Semi, "';' after constant");
-            c.Doc = doc;
-            Unit.Consts.Add(c);
+            Unit.Consts.Add(try ParseConstRest(doc));
         }
         else if (Check(TokenKind.KwStruct))
         {
@@ -491,9 +483,15 @@ struct Parser
 
         var fields = List<FieldDecl>.Create();
         var methods = List<FuncDecl>.Create();
+        var consts = List<ConstDecl>.Create();
         while (!Check(TokenKind.RBrace) && !Check(TokenKind.Eof))
         {
             string doc = Cur().Doc;
+            if (Match(TokenKind.KwConst))
+            {
+                consts.Add(try ParseConstRest(doc));
+                continue;
+            }
             bool isStatic = false;
             bool isThread = false;
             bool isUnsafe = false;
@@ -540,7 +538,22 @@ struct Parser
         try Expect(TokenKind.RBrace, "'}'");
         decl.Fields = fields.ToArray();
         decl.Methods = methods.ToArray();
+        decl.Consts = consts.ToArray();
         return decl;
+    }
+
+    // The rest of a constant after 'const' (at the top level and in a struct): Type Name = value;
+    Error<ConstDecl> ParseConstRest(string doc)
+    {
+        var c = ConstDecl { };
+        c.Type = try ParseType();
+        c.Loc = Cur().Loc;
+        c.Name = try ExpectIdent("constant name");
+        try Expect(TokenKind.Assign, "'=' (a constant must be initialized, e.g. const int X = 5;)");
+        c.Init = try ParseExpr();
+        try Expect(TokenKind.Semi, "';' after constant");
+        c.Doc = doc;
+        return c;
     }
 
     Error<InterfaceDecl> ParseInterface()

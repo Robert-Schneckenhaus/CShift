@@ -1,0 +1,10 @@
+// expect-error: constant '_Limit' is private to 'Box'
+struct Box
+{
+    const int _Limit = 4;
+}
+
+int Main()
+{
+    return Box._Limit;
+}

@@ -5,8 +5,9 @@ by a [doc comment](../language/doc-comments.md).
 
 ## Visibility
 
-There are no access modifiers. A **field or method** whose name starts with `_` is private to its struct: only the
-methods of that struct can use it (not the methods of a derived struct, not an initializer outside of it).
+There are no access modifiers. A **field, method or constant** of a struct whose name starts with `_` is private to its
+struct: only the methods (and constants) of that struct can use it (not the methods of a derived struct, not an
+initializer outside of it).
 Everything else is visible to the whole program. Top-level names with `_` are ordinary names (the convention marks
 them as internal).
 
@@ -14,7 +15,7 @@ them as internal).
 
 ```ebnf
 StructDecl  = 'struct' Identifier [ TypeParams ] [ ':' Type { ',' Type } ] { Constraint } '{' { Member } '}' ;
-Member      = Field | Method ;
+Member      = Field | Method | ConstDecl ;
 Field       = Type Identifier ';' ;
 Method      = { 'static' | 'unsafe' | 'thread' } Type Identifier [ TypeParams ] '(' [ Params ] ')' { Constraint }
               ( Block | ';' ) ;
@@ -23,6 +24,11 @@ Method      = { 'static' | 'unsafe' | 'thread' } Type Identifier [ TypeParams ] 
 A struct is a value type made of fields (see [types](types.md#structs)). Fields have no initializers; a field gets its
 [default value](types.md#default-values) unless an initializer (`S { F = x }`) sets it. There are no constructors,
 destructors, properties or static fields: a `static` method that returns the struct takes the place of a constructor.
+
+**Constants.** A [constant](#constants) declared in a struct is used as `S.Name` (also with the namespace), and by its
+name alone in the struct's methods, in its other constants and in the types of its fields, where it hides constants
+of the same name outside of the struct. A name that starts with `_` is private to the struct. A constant must not have
+the name of a field or a method of the struct; a generic struct cannot declare constants.
 
 **Methods.** A method without `static` has the struct as `this`: the fields and methods are used by their names (or as
 `this.F`), and a method can change the fields of the value it is called on (the variable, the array element, the
@@ -189,7 +195,7 @@ range is a compile error there. `embed("file")`, `embed_filenames("pattern")` an
 [expressions](expressions.md#embed)).
 
 A top-level constant belongs to the file's namespace, can be used before its declaration and is checked even if
-nothing uses it. A constant can also be declared in a function body (a local constant); it has no storage and cannot
+nothing uses it; the same holds for a constant of a struct (see [structs](#structs)). A constant can also be declared in a function body (a local constant); it has no storage and cannot
 be assigned. The type is required (`const var` is a compile error).
 
 ## Global variables

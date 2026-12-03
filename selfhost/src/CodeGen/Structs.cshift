@@ -297,7 +297,10 @@ void LayoutStruct(const ref Compiler cg, int index)
             cg.St[0].LayoutContexts += 1;
             cg.St[0].LayoutContext = cg.St[0].LayoutContexts;
         }
+        int outerOwner = cg.St[0].FieldOwnerStruct;
+        cg.St[0].FieldOwnerStruct = si.Entry + 1;
         int ft = ResolveValueType(cg, f.Type.Id, se.File, si.Env);
+        cg.St[0].FieldOwnerStruct = outerOwner;
         cg.St[0].LayoutContext = outerContext;
         if (types.IsVoid(ft))
             ft = RecoverType(cg, f.Loc, "field '" + f.Name + "' cannot have type 'void'");
@@ -431,6 +434,15 @@ Candidate[] MethodCandidates(const ref Compiler cg, int structType, string name)
 int CurrentOwner(const ref Compiler cg)
 {
     return cg.Instances.Get(cg.Fn[0].Func).Owner;
+}
+
+// The struct whose method is being written: 1 + its index in Compiler.Structs (0: none), for its constants.
+int CurrentOwnerStruct(const ref Compiler cg)
+{
+    int owner = CurrentOwner(cg);
+    if (owner == 0 || !cg.Types.IsStruct(owner))
+        return 0;
+    return GetStructInfo(cg, owner).Entry + 1;
 }
 
 Value ThisValue(const ref Compiler cg, SourceLoc loc)

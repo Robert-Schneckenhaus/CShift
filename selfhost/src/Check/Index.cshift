@@ -135,7 +135,8 @@ void IndexConst(const ref Compiler cg, SourceLoc at, int length, int c)
         return;
     var entry = cg.Consts.Get(c);
     ConstVal v = ConstEvalDecl(cg, c);
-    IndexAtTyped(cg, at, length, entry.Decl.Loc, "const " + HoverType(cg, v.Type) + " " + entry.Decl.Name + ConstValueHover(cg, v),
+    string owner = entry.OwnerStruct > 0 ? cg.Structs.Get(entry.OwnerStruct - 1).Decl.Name + "." : "";
+    IndexAtTyped(cg, at, length, entry.Decl.Loc, "const " + HoverType(cg, v.Type) + " " + owner + entry.Decl.Name + ConstValueHover(cg, v),
                  v.Type, false);
 }
 
@@ -730,6 +731,18 @@ string MembersJson(const ref Compiler cg, int t, bool isTypeName)
                     if (m.IsStatic == isTypeName)
                         AddMember(sb, seen, m.Name, "method", MethodDetail(cg, m));
                 }
+                if (isTypeName && s == t)
+                {
+                    foreach (var c in sd.Consts)
+                    {
+                        int ci = StructConst(cg, si.Entry + 1, c.Name);
+                        if (ci >= 0)
+                        {
+                            ConstVal v = ConstEvalDecl(cg, ci);
+                            AddMember(sb, seen, c.Name, "constant", "const " + HoverType(cg, v.Type) + " " + sd.Name + "." + c.Name + ConstValueHover(cg, v));
+                        }
+                    }
+                }
                 s = si.Base;
             }
         }
@@ -785,6 +798,8 @@ string OutlineJson(const ref Compiler cg, int file)
             kids.Add(OutlineSymbol(f.Name, "field", f.Loc, ""));
         foreach (var m in se.Decl.Methods)
             kids.Add(OutlineSymbol(m.Name, "method", m.NameLoc.Line > 0 ? m.NameLoc : m.Loc, ""));
+        foreach (var c in se.Decl.Consts)
+            kids.Add(OutlineSymbol(c.Name, "constant", c.Loc, ""));
         items.Add(OutlineSymbol(se.Decl.Name, "struct", se.Decl.Loc, string.Join(", ", kids.ToArray())));
     }
     for (var i = 0; i < cg.Interfaces.Count(); i += 1)
@@ -826,7 +841,7 @@ string OutlineJson(const ref Compiler cg, int file)
     for (var i = 0; i < cg.Consts.Count(); i += 1)
     {
         var ce = cg.Consts.Get(i);
-        if (ce.File == file)
+        if (ce.File == file && ce.OwnerStruct == 0) // the constants of a struct are in its outline
             items.Add(OutlineSymbol(ce.Decl.Name, "constant", ce.Decl.Loc, ""));
     }
     for (var i = 0; i < cg.Globals.Count(); i += 1)

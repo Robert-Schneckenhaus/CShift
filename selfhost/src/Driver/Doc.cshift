@@ -383,6 +383,8 @@ HashSet<string> DocNames(const ref Compiler cg)
             members.Add(f.Name);
         foreach (var m in s.Decl.Methods)
             members.Add(m.Name);
+        foreach (var c in s.Decl.Consts)
+            members.Add(c.Name);
         AddDocNames(names, cg.Files.Get(s.File).Ns, s.Decl.Name, members);
     }
     foreach (var i in cg.Interfaces.ToArray())
@@ -407,7 +409,10 @@ HashSet<string> DocNames(const ref Compiler cg)
             AddDocNames(names, cg.Files.Get(f.File).Ns, f.Decl.Name, List<string>.Create());
     }
     foreach (var c in cg.Consts.ToArray())
-        AddDocNames(names, cg.Files.Get(c.File).Ns, c.Decl.Name, List<string>.Create());
+    {
+        if (c.OwnerStruct == 0)
+            AddDocNames(names, cg.Files.Get(c.File).Ns, c.Decl.Name, List<string>.Create());
+    }
     foreach (var g in cg.Globals.ToArray())
         AddDocNames(names, cg.Files.Get(g.File).Ns, g.Decl.Name, List<string>.Create());
     return names;
@@ -550,6 +555,17 @@ struct DocWriter
             Out.Append(", \"static\": " + (m.IsStatic ? "true" : "false") + ", \"doc\": ");
             var one = new FuncDecl[] { m };
             Doc(m.Doc, FuncDocLoc(m), "method " + d.Name + "." + m.Name, one);
+            Out.Append("}");
+        }
+        foreach (var c in d.Consts)
+        {
+            if (!DocPublic(c.Name, c.Doc))
+                continue;
+            Out.Append(firstMember ? "\n  " : ",\n  ");
+            firstMember = false;
+            Begin("const", c.Name, "const " + Cg.Tree.TypeToString(c.Type) + " " + c.Name, c.Loc);
+            Out.Append(", \"static\": true, \"doc\": ");
+            Doc(c.Doc, c.Loc, "constant " + d.Name + "." + c.Name, none);
             Out.Append("}");
         }
         Out.Append("]}");
@@ -816,7 +832,7 @@ string DocJson(const ref Compiler cg, bool stdlib, bool requireDocs, List<Compil
         var entry = cg.Consts.Get(ci);
         var file = cg.Files.Get(entry.File);
         var d = entry.Decl;
-        if (file.IsPrelude != stdlib || !DocPublic(d.Name, d.Doc))
+        if (entry.OwnerStruct != 0 || file.IsPrelude != stdlib || !DocPublic(d.Name, d.Doc)) // a struct's: in its members
             continue;
         o.Append(first ? "\n" : ",\n");
         first = false;

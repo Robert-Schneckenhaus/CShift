@@ -1,0 +1,11 @@
+// expect-error: a generic struct cannot have constants
+struct Box<T>
+{
+    const int Limit = 4;
+    T Value;
+}
+
+int Main()
+{
+    return 0;
+}

@@ -190,6 +190,7 @@ const symbolProvider = {
 const completionKinds = {
     field: vscode.CompletionItemKind.Field, method: vscode.CompletionItemKind.Method,
     enumMember: vscode.CompletionItemKind.EnumMember, property: vscode.CompletionItemKind.Property,
+    constant: vscode.CompletionItemKind.Constant,
 };
 
 const completionProvider = {
