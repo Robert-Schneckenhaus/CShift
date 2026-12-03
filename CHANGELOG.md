@@ -6,6 +6,11 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Language
+- Constants in structs: `struct Png { const int HeaderSize = 16; }`, used as `Png.HeaderSize`, and by the name alone
+  inside of the struct (methods, its other constants, the types of its fields). `_Name` is private to the struct
+  ([constants](docs/language/constants-and-globals.md#constants-in-structs)).
+
 ### Projects
 - `"gui": true` in `cshift.json` (or `--gui`): on Windows a program of the GUI subsystem, which starts without a
   console window, for games and programs with a window ([build.md](docs/build.md)). Started from a console, its

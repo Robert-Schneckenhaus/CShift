@@ -88,6 +88,20 @@ var origin = Vec2.Zero();
 A method called on a `const ref` parameter (see [memory model](memory-model.md)) runs on a copy, so the read-only
 guarantee always holds.
 
+## Constants
+
+A struct can declare constants, used as `Vec2.Dimensions` outside of it and by the name alone inside of it
+([constants in structs](constants-and-globals.md#constants-in-structs)):
+
+```csharp
+struct Vec2
+{
+    const int Dimensions = 2;
+    float X;
+    float Y;
+}
+```
+
 ## Nested structs
 
 ```csharp

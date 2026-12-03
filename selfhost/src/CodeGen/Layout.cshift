@@ -201,7 +201,10 @@ void LayoutExplicitStruct(const ref Compiler cg, int index)
     for (var i = 0; i < count; i += 1)
     {
         var f = decl.Fields[order[i]];
+        int outerOwner = cg.St[0].FieldOwnerStruct;
+        cg.St[0].FieldOwnerStruct = si.Entry + 1;
         int ft = ResolveValueType(cg, f.Type.Id, se.File, si.Env);
+        cg.St[0].FieldOwnerStruct = outerOwner;
         if (types.IsVoid(ft))
             ft = RecoverType(cg, f.Loc, "field '" + f.Name + "' cannot have type 'void'");
         if (types.IsFunction(ft))

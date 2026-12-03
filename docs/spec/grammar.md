@@ -77,7 +77,7 @@ See [declarations](declarations.md).
 
 ```ebnf
 StructDecl  = 'struct' Identifier [ TypeParams ] [ ':' Type { ',' Type } ] { Constraint } '{' { Member } '}' ;
-Member      = Field | Method ;
+Member      = Field | Method | ConstDecl ;
 Field       = Type Identifier ';' ;
 Method      = { 'static' | 'unsafe' | 'thread' } Type Identifier [ TypeParams ] '(' [ Params ] ')' { Constraint }
               ( Block | ';' ) ;

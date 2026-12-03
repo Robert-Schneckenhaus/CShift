@@ -1,0 +1,94 @@
+// Constants in structs: Type.Name everywhere, the bare name inside of the struct (its methods and constants).
+// expect-exit: 0
+
+namespace Formats;
+
+using System;
+
+const int Scale = 10;
+const int Version = 1;
+
+struct Png
+{
+    /// The first bytes of every PNG file.
+    const ReadOnlySlice<uint8> Signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    const int HeaderSize = Signature.Length + 8;
+    const int Version = 2;                 // hides the constant of the namespace inside of the struct
+    const int _Secret = Scale * 4;         // private: only the struct sees it
+    const string Name = "png";
+
+    int Width;
+
+    static bool IsPng(ReadOnlySlice<uint8> data)
+    {
+        if (data.Length < Signature.Length)
+            return false;
+        for (var i = 0; i < Signature.Length; i += 1)
+        {
+            if (data[i] != Signature[i])
+                return false;
+        }
+        return true;
+    }
+
+    int Secret()
+    {
+        return _Secret + Png._Secret + Width * 0;
+    }
+
+    int OwnVersion()
+    {
+        const int Twice = Version * 2;     // a local constant sees the constants of the struct
+        return Twice;
+    }
+
+    static string Describe(int size)
+    {
+        switch (size)
+        {
+        case HeaderSize: return "header";
+        case Signature.Length: return "signature";
+        default: return "other";
+        }
+    }
+}
+
+struct Wav
+{
+    const int HeaderSize = 44;
+    const int Both = HeaderSize + Png.HeaderSize;    // its own constant and one of another struct
+    Fixed<uint8, HeaderSize> Header;           // a field sees the constants of its struct
+    Fixed<uint8, Png.HeaderSize> Other;
+}
+
+const int Total = Png.HeaderSize + Wav.HeaderSize;
+
+int Check(string name, bool ok)
+{
+    if (ok)
+        return 0;
+    Console.WriteLine("FAIL: " + name);
+    return 1;
+}
+
+int Main()
+{
+    int failed = 0;
+    failed += Check("slice", Png.Signature.Length == 8 && Png.Signature[1] == 0x50);
+    failed += Check("computed", Png.HeaderSize == 16);
+    failed += Check("string", Png.Name == "png");
+    failed += Check("is png", Png.IsPng(new uint8[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0 }));
+    failed += Check("not png", !Png.IsPng(new uint8[] { 1, 2, 3 }));
+    failed += Check("private inside", new Png { Width = 3 }.Secret() == 80);
+    failed += Check("hides", new Png().OwnVersion() == 4 && Version == 1 && Png.Version == 2);
+    failed += Check("switch", Png.Describe(16) == "header" && Png.Describe(8) == "signature" && Png.Describe(3) == "other");
+    failed += Check("other struct", Wav.Both == 60 && Total == 60);
+    var w = new Wav();
+    failed += Check("fixed", w.Header.Length == 44 && w.Other.Length == 16);
+    const int Local = Png.HeaderSize * 2;
+    failed += Check("local", Local == 32);
+    failed += Check("qualified", Formats.Png.HeaderSize == 16);
+    if (failed == 0)
+        Console.WriteLine("struct consts ok");
+    return failed;
+}

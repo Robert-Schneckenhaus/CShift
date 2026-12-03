@@ -40,6 +40,7 @@ struct ConstVal
 struct ConstScope
 {
     int File;                          // names are looked up from this file
+    int OwnerStruct;                   // the constants of this struct are visible by their names (1 + index in Compiler.Structs, 0: none)
     bool Locals;                       // the local constants of the function that is being written are visible
     bool HasEnum;                      // the enum whose members are being declared: its earlier members are visible
     EnumInfo Enum;
@@ -777,6 +778,9 @@ ConstVal ConstEval(const ref Compiler cg, Expr e, ConstScope sc)
                 return variable.ConstValue;
             }
         }
+        int own = StructConst(cg, sc.OwnerStruct, name);
+        if (own >= 0)
+            return ConstEvalDecl(cg, own);
         int c = LookupConst(cg, sc.File, name);
         if (c >= 0)
         {
@@ -805,7 +809,12 @@ ConstVal ConstEval(const ref Compiler cg, Expr e, ConstScope sc)
             return ConstNotConstant(cg, sc);
         int c = LookupConst(cg, sc.File, dotted + "." + m.Name);
         if (c >= 0)
+        {
+            string hidden = PrivateConstError(cg, c, sc.OwnerStruct);
+            if (hidden.Length > 0)
+                return ConstError(cg, e.Loc, hidden);
             return ConstEvalDecl(cg, c);
+        }
         var entry = TypeDeclEntry { };
         if (LookupTypeDecl(cg, sc.File, dotted, ref entry) && entry.Kind == DeclKind.Enum)
         {
@@ -1417,7 +1426,7 @@ ConstVal ConstEvalDecl(const ref Compiler cg, int index)
     int t = ResolveValueType(cg, c.Type.Id, entry.File, NoEnv());
     if (!IsConstantType(cg, t))
         t = RecoverConstantType(cg, c.Loc, t);
-    var sc = ConstScope { File = entry.File, What = "constant '" + c.Name + "'", DeclLoc = c.Loc, Env = NoEnv() };
+    var sc = ConstScope { File = entry.File, OwnerStruct = entry.OwnerStruct, What = "constant '" + c.Name + "'", DeclLoc = c.Loc, Env = NoEnv() };
     // with an unknown type the initializer is still checked; the value is unknown (ConstConvert)
     ConstVal v = IsEmbedExpr(c.Init) && !cg.Types.IsUnknown(t) ? ConstEmbed(cg, c.Init, t) : ConstEvalAs(cg, c.Init, sc, t);
     // enumerators of imported C enums are written as integers

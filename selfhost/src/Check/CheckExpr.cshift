@@ -134,6 +134,13 @@ Value CheckName(const ref Compiler cg, Expr e)
         }
         return CheckField(cg, Lvalue(owner, "%this", false), n.Name, e.Loc);
     }
+    // a constant of the struct (in its methods)
+    int own = StructConst(cg, CurrentOwnerStruct(cg), n.Name);
+    if (own >= 0)
+    {
+        IndexConst(cg, e.Loc, n.Name.Length, own);
+        return EmitConst(cg, own, e.Loc);
+    }
     int c = LookupConst(cg, cg.Fn[0].File, n.Name);
     if (c >= 0)
     {
@@ -757,7 +764,8 @@ Value CheckAssign(const ref Compiler cg, Expr e)
         {
             string constName = cg.Tree.GetName(a.Target).Name;
             int local = FindLocal(cg, constName);
-            bool isConstantName = local >= 0 ? cg.Fn[0].Vars.Get(local).IsConstant : LookupConst(cg, cg.Fn[0].File, constName) >= 0;
+            bool isConstantName = local >= 0 ? cg.Fn[0].Vars.Get(local).IsConstant :
+                                  LookupConst(cg, cg.Fn[0].File, constName) >= 0 || StructConst(cg, CurrentOwnerStruct(cg), constName) >= 0;
             if (isConstantName)
                 message = "cannot assign to a read-only value: '" + constName + "' is a constant";
         }

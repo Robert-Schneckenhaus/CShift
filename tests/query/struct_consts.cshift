@@ -1,0 +1,23 @@
+// cshiftc query: the constants of a struct, by their names inside of it and as Type.Name outside.
+// query: 16 16 => "hover": "const int32 Png.HeaderSize = 16"
+// query: 16 16 => "line": 12
+// query: 16 16 => "doc": "The size of the header."
+// query: 22 16 => "hover": "const int32 Png.HeaderSize = 16"
+// query: 22 16 => "line": 12
+using System;
+
+struct Png
+{
+    /// The size of the header.
+    const int HeaderSize = 16;
+
+    static int Twice()
+    {
+        return HeaderSize * 2;
+    }
+}
+
+int Main()
+{
+    return Png.HeaderSize - 16;
+}

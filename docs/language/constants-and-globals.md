@@ -4,7 +4,8 @@
 
 ## `const`
 
-A constant is declared at the top level of a file or inside a function, and must always be initialized:
+A constant is declared at the top level of a file, in a struct ([below](#constants-in-structs)) or inside a
+function, and must always be initialized:
 
 ```csharp
 const int MaxPlayers = 8;
@@ -56,6 +57,38 @@ const int Letters = "hello".Length;            // (also for constant strings)
 * A `thread` function may read global constants, constant slices included. As a *parameter* of a thread, a constant
   slice is copied like any `ReadOnlySlice<T>`.
 * [`Enum<T>.Values` and `Enum<T>.Names`](enums.md#enumt-facts-about-an-enum) are constant slices as well.
+
+### Constants in structs
+
+A struct can hold constants of its own: the values that belong to it stay with it, instead of `PngSignature`,
+`PngHeaderSize` ... at the top level.
+
+```csharp
+struct Png
+{
+    const ReadOnlySlice<uint8> Signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    const int HeaderSize = Signature.Length + 8;     // the other constants of the struct by their names
+    const int _ChunkLimit = 1 << 20;                  // private: only the struct sees it
+
+    Fixed<uint8, HeaderSize> Header;                  // a field's type sees them too
+
+    static bool IsPng(ReadOnlySlice<uint8> data)
+    {
+        return data.Length >= HeaderSize && data[0] == Signature[0];   // and its methods
+    }
+}
+
+var bytes = new uint8[Png.HeaderSize];                // elsewhere: Type.Name
+```
+
+* Outside of the struct a constant is written `Png.HeaderSize` (or with its namespace, `Formats.Png.HeaderSize`);
+  inside of it, in its methods, its other constants and the types of its fields, the name alone is enough. There it
+  hides a constant of the same name outside of the struct.
+* A name with `_` is private to the struct, like a field.
+* The rules are those of a top-level constant: the same types, computed when the program is compiled, usable in other
+  constants, `case` labels and the size of `Fixed<T, N>`.
+* A constant cannot share its name with a field or a method of the struct, and a generic struct (`Box<T>`) has no
+  constants. There are no static fields: a value that changes is a [global variable](#global-variables).
 
 ### Embedded files: `embed`, `embed_filenames` and `embed_lines`
 

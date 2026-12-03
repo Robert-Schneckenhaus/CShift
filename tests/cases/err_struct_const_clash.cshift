@@ -1,0 +1,11 @@
+// expect-error: 'Box' already has a field 'Size'
+struct Box
+{
+    const int Size = 4;
+    int Size;
+}
+
+int Main()
+{
+    return 0;
+}
