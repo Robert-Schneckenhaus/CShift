@@ -1,0 +1,15 @@
+// expect-error: 'Limit' is a constant
+struct Box
+{
+    const int Limit = 4;
+
+    static void Change()
+    {
+        Limit = 5;
+    }
+}
+
+int Main()
+{
+    return 0;
+}

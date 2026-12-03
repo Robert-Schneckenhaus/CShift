@@ -231,6 +231,10 @@ Value EmitName(const ref Compiler cg, Expr e)
     if (owner != 0 && FindField(cg, owner, n.Name).Found)
         return FieldAccess(cg, ThisValue(cg, e.Loc), n.Name, e.Loc);
 
+    // a constant of the struct (in its methods)
+    int own = StructConst(cg, CurrentOwnerStruct(cg), n.Name);
+    if (own >= 0)
+        return EmitConst(cg, own, e.Loc);
     int c = LookupConst(cg, cg.Fn[0].File, n.Name);
     if (c >= 0)
         return EmitConst(cg, c, e.Loc);
@@ -1250,7 +1254,8 @@ Value EmitAssign(const ref Compiler cg, Expr e)
         {
             string constName = cg.Tree.GetName(a.Target).Name;
             int local = FindLocal(cg, constName);
-            bool isConstantName = local >= 0 ? cg.Fn[0].Vars.Get(local).IsConstant : LookupConst(cg, cg.Fn[0].File, constName) >= 0;
+            bool isConstantName = local >= 0 ? cg.Fn[0].Vars.Get(local).IsConstant :
+                                  LookupConst(cg, cg.Fn[0].File, constName) >= 0 || StructConst(cg, CurrentOwnerStruct(cg), constName) >= 0;
             if (isConstantName)
                 Fail(cg, e.Loc, "cannot assign to a read-only value: '" + constName + "' is a constant");
         }

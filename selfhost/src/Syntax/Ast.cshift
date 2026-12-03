@@ -485,6 +485,7 @@ struct StructDecl
     Constraint[] Constraints;
     FieldDecl[] Fields;
     FuncDecl[] Methods;
+    ConstDecl[] Consts;   // const members: Name.X (not in a generic struct)
     bool ExplicitLayout;
     uint64 LayoutSize;
     uint64 LayoutAlign;

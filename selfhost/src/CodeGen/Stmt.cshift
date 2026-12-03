@@ -337,7 +337,7 @@ void EmitVarDecl(const ref Compiler cg, Stmt s)
         // a local constant has no storage: its value is computed now and inlined at every use
         if (!IsConstantType(cg, t))
             t = RecoverConstantType(cg, s.Loc, t);
-        var sc = ConstScope { File = cg.Fn[0].File, Locals = true, What = "constant '" + d.Name + "'", DeclLoc = s.Loc, Env = cg.Fn[0].Env };
+        var sc = ConstScope { File = cg.Fn[0].File, OwnerStruct = CurrentOwnerStruct(cg), Locals = true, What = "constant '" + d.Name + "'", DeclLoc = s.Loc, Env = cg.Fn[0].Env };
         ConstVal cv = IsEmbedExpr(d.Init) ? ConstEmbed(cg, d.Init, t) : ConstConvert(cg, ConstEvalAs(cg, d.Init, sc, t), t, d.Init.Loc, false);
         DeclareVar(cg, d.Name, t, "");
         var constVars = cg.Fn[0].Vars;

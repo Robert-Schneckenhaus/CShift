@@ -122,6 +122,12 @@ Value CheckMember(const ref Compiler cg, Expr e)
                 int c = LookupConst(cg, file, dotted + "." + m.Name);
                 if (c >= 0)
                 {
+                    string hidden = PrivateConstError(cg, c, CurrentOwnerStruct(cg));
+                    if (hidden.Length > 0)
+                    {
+                        CheckError(cg, e.Loc, hidden);
+                        return UnknownValue(cg);
+                    }
                     IndexConst(cg, m.NameLoc, m.Name.Length, c);
                     return EmitConst(cg, c, e.Loc);
                 }

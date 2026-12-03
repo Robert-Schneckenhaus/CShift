@@ -65,6 +65,7 @@ struct ConstEntry
 {
     ConstDecl Decl;
     int File;
+    int OwnerStruct;   // a constant of a struct: 1 + its index in Compiler.Structs (0: a constant of the top level)
     int State;         // 0 = not evaluated, 1 = being evaluated, 2 = done
     ConstVal Value;    // the value of the constant (compile-time evaluator)
 }
@@ -245,6 +246,7 @@ struct CgState
     int LayoutDepth;      // struct layouts that are running (the methods of new structs wait until it is 0)
     int LayoutContext;    // the layout context: a field of an array or pointer type starts a new one (LayoutStruct)
     int LayoutContexts;   // the number of contexts started
+    int FieldOwnerStruct; // the struct whose field types are resolved (1 + index in Compiler.Structs, 0: none): its constants are visible in Fixed<T, N>
     bool InstantiatingMethods;
     int LambdaCount;
     int GuardIs;          // the 'x is not T v' that is the whole condition of the current 'if' (-1: none)
@@ -447,6 +449,7 @@ void AddUnit(const ref Compiler cg, CompilationUnit unit)
         }
     }
 
+    int firstStruct = cg.Structs.Count();
     for (var i = 0; i < unit.Structs.Count(); i += 1)
     {
         var s = unit.Structs.Get(i);
@@ -515,6 +518,34 @@ void AddUnit(const ref Compiler cg, CompilationUnit unit)
         }
         cg.Consts.Add(ConstEntry { Decl = c, File = file });
         cg.ConstDecls.Set(q, cg.Consts.Count() - 1);
+    }
+    // the constants of the structs: Ns.Struct.Name
+    for (var i = 0; i < unit.Structs.Count(); i += 1)
+    {
+        var s = unit.Structs.Get(i);
+        for (var k = 0; k < s.Consts.Length; k += 1)
+        {
+            var c = s.Consts[k];
+            if (s.TypeParams.Length > 0)
+            {
+                Recover(cg, c.Loc, "constant '" + c.Name + "': a generic struct cannot have constants (declare it outside of '" + s.Name + "')");
+                continue;
+            }
+            string clash = StructMemberKind(s, c.Name);
+            if (clash.Length > 0)
+            {
+                Recover(cg, c.Loc, "'" + s.Name + "' already has a " + clash + " '" + c.Name + "'");
+                continue;
+            }
+            string q = Qualified(cg, file, s.Name + "." + c.Name);
+            if (cg.ConstDecls.ContainsKey(q))
+            {
+                Recover(cg, c.Loc, "constant '" + q + "' is already defined");
+                continue;
+            }
+            cg.Consts.Add(ConstEntry { Decl = c, File = file, OwnerStruct = firstStruct + i + 1 });
+            cg.ConstDecls.Set(q, cg.Consts.Count() - 1);
+        }
     }
     for (var i = 0; i < unit.Globals.Count(); i += 1)
     {
@@ -649,6 +680,49 @@ bool IsNamespace(const ref Compiler cg, int file, string name)
             return true;
     }
     return false;
+}
+
+// What else of a struct is called 'name' ("field", "method", "" for nothing): a constant must not share the name.
+string StructMemberKind(StructDecl s, string name)
+{
+    foreach (var f in s.Fields)
+    {
+        if (f.Name == name)
+            return "field";
+    }
+    foreach (var m in s.Methods)
+    {
+        if (m.Name == name)
+            return "method";
+    }
+    return "";
+}
+
+// The constant 'name' of a struct (ownerStruct: 1 + its index in Compiler.Structs, 0 for none); -1 if there is none.
+int StructConst(const ref Compiler cg, int ownerStruct, string name)
+{
+    if (ownerStruct <= 0)
+        return -1;
+    var s = cg.Structs.Get(ownerStruct - 1);
+    if (s.Decl.Consts.Length == 0)
+        return -1;
+    var found = cg.ConstDecls.TryGet(Qualified(cg, s.File, s.Decl.Name + "." + name));
+    if (found is int index)
+    {
+        if (cg.Consts.Get(index).OwnerStruct == ownerStruct)
+            return index;
+    }
+    return -1;
+}
+
+// The error for the use of a private constant of a struct (_Name) outside of it ("" if it may be used); 'from': the
+// struct of the code that uses it (1 + its index in Compiler.Structs, 0 for none).
+string PrivateConstError(const ref Compiler cg, int c, int from)
+{
+    var entry = cg.Consts.Get(c);
+    if (entry.OwnerStruct == 0 || entry.Decl.Name.Length == 0 || entry.Decl.Name[0] != '_' || entry.OwnerStruct == from)
+        return "";
+    return "constant '" + entry.Decl.Name + "' is private to '" + cg.Structs.Get(entry.OwnerStruct - 1).Decl.Name + "'";
 }
 
 int LookupConst(const ref Compiler cg, int file, string name)

@@ -312,6 +312,7 @@ function renderTypePage(item, targets) {
     const members = item.members ?? [];
     const groups = [
         ["Values", members.filter((m) => m.kind === "value")],
+        ["Constants", members.filter((m) => m.kind === "const")],
         ["Static fields", members.filter((m) => m.kind === "field" && m.static)],
         ["Fields", members.filter((m) => m.kind === "field" && !m.static)],
         ["Static methods", members.filter((m) => m.kind === "method" && m.static)],
