@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.45] - 2026-12-03
+
 ### 2D graphics
 - **`System.Drawing`** ([graphics.md](docs/graphics.md)): the basic types `Color`, `Point`, `Size`, `Rect` and
   `Vector2`, shared by System.Image, System.Graphics and System.Ui. `Color` has new members (`FromRgb(0xRRGGBBu)`,
@@ -25,6 +27,10 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 - `cshiftc new game2d` draws with System.Graphics instead of MiniFB: the project has no dependencies any more (no
   `deps/minifb`, no X11 headers on Linux), and the question for the graphics library and `--graphics` are gone
   ([cli.md](docs/cli.md#new-game2d)).
+
+### Fixed
+- `foreach (var i in a..b)` could produce LLVM IR that clang rejects ("is not a basic block"), depending on how many
+  loops and labels a function had before it (seen for wasm32-wasi).
 
 ## [0.44] - 2026-12-03
 
