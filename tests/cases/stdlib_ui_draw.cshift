@@ -8,6 +8,8 @@
 // expect-exit: 0
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Image;
 using System.Ui;
 
@@ -97,7 +99,7 @@ int Main()
     theme.Background = Color.FromRgb(1, 2, 3);
     ui.SetTheme(theme);
     double level = 0.5;
-    var input = UiInput.Create();
+    var input = Input.Create();
     input.MouseX = 15;
     input.MouseY = 15;
     for (var frame = 0; frame < 2; frame += 1)

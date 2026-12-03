@@ -2,6 +2,8 @@
 // the window for it, every frame, and changes it where the user did something.
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Ui;
 
 struct Task

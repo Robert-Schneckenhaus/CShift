@@ -336,17 +336,18 @@ else
         fi
     fi
 
-    # cshiftc new game2d: the answers on the standard input (name, the default folder, MiniFB, System.Audio, an invalid
-    # size and then a valid one), and with options; the game passes 'check' (building it natively needs the X11 headers
-    # on Linux, running it a window) and becomes a page
+    # cshiftc new game2d: the answers on the standard input (name, the default folder, System.Audio, an invalid size and
+    # then a valid one), and with options; the game passes 'check' (running it needs a window) and becomes a page
     problem=""
     mkdir -p "$TMP/game2d"
-    ( cd "$TMP/game2d" && printf 'quest\n\n1\n2\nbig\n160x100\n' | "$COMPILER" new game2d > "$TMP/game2d.out" 2> "$TMP/game2d.err" ) ||
+    ( cd "$TMP/game2d" && printf 'quest\n\n2\nbig\n160x100\n' | "$COMPILER" new game2d > "$TMP/game2d.out" 2> "$TMP/game2d.err" ) ||
         problem="the questions failed: $(head -n 3 "$TMP/game2d.err" | tr '\n' ' ')"
     if [ -z "$problem" ]; then
         g="$TMP/game2d/quest"
-        if [ ! -f "$g/src/Sound.cshift" ] || [ ! -f "$g/deps/minifb/c/src/windows/WinMiniFB.c" ] || [ ! -f "$g/.github/workflows/build.yml" ]; then
+        if [ ! -f "$g/src/Sound.cshift" ] || [ ! -f "$g/.github/workflows/build.yml" ]; then
             problem="files are missing in the project"
+        elif [ -e "$g/deps" ] || ! grep -q "using System.Graphics;" "$g/src/main.cshift"; then
+            problem="the game does not draw with System.Graphics"
         elif ! grep -q "const int Width = 160;" "$g/src/main.cshift" || ! grep -q '"name": "quest"' "$g/cshift.json"; then
             problem="the answers are not in the project"
         elif ! grep -q "is not <width>x<height>" "$TMP/game2d.err"; then
@@ -356,7 +357,7 @@ else
         elif ! "$COMPILER" publish "$g" > /dev/null 2> "$TMP/game2d.err" || [ ! -f "$g/bin/quest.html" ]; then
             problem="publish failed: $(head -n 3 "$TMP/game2d.err" | tr '\n' ' ')"
         elif grep -q "imported from the module" "$TMP/game2d.err"; then
-            problem="publish warns about the functions of MiniFB"
+            problem="publish warns about functions that the page does not provide"
         fi
     fi
     if [ -z "$problem" ]; then
@@ -365,9 +366,8 @@ else
         [ -z "$problem" ] && ! grep -q "const int Scale = 16;" "$TMP/game2d/silent/src/main.cshift" && problem="the scale of 64x48 is not 16"
         [ -z "$problem" ] && "$COMPILER" new game2d "$TMP/game2d/silent" --yes > /dev/null 2>&1 && problem="a folder that is not empty was taken"
     fi
-    # the game builds on Windows (MiniFB with GDI needs nothing but clang and the toolchain), and on Linux with the X11
-    # headers
-    if [ -z "$problem" ] && { [ "$(uname -o 2>/dev/null)" = "Msys" ] || [ -f /usr/include/X11/Xlib.h ]; }; then
+    # the game builds natively (System.Graphics loads libX11 at run time on Linux: no headers needed)
+    if [ -z "$problem" ]; then
         "$COMPILER" build "$TMP/game2d/quest" $OPT "${CC_ARGS[@]}" > /dev/null 2> "$TMP/game2d.err" || problem="the build failed: $(head -n 3 "$TMP/game2d.err" | tr '\n' ' ')"
     fi
     if [ -n "$problem" ]; then report_fail "cshiftc new game2d" "$problem"; else report_ok "cshiftc new game2d"; fi

@@ -1,11 +1,13 @@
 namespace System.Image;
 
 using System;
+using System.Drawing;
 
-//! Images in memory and the file formats PNG, BMP and PPM: [Image] holds the pixels as 32-bit ARGB values, [Color]
-//! is one of them.
+//! Images in memory and the file formats PNG, BMP and PPM: [Image] holds the pixels as 32-bit ARGB values; one of
+//! them is a `System.Drawing.Color`.
 //!
 //! ```
+//! using System.Drawing;
 //! using System.Image;
 //!
 //! var image = try Image.Load("sprite.png");          // PNG, BMP or PPM, found by the content
@@ -40,80 +42,6 @@ enum ImageFormat : uint8
     Ppm = 2
 }
 
-/// A color: alpha, red, green and blue, from 0 to 255 each (an alpha of 0 is transparent, 255 opaque).
-///
-/// ```
-/// var red = Color.FromRgb(255, 0, 0);
-/// uint32 argb = red.ToArgb();                 // 0xFFFF0000
-/// var same = Color.FromArgb(argb);
-/// ```
-struct Color : IEquatable<Color>, IHashable
-{
-    /// Alpha: 0 is transparent, 255 opaque.
-    uint8 A;
-    /// Red.
-    uint8 R;
-    /// Green.
-    uint8 G;
-    /// Blue.
-    uint8 B;
-
-    /// A color from its four components (0 to 255 each).
-    /// @panics when a component is not 0 to 255.
-    static Color FromArgb(int alpha, int red, int green, int blue)
-    {
-        if (alpha < 0 || alpha > 255 || red < 0 || red > 255 || green < 0 || green > 255 || blue < 0 || blue > 255)
-            Environment.Panic("Color.FromArgb: the components must be 0 to 255 (" + alpha.ToString() + ", " + red.ToString() + ", " +
-                              green.ToString() + ", " + blue.ToString() + ")");
-        return Color { A = (uint8)alpha, R = (uint8)red, G = (uint8)green, B = (uint8)blue };
-    }
-
-    /// An opaque color from red, green and blue (0 to 255 each).
-    /// @panics when a component is not 0 to 255.
-    static Color FromRgb(int red, int green, int blue)
-    {
-        return FromArgb(255, red, green, blue);
-    }
-
-    /// A color from a 32-bit value `0xAARRGGBB` (the value of [Color.ToArgb] and of [Image.Pixels]).
-    static Color FromArgb(uint32 argb)
-    {
-        return Color { A = (uint8)(argb >> 24), R = (uint8)(argb >> 16), G = (uint8)(argb >> 8), B = (uint8)argb };
-    }
-
-    /// The color as a 32-bit value `0xAARRGGBB`.
-    uint32 ToArgb()
-    {
-        return ((uint32)A << 24) | ((uint32)R << 16) | ((uint32)G << 8) | B;
-    }
-
-    /// Transparent white, `0x00FFFFFF` (like `Color.Transparent` of .NET; [Image.Create] fills with transparent
-    /// black, 0).
-    static Color Transparent() { return FromArgb(0x00FFFFFFu); }
-    /// Opaque black.
-    static Color Black() { return FromArgb(0xFF000000u); }
-    /// Opaque white.
-    static Color White() { return FromArgb(0xFFFFFFFFu); }
-
-    /// Whether all four components are the same.
-    bool Equals(Color other)
-    {
-        return A == other.A && R == other.R && G == other.G && B == other.B;
-    }
-
-    /// A hash code (the ARGB value).
-    int GetHashCode()
-    {
-        return (int)ToArgb();
-    }
-
-    /// The color as text: `#AARRGGBB`.
-    string ToString()
-    {
-        return "#" + ToArgb().ToString("X8");
-    }
-}
-
 /// An image: `Width` times `Height` pixels, stored row by row from the top left as 32-bit ARGB values (`0xAARRGGBB`,
 /// not premultiplied) in `Pixels`.
 ///
@@ -135,7 +63,7 @@ struct Image
     int Height;
     /// The pixels, row by row from the top left: `Pixels[y * Width + x]` is `0xAARRGGBB`.
     uint32[] Pixels;
-    /// A counter of changes of the pixels, for those who keep something made from them: the window of System.Ui on
+    /// A counter of changes of the pixels, for those who keep something made from them: the window of System.Graphics on
     /// AmigaOS keeps an image in the pens of the screen and makes it again when this differs. Count it up with
     /// [Image.Changed] after changing the pixels of an image that is shown again.
     uint32 Changes;
@@ -143,6 +71,12 @@ struct Image
     /// Tells that the pixels changed (counts up [Image.Changes]); only needed for an image that a window on AmigaOS
     /// shows again (see there).
     void Changed() { Changes = unchecked(Changes + 1u); }
+
+    /// The width and the height.
+    Size Size() { return System.Drawing.Size.Create(Width, Height); }
+
+    /// The rectangle (0, 0, `Width`, `Height`): the whole image as a source for `Canvas.DrawImage`.
+    Rect Bounds() { return Rect.Create(0, 0, Width, Height); }
 
     /// A new image of `width` times `height` transparent black pixels (0).
     /// @panics when a size is negative.

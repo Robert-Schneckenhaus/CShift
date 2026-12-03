@@ -4,6 +4,8 @@
 // expect-exit: 0
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Ui;
 
 int Failures;
@@ -17,15 +19,15 @@ void Check(bool ok, string what)
     }
 }
 
-UiInput At(int x, int y)
+Input At(int x, int y)
 {
-    var input = UiInput.Create();
+    var input = Input.Create();
     input.MouseX = x;
     input.MouseY = y;
     return input;
 }
 
-UiInput Press(int x, int y)
+Input Press(int x, int y)
 {
     var input = At(x, y);
     input.MousePressed = true;
@@ -33,23 +35,23 @@ UiInput Press(int x, int y)
     return input;
 }
 
-UiInput Drag(int x, int y)
+Input Drag(int x, int y)
 {
     var input = At(x, y);
     input.MouseDown = true;
     return input;
 }
 
-UiInput Release(int x, int y)
+Input Release(int x, int y)
 {
     var input = At(x, y);
     input.MouseReleased = true;
     return input;
 }
 
-UiInput KeysOf(Key key)
+Input KeysOf(Key key)
 {
-    var input = UiInput.Create();
+    var input = Input.Create();
     input.Keys.Add(key);
     return input;
 }
@@ -71,7 +73,7 @@ int Left = 150;
 int Top = 80;
 int Selected = -1;
 
-void Frame(Ui ui, UiInput input, ref Rects rects)
+void Frame(Ui ui, Input input, ref Rects rects)
 {
     ui.Begin(input, 600, 400, 1.0);
     using (ui.TabBar())
@@ -116,7 +118,7 @@ void Frame(Ui ui, UiInput input, ref Rects rects)
 }
 
 // a frame and the frames the layout asks for (the mouse stays where it is, the button as it is at the end of the frame)
-void Frames(Ui ui, UiInput input, ref Rects rects)
+void Frames(Ui ui, Input input, ref Rects rects)
 {
     Frame(ui, input, ref rects);
     var next = At(input.MouseX, input.MouseY);
@@ -135,7 +137,7 @@ int Main()
 {
     var ui = Ui.Create();
     var rects = Rects { };
-    Frames(ui, UiInput.Create(), ref rects);
+    Frames(ui, Input.Create(), ref rects);
     Check(!rects.LeafShown, "the node is closed at first");
     Check(rects.Split.X >= rects.Node.X + 150, "the splitter comes after the column");
     Check(rects.Split.Height > 100, "the splitter is as high as the row");
@@ -156,7 +158,7 @@ int Main()
     Frames(ui, KeysOf(Key.Right), ref rects);
     Check(rects.LeafShown, "Right opens the node");
     ui.SetTreeOpen("Maps", false);
-    Frames(ui, UiInput.Create(), ref rects);
+    Frames(ui, Input.Create(), ref rects);
     Check(!rects.LeafShown, "SetTreeOpen closes the node");
     Selected = 1;
 

@@ -9,6 +9,7 @@ no events to unsubscribe; the state of the program stays in its own structs.
 
 ```csharp
 using System;
+using System.Graphics;
 using System.Ui;
 
 struct App
@@ -50,15 +51,19 @@ int Main()
 sync: the next frame shows the new state. A complete example with lists, scrolling, panels and a theme switch is
 [demo-ui](../demo-ui/README.md).
 
+The window, the input (`Input`, `Key`), `Canvas` and `Font` come from `System.Graphics`, and `Color`, `Rect` and the
+other basic types from `System.Drawing` ([graphics.md](graphics.md)): a program that names them adds those `using`s.
+A Ui is a frame for such a window: `window.Show(ui)`.
+
 | Platform | Window | Notes |
 |---|---|---|
 | Windows | Win32 and GDI | per-monitor DPI aware; the system clipboard; all three mouse buttons and both wheels |
 | Linux | X11 | libX11 is loaded when the first window opens (`libx11-6`, present on every desktop); programs without a window do not need it. All three buttons and both wheels (buttons 4 to 7). The clipboard stays inside the program for now |
 | The browser | a `<canvas>` | `--backend wasm`, with [web/cshift.js](../web/cshift.js) (`cshiftc publish`, `cshiftc serve`): see [in the browser](#in-the-browser); the right button is the program's (no menu of the browser on the canvas) |
 | AmigaOS 3.0 and later | an Intuition window | drawn with graphics.library from the commands of the frames: see [on the Amiga](#on-the-amiga) |
-| WASI without a browser | none | `Window.Open` fails with `UiError.NotSupported`; a `Ui` still draws into images |
+| WASI without a browser | none | `Window.Open` fails with `WindowError.NotSupported`; a `Ui` still draws into images |
 
-The Ui draws with its own software renderer into an `Image` ([Canvas](#drawing-canvas-and-font)), so a program
+The Ui draws with its own software renderer into an `Image` ([Canvas](graphics.md#canvas)), so a program
 needs no graphics library, and the same frames can be drawn without a window: for tests and screenshots
 ([without a window](#without-a-window)).
 
@@ -191,7 +196,7 @@ if (app.Tab == 0) DrawMap(ui, ref app); else DrawEvents(ui, ref app);
 
 `ui.ScrollArea(id, width, height)` scrolls both ways: content wider than the area (an `Area` of a fixed size, a long
 row) gets a horizontal scroll bar. The wheel scrolls down and up, Shift with the wheel and the horizontal wheel
-(`UiInput.WheelX`) to the sides. `ui.ScrollX(id)` and `ui.ScrollY(id)` tell how far an area is scrolled,
+(`Input.WheelX`) to the sides. `ui.ScrollX(id)` and `ui.ScrollY(id)` tell how far an area is scrolled,
 `ui.SetScroll(id, x, y)` scrolls it from the next frame on (keeping the point under the mouse while zooming).
 
 `ui.Column()` stacks widgets inside a row. Labels, buttons and check boxes are as wide as they need; text boxes,
@@ -326,7 +331,7 @@ Every widget, and every `ui.Area`, takes the mouse. What the mouse did with the 
 | `ui.RightClicked()` | in the frame in which it was clicked with the right button (pressed and released on it) |
 | `ui.Held()`, `ui.RightHeld()` | while the left (right) button that went down on it is held: painting into an area |
 
-The input of the frame has all of it: `ui.Input()` is a `UiInput` with the position (`MouseX`, `MouseY`), the left
+The input of the frame has all of it: `ui.Input()` is an `Input` with the position (`MouseX`, `MouseY`), the left
 button (`MouseDown`, `MousePressed`, `MouseReleased`), the right one (`RightDown`, `RightPressed`, `RightReleased`),
 the middle one (`MiddleDown`, `MiddlePressed`, `MiddleReleased`), the wheel (`Wheel`, and `WheelX` sideways), the
 modifier keys (`Ctrl`, `Shift`, `Alt`), the keys pressed (`Keys`, `Pressed(Key.Plus)`), the keys held down at the end
@@ -372,7 +377,8 @@ touches takes no time: a frame is drawn when something happened (a click, a key,
 cursor blinks, or when the layout has to settle. It returns `false` when the window was closed (see below).
 
 `window.Show(ui)` ends the frame and shows it. For games, draw into an image of your own and call
-`window.Show(image)`: then the next `Update` does not wait, and the loop runs as fast as frames are drawn. Both can be
+`window.Show(image)` or `window.ShowScaled(image)`: then the next `Update` does not wait, and the loop runs as fast as
+frames are drawn, or as `window.SetFrameRate(60)` sets ([graphics.md](graphics.md)). Both can be
 combined: `ui.End()` gives the image of the frame, which the program can draw on before it shows it.
 
 **Animations inside the Ui.** `ui.RequestFrame(milliseconds)` asks for the next frame after that time at the latest,
@@ -458,7 +464,7 @@ window.SetDarkFrame(dark);
 
 ## Without a window
 
-`ui.Begin(input, width, height, scale)` starts a frame of any size with a `UiInput` that the program makes, and
+`ui.Begin(input, width, height, scale)` starts a frame of any size with an `Input` that the program makes, and
 `ui.End()` gives its image. That is how the Ui is tested ([tests/cases/stdlib_ui.cshift](../tests/cases/stdlib_ui.cshift)):
 a click is `MousePressed` and `MouseReleased` in the same frame (a right click `RightPressed` and `RightReleased`),
 typing is `Keys` and `Text`. The tests of the popups, combo boxes, dialogs and the layout are
@@ -467,7 +473,7 @@ typing is `Keys` and `Text`. The tests of the popups, combo boxes, dialogs and t
 
 ```csharp
 var ui = Ui.Create();
-var input = UiInput.Create();
+var input = Input.Create();
 input.MouseX = 40;
 input.MouseY = 20;
 input.MousePressed = true;
@@ -481,22 +487,13 @@ try ui.End().Save("frame.png");
 
 ## Drawing: Canvas and Font
 
-`Canvas` draws into an `Image`: `FillRect`, `StrokeRect`, `FillRoundRect`, `StrokeRoundRect`, `FillCircle`,
-`Line` (any width, round ends), `Text` and `DrawImage`. Everything is clipped to `canvas.Clip`
-(`canvas.SetClip(rect)`), colors with an alpha below 255 are blended, and the edges of rounded rectangles, circles and
-lines are smooth.
-
-`canvas.DrawImage(image, source, x, y)` draws a part of an image (a tile of a tile set), `canvas.DrawImage(image,
-source, target)` draws it scaled to a rectangle, nearest neighbour (every pixel of the image becomes a block). Opaque
-pixels at a whole zoom factor are copied without arithmetic per pixel: a map view of 800 x 500 pixels with 400 tiles of
-16 x 16 at zoom 2 takes about a millisecond ([tests/cases/stdlib_ui_image.cshift](../tests/cases/stdlib_ui_image.cshift)).
-
-The text is drawn with bitmap fonts: `Font.Fixed7x13()` and `Font.Fixed10x20()` are the "fixed" fonts of X11, which
-are in the public domain, so a program that embeds them owes nobody a notice. They have ASCII, Latin-1 and a few marks
-(€, typographic quotes and dashes, arrows); other characters are drawn as `?`. `Font.ForScale(scale)` picks the one
-for a scale (`font.Zoomed(2)` doubles the pixels). Every character has the same width, so `font.Measure(text)` is the
-number of characters times `font.CharWidth()`. The font data in `stdlib/ui_fonts.cshift` is made from the BDF files by
-[tools/ui/bdf2csh.py](../tools/ui/bdf2csh.py).
+`ui.Canvas()` is a `Canvas` of `System.Graphics`, and the Ui draws its text with its bitmap fonts: both are described in
+[graphics.md](graphics.md#canvas). `canvas.DrawImage(image, source, target)` copies opaque pixels at a whole zoom factor
+without arithmetic per pixel: a map view of 800 x 500 pixels with 400 tiles of 16 x 16 at zoom 2 takes about a
+millisecond ([tests/cases/stdlib_ui_image.cshift](../tests/cases/stdlib_ui_image.cshift)). `Font.Fixed7x13()` and
+`Font.Fixed10x20()` are the "fixed" fonts of X11, which are in the public domain, so a program that embeds them owes
+nobody a notice; `Font.ForScale(scale)` picks the one for a scale. The font data in `stdlib/graphics_fonts.cshift` is
+made from the BDF files by [tools/ui/bdf2csh.py](../tools/ui/bdf2csh.py).
 
 ## In the browser
 
@@ -545,7 +542,7 @@ click that went down and up within one frame (a slow frame, a tap), and a click 
 so what it changed is shown without waiting for the next input.
 
 This needs `--backend wasm`, which can suspend a program; with `--target wasm32-wasi` (LLVM) a program that opens a
-window does not link. Under node or wasmtime there is no canvas: `Window.Open` reports `UiError.NotSupported`.
+window does not link. Under node or wasmtime there is no canvas: `Window.Open` reports `WindowError.NotSupported`.
 
 ## On the Amiga
 
@@ -561,10 +558,10 @@ cshiftc build demo-ui --target m68k-amigaos -o demo-ui
 ```
 
 The window is on the Workbench screen and can be moved, resized and closed. It needs AmigaOS 3.0 (graphics.library and
-intuition.library 39); older versions get `UiError.NotSupported`. What differs from the desktop: the mouse is followed
+intuition.library 39); older versions get `WindowError.NotSupported`. What differs from the desktop: the mouse is followed
 only while its button is held (dragging a slider, selecting text), so nothing lights up under it (as with the gadgets of
 AmigaOS) and moving it costs no frame; the text cursor does not blink (the Ui asks for no frames of its own:
-`UiInput.Steady`), while `ui.RequestFrame` works (it waits for the window and `timer.device` together), a whole
+`Input.Steady`), while `ui.RequestFrame` works (it waits for the window and `timer.device` together), a whole
 frame given as an image (`window.Show(image)`) is not shown, the mouse pointer keeps its shape, and the clipboard stays
 inside the program. The right mouse button is the menu button (the window has no menus of Intuition), the middle one is reported
 too; nothing lights up under the mouse, so tooltips do not show, and the rest of the window is not dimmed behind a

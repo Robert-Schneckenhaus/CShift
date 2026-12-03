@@ -10,6 +10,8 @@
 // expect-exit: 0
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Image;
 using System.Ui;
 
@@ -103,7 +105,7 @@ int Main()
 
     // ---- with commands, and inside a popup ----
     var ui = Ui.Create();
-    var input = UiInput.Create();
+    var input = Input.Create();
     ui.BeginCommands(input, 200, 100, 1.0, Font.Metrics(8, 8, 6));
     ui.DrawImage(tiles, Rect.Create(16, 16, 16, 16), Rect.Create(20, 20, 32, 32));
     ui.End();

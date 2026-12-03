@@ -755,7 +755,7 @@ void EmitForeachRange(const ref Compiler cg, Stmt s)
     PushScope(cg);
     string counter = ir.Alloca(ty, "range.i");
     ir.Store(ty, startV, counter);
-    string endSlot = ir.Alloca(ty, "range.end");
+    string endSlot = ir.Alloca(ty, "range.limit");   // not "range.end": that is a label, and both share the names of the function
     ir.Store(ty, endV, endSlot);
 
     string condLabel = ir.NewLabel("range.cond");

@@ -10,6 +10,8 @@
 // expect-exit: 0
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Image;
 using System.Ui;
 
@@ -32,7 +34,7 @@ int Main()
     var button = Rect.Create(0, 0, 0, 0);
     for (var frame = 0; frame < 3; frame += 1)
     {
-        var input = UiInput.Create();
+        var input = Input.Create();
         if (frame == 2)
         {
             input.MouseX = button.X + 2;
@@ -74,7 +76,7 @@ int Main()
     Console.WriteLine($"image {ui.Frame().Width} x {ui.Frame().Height}");
 
     // pixels again: the same Ui draws into an image after Begin
-    ui.Begin(UiInput.Create(), 100, 50, 1.0);
+    ui.Begin(Input.Create(), 100, 50, 1.0);
     ui.Label("x");
     var image = ui.End();
     Check(image.Width == 100 && image.Height == 50 && image.GetPixel(0, 0).Equals(Theme.Light().Background), "back to pixels");

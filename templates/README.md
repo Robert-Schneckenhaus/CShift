@@ -26,8 +26,5 @@ template is published as [cshift-app-template](https://github.com/Robert-Schneck
 * `project/`: the game. `{{NAME}}`, `{{WIDTH}}`, `{{HEIGHT}}`, `{{SCALE}}` and `{{SOUND_ROW}}` are filled in, the lines
   between `//#if audio` and `//#endif` are kept only with sound, `src/Sound.cshift` only comes with sound. `gitignore`,
   `gitattributes` and `workflow/build.yml` become `.gitignore`, `.gitattributes` and `.github/workflows/build.yml`.
-* `minifb/`: becomes `deps/minifb`, MiniFB as a CShift library: `src/MiniFB.cshift` declares the functions, `c/` holds
-  the C sources for Windows and Linux (`cSources`); [its README](game2d/minifb/README.md) says which and how to update
-  them.
-
-A new graphics library would be another folder next to `minifb/` and a choice in `GraphicsChoices`.
+The game draws with `System.Graphics` of the standard library ([graphics.md](../docs/graphics.md)), so the project
+needs no library of its own and no C code.

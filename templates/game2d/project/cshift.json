@@ -5,6 +5,5 @@
 	"sources": ["src"],
 	"output": "bin/{{NAME}}",
 	"optimize": 2,
-	"dependencies": ["deps/minifb"],
 	"assets": []
 }

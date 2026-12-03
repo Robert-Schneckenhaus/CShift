@@ -25,11 +25,13 @@ actually uses gets compiled (generics are instantiated per type). Examples are i
 | `System` | `json.cshift` | `Json`, `JsonValue`, `JsonKind`, `JsonError` |
 | `System` | `regex.cshift` | `Regex`, `RegexMatch`, `RegexError` |
 | `System.Compression` | `compression.cshift` | `Deflate`, `Zlib`, `Gzip`, `Crc32`, `Adler32`, `CompressionError` |
-| `System.Image` | `image.cshift`, `image_png.cshift`, `image_bmp.cshift`, `image_ppm.cshift` | `Image`, `Color`, `ImageFormat`, `ImageError`: PNG, BMP and PPM files |
+| `System.Drawing` | `drawing.cshift` | `Color`, `Point`, `Size`, `Rect`, `Vector2`: the basic types of 2D graphics, shared by System.Image, System.Graphics and System.Ui, see [graphics.md](graphics.md#systemdrawing) |
+| `System.Image` | `image.cshift`, `image_png.cshift`, `image_bmp.cshift`, `image_ppm.cshift` | `Image`, `ImageFormat`, `ImageError`: PNG, BMP and PPM files |
 | `System.Net` | `net.cshift` | `TcpListener`, `TcpConnection`, `NetError`: TCP connections over IPv4 (`using System.Net;`) |
 | `System.Net` | `http.cshift` | `Http`, `HttpRequest`, `HttpResponse`, `HttpUrl`, `HttpError`: HTTP and HTTPS requests (`using System.Net;`): Windows (WinHTTP), Linux (libcurl) |
 | `System.Audio` | `audio.cshift` | `AudioOutput`, `AudioError`: sound output of 16-bit samples, mono or stereo (`using System.Audio;`): Windows (waveOut), Linux (ALSA), the browser (Web Audio) |
-| `System.Ui` | `ui.cshift`, `ui_draw.cshift`, `ui_window.cshift`, `ui_fonts.cshift` | `Ui`, `Window`, `Theme`, `UiInput`, `Key`, `Canvas`, `Font`, `Rect`, `UiCommand`, `Clipboard`, `UiError`: user interfaces in immediate mode, drawn by a software renderer or as drawing commands; windows on Windows (Win32), Linux (X11), in the browser (a canvas) and on AmigaOS (Intuition), see [ui.md](ui.md) |
+| `System.Graphics` | `graphics_window.cshift`, `graphics_canvas.cshift`, `graphics_font.cshift`, `graphics_fonts.cshift`, `graphics_font_tiny.cshift`, `os/*/window.cshift`, `amiga/window.cshift` | `Window`, `Input`, `Key`, `KeyModifiers`, `Canvas`, `Font`, `SpriteSheet`, `Flip`, `Scaling`, `Cursor`, `Clipboard`, `WindowError`: windows on Windows (Win32), Linux (X11), in the browser (a canvas) and on AmigaOS (Intuition), the keyboard and the mouse, drawing into images, bitmap fonts; 2D games, see [graphics.md](graphics.md) |
+| `System.Ui` | `ui.cshift`, `os/*/ui.cshift`, `amiga/ui.cshift` | `Ui`, `Theme`, `UiCommand`, `UiTreeNode`, `FileDialogMode`: user interfaces in immediate mode on the window of System.Graphics, drawn by its canvas or as drawing commands, see [ui.md](ui.md) |
 | `System` | `os/…`, `amiga/os.cshift` | the operating system layer (`_Os`: clock, time zone, file times, seeking; `_Net`: sockets; `_AudioOs`: the sound output); the compiler adds the one of the target |
 | `Amiga` | `amiga/hardware.cshift` | `Hardware`: the Amiga's custom chips (take over the machine, copper, vertical blank, chip memory); only for `m68k-amigaos`, see [amiga.md](amiga.md#the-custom-chips-amigahardware) |
 | `Amiga` | `amiga/graphics.cshift` | `Screen`, `Bitmap`, `Sprite`, `CopperList`, `Blitter`, `SystemFont`: graphics with the blitter, sprites and the copper; only for `m68k-amigaos`, see [amiga.md](amiga.md#graphics-amigascreen-bitmap-the-blitter-and-sprites) |
@@ -197,13 +199,14 @@ not heard yet (the frame being heard: written minus queued). `Pause()`, `Resume(
 `Close()`. When the buffer runs empty, the output plays silence until the next write. Windows: waveOut of winmm (through
 WASAPI on Windows 10 and 11). Linux: ALSA's device "default" (PulseAudio or PipeWire through their ALSA plugin),
 libasound is loaded when the output opens. The browser: Web Audio (web/cshift.js), which starts the sound after the
-first click or key on the page; the program has to wait for frames there (a [Window](ui.md) loop with
-`Ui.RequestFrame`), the time of the browser does not pass inside a loop. Elsewhere (macOS: `NoDevice`, AmigaOS,
-WebAssembly outside of a browser: `NotSupported`) opening fails.
+first click or key on the page; the program has to wait for frames there (a [Window](graphics.md) loop): the time of
+the browser does not pass inside a loop. Elsewhere (macOS: `NoDevice`, AmigaOS, WebAssembly outside of a browser:
+`NotSupported`) opening fails.
 
 ```csharp
 using System;
 using System.Audio;
+using System.Graphics;
 using System.Ui;
 
 using var output = try AudioOutput.Open(44100, 1);
@@ -364,12 +367,13 @@ uint32 crc = Crc32.Compute(bytes);
 left, `0xAARRGGBB`, not premultiplied); copies share the pixels like a `List`, `Clone()` copies them.
 `Image.Create(w, h [, fill])` (transparent black without `fill`), `Image.Load(path)` / `Image.Decode(bytes)`
 (`ImageError<Image>`: the format is found by the content), `Save(path)` (the format of the extension: `.png`, `.bmp`,
-`.ppm`) / `Save(path, format)` / `Encode(format)`, `GetPixel(x, y)` / `SetPixel(x, y, color)` (a **`Color`**),
+`.ppm`) / `Save(path, format)` / `Encode(format)`, `GetPixel(x, y)` / `SetPixel(x, y, color)` (a `System.Drawing.Color`),
 `GetArgb` / `SetArgb` (`uint32`), `Clear(color)`, `Crop(x, y, w, h)`, `Copy(source, x, y)` and
 `Copy(source, sx, sy, w, h, x, y)` (replaces the pixels, clipped, may overlap within one image),
-`Image.DetectFormat(bytes)`, `Image.FormatOfPath(path)`. A `Color` has `A`, `R`, `G`, `B`;
-`Color.FromArgb(a, r, g, b)`, `Color.FromRgb(r, g, b)`, `Color.FromArgb(uint32)`, `ToArgb()`, `Color.Black()`,
-`White()`, `Transparent()` (`0x00FFFFFF`, like .NET). The formats (`ImageFormat`):
+`Image.DetectFormat(bytes)`, `Image.FormatOfPath(path)`, `Size()`, `Bounds()` (the whole image as a `Rect`). A `Color`
+([System.Drawing](graphics.md#systemdrawing)) has `A`, `R`, `G`, `B`; `Color.FromArgb(a, r, g, b)`,
+`Color.FromRgb(r, g, b)`, `Color.FromArgb(uint32)`, `ToArgb()`, `Color.Black()`, `White()`, `Transparent()`
+(`0x00FFFFFF`, like .NET). The formats (`ImageFormat`):
 
 * **PNG** — reads every color type and bit depth, interlaced or not, with transparency (`tRNS`); ancillary chunks
   are skipped (no gamma correction). Writes a palette (1 to 8 bits per pixel) for up to 256 colors, else RGB or RGBA
@@ -384,6 +388,7 @@ Decoding gives the same pixels as `System.Drawing` (GDI+) of .NET, including its
 repeat their bits, 16-bit gray follows the steps of GDI+, a transparent gray (`tRNS`) is transparent black.
 
 ```csharp
+using System.Drawing;
 using System.Image;
 
 var sprite = try Image.Load("sprite.png");

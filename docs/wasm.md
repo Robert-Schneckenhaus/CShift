@@ -134,6 +134,10 @@ page of the demo.
 
 ## Games in the browser
 
+A game with [System.Graphics](graphics.md) (`cshiftc new game2d`) runs in the browser unchanged: its window is the
+`<canvas>` of the page, and `window.Update()` suspends the program until the browser's next frame, so the frames of the
+page set the pace (`SetFrameRate` does not wait there).
+
 A program with a window (GLFW) and OpenGL runs in the browser unchanged, game loop and all: `cshiftc publish` makes
 a page of it (above). To build the page yourself, the `.wasm` goes next to the runtime and a page:
 
@@ -162,8 +166,8 @@ and [demo-opengl](../demo-opengl) (OpenGL 3.3 with shaders) run on the website's
 
 ### MiniFB
 
-A program with [MiniFB](https://github.com/emoon/minifb) (the library of `cshiftc new game2d`, see
-[cli.md](cli.md#new-game2d)) runs in the browser unchanged as well: the runtime provides the functions of MiniFB
+A program with the C library [MiniFB](https://github.com/emoon/minifb) (see [demo-minifb](../demo-minifb)) runs in the
+browser unchanged as well: the runtime provides the functions of MiniFB
 (`mfb_open_ex`, `mfb_update_ex`, the key and mouse buffers and callbacks, `mfb_timer_*`, ...) on the `<canvas>`, and
 the C sources of the library (`cSources`) are left out. `mfb_update_ex` draws the picture (scaled up without
 smoothing, or into the viewport of `mfb_set_viewport`) and suspends the program until the next frame of the browser,

@@ -1,6 +1,7 @@
 namespace System.Image;
 
 using System;
+using System.Drawing;
 
 // Netpbm: decoding of PBM, PGM and PPM (P1 to P6, text and binary, up to 16 bits per sample); encoding as a binary PPM
 // (P6) with 8 bits per sample.

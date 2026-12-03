@@ -1,7 +1,7 @@
-// cshc new game2d [folder] [options]: a 2D game with a window. It asks for the name, the folder, the graphics library
-// and the sound (Enter takes the default in brackets; options answer a question in advance, --yes takes every default)
-// and copies templates/game2d, which is embedded in cshc: the program (project/), and the graphics library as a CShift
-// library with its C sources (minifb/ -> deps/minifb).
+// cshc new game2d [folder] [options]: a 2D game with a window. It asks for the name, the folder, the sound and the size
+// of the picture (Enter takes the default in brackets; options answer a question in advance, --yes takes every default)
+// and copies templates/game2d/project, which is embedded in cshc. The game draws with System.Graphics of the standard
+// library, so it needs no library of its own.
 
 namespace CShift.Driver;
 
@@ -15,28 +15,11 @@ const string GameIgnore = embed("../../../templates/game2d/project/gitignore");
 const string GameAttributes = embed("../../../templates/game2d/project/gitattributes");
 const string GameWorkflow = embed("../../../templates/game2d/project/workflow/build.yml");
 
-const string MiniFbProjectFile = embed("../../../templates/game2d/minifb/cshift.json");
-const string MiniFbLicense = embed("../../../templates/game2d/minifb/LICENSE");
-const string MiniFbReadme = embed("../../../templates/game2d/minifb/README.md");
-const ReadOnlySlice<string> MiniFbSourceNames = embed_filenames("../../../templates/game2d/minifb/src/*.cshift");
-const ReadOnlySlice<string> MiniFbSourceTexts = embed("../../../templates/game2d/minifb/src/*.cshift");
-const ReadOnlySlice<string> MiniFbIncludeNames = embed_filenames("../../../templates/game2d/minifb/c/include/*.h");
-const ReadOnlySlice<string> MiniFbIncludeTexts = embed("../../../templates/game2d/minifb/c/include/*.h");
-const ReadOnlySlice<string> MiniFbCNames = embed_filenames("../../../templates/game2d/minifb/c/src/*.c");
-const ReadOnlySlice<string> MiniFbCTexts = embed("../../../templates/game2d/minifb/c/src/*.c");
-const ReadOnlySlice<string> MiniFbHNames = embed_filenames("../../../templates/game2d/minifb/c/src/*.h");
-const ReadOnlySlice<string> MiniFbHTexts = embed("../../../templates/game2d/minifb/c/src/*.h");
-const ReadOnlySlice<string> MiniFbWindowsNames = embed_filenames("../../../templates/game2d/minifb/c/src/windows/*");
-const ReadOnlySlice<string> MiniFbWindowsTexts = embed("../../../templates/game2d/minifb/c/src/windows/*");
-const ReadOnlySlice<string> MiniFbX11Names = embed_filenames("../../../templates/game2d/minifb/c/src/x11/*");
-const ReadOnlySlice<string> MiniFbX11Texts = embed("../../../templates/game2d/minifb/c/src/x11/*");
-
 // The answers that make a game project.
 struct GameSettings
 {
     string Name;
     string Folder;
-    string Graphics;    // "minifb"
     string Audio;       // "none" or "system"
     int Width;
     int Height;
@@ -115,13 +98,12 @@ string FolderProblem(string folder)
     return "";
 }
 
-const ReadOnlySlice<string> GraphicsChoices = ["minifb|MiniFB - a window that shows a picture of pixels (Windows, Linux, browser)"];
 const ReadOnlySlice<string> AudioChoices = ["none|None", "system|System.Audio - sound output of the standard library (Windows, Linux, browser)"];
 
-// cshc new game2d [folder] [--name <name>] [--graphics minifb] [--audio none|system] [--size <w>x<h>] [--yes]
+// cshc new game2d [folder] [--name <name>] [--audio none|system] [--size <w>x<h>] [--yes]
 int NewGame2d(string[] args, int first)
 {
-    var s = GameSettings { Name = "", Folder = "", Graphics = "", Audio = "" };
+    var s = GameSettings { Name = "", Folder = "", Audio = "" };
     string size = "";
     bool interactive = true;
     for (var i = first; i < args.Length; i += 1)
@@ -134,11 +116,6 @@ int NewGame2d(string[] args, int first)
         {
             i += 1;
             s.Name = args[i];
-        }
-        else if ((a == "--graphics" || a == "--lib") && hasValue)
-        {
-            i += 1;
-            s.Graphics = args[i].ToLower();
         }
         else if (a == "--audio" && hasValue)
         {
@@ -162,11 +139,6 @@ int NewGame2d(string[] args, int first)
             Console.WriteErrorLine("error: 'new game2d' takes one folder, not '" + a + "' as well");
             return 2;
         }
-    }
-    if (s.Graphics.Length > 0 && s.Graphics != "minifb")
-    {
-        Console.WriteErrorLine("error: unknown graphics library '" + s.Graphics + "' (there is: minifb)");
-        return 2;
     }
     if (s.Audio.Length > 0 && s.Audio != "none" && s.Audio != "system")
     {
@@ -221,8 +193,6 @@ int NewGame2d(string[] args, int first)
         return 1;
     }
 
-    if (s.Graphics.Length == 0)
-        s.Graphics = AskChoice("Graphics library:", GraphicsChoices, 0, interactive);
     if (s.Audio.Length == 0)
         s.Audio = AskChoice("Audio:", AudioChoices, 0, interactive);
     if (s.Width == 0)
@@ -297,13 +267,6 @@ Error<void> WriteTemplateFile(string folder, string relative, string text)
     return;
 }
 
-Error<void> WriteTemplateFiles(string folder, string relativeDir, ReadOnlySlice<string> names, ReadOnlySlice<string> texts)
-{
-    for (var i = 0; i < names.Length; i += 1)
-        try WriteTemplateFile(folder, relativeDir + "/" + names[i], texts[i]);
-    return;
-}
-
 Error<void> CreateGame2d(GameSettings s)
 {
     if (!Directory.Exists(s.Folder) && !Directory.Create(s.Folder))
@@ -319,17 +282,5 @@ Error<void> CreateGame2d(GameSettings s)
     try WriteTemplateFile(f, "src/main.cshift", FillTemplate(GameMain, s, scale));
     if (s.Audio == "system")
         try WriteTemplateFile(f, "src/Sound.cshift", GameSound);
-
-    // the graphics library (only MiniFB for now)
-    string lib = "deps/minifb";
-    try WriteTemplateFile(f, lib + "/cshift.json", MiniFbProjectFile);
-    try WriteTemplateFile(f, lib + "/LICENSE", MiniFbLicense);
-    try WriteTemplateFile(f, lib + "/README.md", MiniFbReadme);
-    try WriteTemplateFiles(f, lib + "/src", MiniFbSourceNames, MiniFbSourceTexts);
-    try WriteTemplateFiles(f, lib + "/c/include", MiniFbIncludeNames, MiniFbIncludeTexts);
-    try WriteTemplateFiles(f, lib + "/c/src", MiniFbCNames, MiniFbCTexts);
-    try WriteTemplateFiles(f, lib + "/c/src", MiniFbHNames, MiniFbHTexts);
-    try WriteTemplateFiles(f, lib + "/c/src/windows", MiniFbWindowsNames, MiniFbWindowsTexts);
-    try WriteTemplateFiles(f, lib + "/c/src/x11", MiniFbX11Names, MiniFbX11Texts);
     return;
 }

@@ -1,5 +1,6 @@
-// {{NAME}}: a window with a rectangle that the arrow keys move. MiniFB shows the picture (deps/minifb): the program
-// draws 32-bit pixels (0xAARRGGBB) into an array of Width x Height, which the window shows Scale times as large.
+// {{NAME}}: a window with a rectangle that the arrow keys move. The program draws its screen of Width x Height pixels
+// into an image with a canvas (System.Graphics of the standard library); the window shows it Scale times as large, with
+// sharp pixels, and scales it when it changes its size.
 //
 //   arrow keys or WASD   move the rectangle
 //#if audio
@@ -7,7 +8,10 @@
 //#endif
 //   Esc                  quit
 
-using MiniFB;
+using System;
+using System.Drawing;
+using System.Graphics;
+using System.Image;
 
 const int Width = {{WIDTH}};
 const int Height = {{HEIGHT}};
@@ -18,114 +22,74 @@ const double Speed = 120.0;   // pixels a second
 /// The state of the game.
 struct Game
 {
-    double X;
-    double Y;
+    Vector2 Position;
     int Size;
-    uint32 Color;
-}
-
-/// Fills the whole picture with one color.
-void Clear(uint32[] pixels, uint32 color)
-{
-    for (var i = 0; i < pixels.Length; i += 1)
-        pixels[i] = color;
-}
-
-/// Fills a rectangle; the parts outside of the picture are left out.
-void FillRect(uint32[] pixels, int x, int y, int width, int height, uint32 color)
-{
-    int left = Math.Max(x, 0);
-    int top = Math.Max(y, 0);
-    int right = Math.Min(x + width, Width);
-    int bottom = Math.Min(y + height, Height);
-    for (var row = top; row < bottom; row += 1)
-    {
-        for (var column = left; column < right; column += 1)
-            pixels[row * Width + column] = color;
-    }
-}
-
-/// True while `key` is held.
-bool IsDown(mfb_window* window, Key key)
-{
-    unsafe
-    {
-        return mfb_get_key_buffer(window)[(int)key] != 0;
-    }
+    Color Color;
 }
 
 /// Moves the rectangle with the keys; `seconds` is the time since the last frame.
-void Update(ref Game game, mfb_window* window, double seconds)
+void Update(ref Game game, const ref Input input, double seconds)
 {
-    double step = Speed * seconds;
-    if (IsDown(window, Key.Left) || IsDown(window, Key.A))
-        game.X -= step;
-    if (IsDown(window, Key.Right) || IsDown(window, Key.D))
-        game.X += step;
-    if (IsDown(window, Key.Up) || IsDown(window, Key.W))
-        game.Y -= step;
-    if (IsDown(window, Key.Down) || IsDown(window, Key.S))
-        game.Y += step;
-    game.X = Math.Clamp(game.X, 0.0, (double)(Width - game.Size));
-    game.Y = Math.Clamp(game.Y, 0.0, (double)(Height - Floor - game.Size));
+    var direction = Vector2.Zero();
+    if (input.IsDown(Key.Left) || input.IsDown(Key.A))
+        direction.X -= 1.0;
+    if (input.IsDown(Key.Right) || input.IsDown(Key.D))
+        direction.X += 1.0;
+    if (input.IsDown(Key.Up) || input.IsDown(Key.W))
+        direction.Y -= 1.0;
+    if (input.IsDown(Key.Down) || input.IsDown(Key.S))
+        direction.Y += 1.0;
+    game.Position = game.Position.Add(direction.Normalized().Scale(Speed * seconds));
+    game.Position.X = Math.Clamp(game.Position.X, 0.0, (double)(Width - game.Size));
+    game.Position.Y = Math.Clamp(game.Position.Y, 0.0, (double)(Height - Floor - game.Size));
 }
 
 /// Draws a frame.
-void Draw(const ref Game game, uint32[] pixels)
+void Draw(ref Canvas canvas, const ref Game game)
 {
-    Clear(pixels, 0xFF1E2A44);
-    FillRect(pixels, 0, Height - Floor, Width, Floor, 0xFF2F4F6F);                  // the floor
-    FillRect(pixels, (int)game.X, (int)game.Y, game.Size, game.Size, game.Color);   // the player
+    canvas.Clear(Color.FromRgb(0x1E2A44u));
+    canvas.FillRect(Rect.Create(0, Height - Floor, Width, Floor), Color.FromRgb(0x2F4F6Fu));   // the floor
+    var p = game.Position.ToPoint();
+    canvas.FillRect(Rect.Create(p.X, p.Y, game.Size, game.Size), game.Color);                  // the player
+    canvas.Text(Font.Tiny5x7(), 4, 4, "{{NAME}}", Color.White());
 }
 
 int Main()
 {
-    mfb_window* window = mfb_open_ex("{{NAME}}", (uint32)(Width * Scale), (uint32)(Height * Scale), WindowFlags.Resizable);
-    if (window == null)
+    var opened = Window.Open("{{NAME}}", Width * Scale, Height * Scale);
+    if (opened is not Window window)
     {
-        Console.WriteErrorLine("cannot open the window");
+        Console.WriteErrorLine("cannot open the window: " + opened.Message);
         return 1;
     }
-    mfb_set_target_fps(60);
+    window.SetFrameRate(60);
 //#if audio
     var sound = Sound.Open();
-    bool spaceWasDown = false;
 //#endif
 
-    var pixels = new uint32[Width * Height];
-    var game = Game { Size = 16, Color = 0xFFF2B233 };
-    game.X = (double)(Width - game.Size) / 2.0;
-    game.Y = (double)(Height - game.Size) / 2.0;
-    mfb_timer* timer = mfb_timer_create();
+    var screen = Image.Create(Width, Height);
+    var canvas = Canvas.Create(screen);
+    var game = Game { Size = 16, Color = Color.FromRgb(0xF2B233u) };
+    game.Position = Vector2.Create((double)(Width - game.Size) / 2.0, (double)(Height - game.Size) / 2.0);
 
-    while (true)
+    while (window.Update())
     {
-        if (IsDown(window, Key.Escape))
+        var input = window.Input();
+        if (input.JustPressed(Key.Escape))
             break;
-        // at most a tenth of a second, so that the rectangle does not jump after the window was moved
-        Update(ref game, window, Math.Min(mfb_timer_delta(timer), 0.1));
+        Update(ref game, input, window.DeltaTime());
 //#if audio
-        bool spaceDown = IsDown(window, Key.Space);
-        if (spaceDown && !spaceWasDown)
+        if (input.JustPressed(Key.Space))
             sound.Beep(660.0, 0.15);
-        spaceWasDown = spaceDown;
         sound.Update();
 //#endif
-        Draw(game, pixels);
-
-        UpdateState state = UpdateState.Ok;
-        unsafe
-        {
-            state = mfb_update_ex(window, &pixels[0], (uint32)Width, (uint32)Height);
-        }
-        if (state != UpdateState.Ok || !mfb_wait_sync(window))
-            break;
+        Draw(ref canvas, game);
+        window.ShowScaled(screen);
     }
 
-    mfb_timer_destroy(timer);
 //#if audio
     sound.Close();
 //#endif
-    mfb_close(window);
+    window.Close();
     return 0;
 }

@@ -3,6 +3,8 @@
 // area, the files opened with the browser's file chooser (one, several, a folder) and a file saved as a download.
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Ui;
 
 struct App

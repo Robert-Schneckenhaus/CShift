@@ -9,6 +9,8 @@
 // expect-exit: 0
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Image;
 using System.Ui;
 
@@ -23,15 +25,15 @@ void Check(bool ok, string what)
     }
 }
 
-UiInput At(int x, int y)
+Input At(int x, int y)
 {
-    var input = UiInput.Create();
+    var input = Input.Create();
     input.MouseX = x;
     input.MouseY = y;
     return input;
 }
 
-UiInput Click(int x, int y)
+Input Click(int x, int y)
 {
     var input = At(x, y);
     input.MousePressed = true;
@@ -52,7 +54,7 @@ Rect TextAt(Ui ui, string text)
 
 FileDialogMode Mode = FileDialogMode.Open;
 
-UiDialogResult Frame(Ui ui, UiInput input, ref string path)
+UiDialogResult Frame(Ui ui, Input input, ref string path)
 {
     ui.BeginCommands(input, 640, 480, 1.0, Font.Fixed7x13());
     var result = Mode == FileDialogMode.Open ? ui.FileDialog("open", "Open map", ref path) : ui.FileDialog("open", "Open map", ref path, Mode);

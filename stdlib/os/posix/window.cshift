@@ -1,0 +1,571 @@
+// The window part of the operating system layer on POSIX systems (Linux, and macOS with XQuartz) for System.Graphics
+// (stdlib/graphics_window.cshift), with X11; see stdlib/os/windows/window.cshift for the same struct with Win32. libX11 is loaded with
+// dlopen when the first window opens, so programs without a window neither link nor need it. Its functions are called
+// through function values (_GfxX), and its structs are read at the offsets of the C layout: P is the size of a pointer
+// (and of a long), so the offsets hold for 32 and 64 bits. A frame is shown with XPutImage: the ARGB pixels of an Image
+// are the layout of a 24-bit TrueColor ZPixmap (32 bits per pixel). The scale comes from Xft.dpi (96 dpi = 1).
+// The clipboard is kept inside the program for now (X11 selections need a protocol of events).
+
+namespace System.Graphics;
+
+using System;
+using System.Drawing;
+using System.Image;
+
+extern "C" void* dlopen(char* file, int mode);
+extern "C" void* dlsym(void* handle, char* name);
+extern "C" int poll(void* fds, nuint count, int timeout);
+
+// The functions of libX11 that the window needs.
+struct _GfxXApi
+{
+    Func<char*, void*> OpenDisplay;
+    Func<void*, int> CloseDisplay;
+    Func<void*, int> DefaultScreen;
+    Func<void*, int, nuint> RootWindow;
+    Func<void*, int, void*> DefaultVisual;
+    Func<void*, int, int> DefaultDepth;
+    Func<void*, int, void*> DefaultGC;
+    Func<void*, int> ConnectionNumber;
+    Func<void*, char*> ResourceManagerString;
+    Func<void*, nuint, int, int, uint32, uint32, uint32, nuint, nuint, nuint> CreateSimpleWindow;
+    Func<void*, nuint, int> DestroyWindow;
+    Func<void*, nuint, int> MapWindow;
+    Func<void*, nuint, nint, int> SelectInput;
+    Func<void*, char*, int, nuint> InternAtom;
+    Func<void*, nuint, void*, int, int> SetWMProtocols;
+    Func<void*, nuint, nuint, nuint, int, int, void*, int, int> ChangeProperty;
+    Func<void*, nuint, char*, int> StoreName;
+    Func<void*, int> Pending;
+    Func<void*, void*, int> NextEvent;
+    Func<void*, char*, int, void*, void*, int> LookupString;
+    Func<void*, void*, uint32, int, int, char*, uint32, uint32, int, int, void*> CreateImage;
+    Func<void*, nuint, void*, void*, int, int, int, int, uint32, uint32, int> PutImage;
+    Func<void*, int> Free;
+    Func<void*, int> Flush;
+    Func<void*, uint32, nuint> CreateFontCursor;
+    Func<void*, nuint, nuint, int> DefineCursor;
+}
+
+// The state of the window (zero until the first Open).
+struct _GfxXWindow
+{
+    bool Loaded;
+    bool Open;
+    bool Closed;
+    bool Confirm;          // closing by the user only asks (Window.ConfirmClose)
+    bool CloseRequested;   // the user asked to close it (with Confirm)
+    void* Display;
+    nuint Window;
+    int Screen;
+    void* Gc;
+    void* Visual;
+    int Depth;
+    nuint DeleteAtom;
+    int Width;
+    int Height;
+    double Scale;
+    int MouseX;
+    int MouseY;
+    bool MouseDown;
+    bool Pressed;
+    bool Released;
+    bool RightDown;
+    bool RightPressed;
+    bool RightReleased;
+    bool MiddleDown;
+    bool MiddlePressed;
+    bool MiddleReleased;
+    bool ButtonEvent;
+    int Wheel;
+    int WheelX;
+    bool Ctrl;
+    bool Shift;
+    bool Alt;
+    List<Key> Keys;
+    List<Key> Held;             // the keys that are down (KeyPress adds, KeyRelease and FocusOut remove)
+    List<KeyModifiers> Mods;   // held at each of Keys
+    StringBuilder Text;
+    Image Last;
+    nuint CursorArrow;
+    nuint CursorText;
+    nuint CursorHand;
+    nuint CursorCross;
+    nuint CursorMove;
+    nuint CursorResizeColumn;
+    nuint CursorResizeRow;
+    Cursor Cursor;
+}
+
+_GfxXApi _GfxX;
+_GfxXWindow _GfxXw;
+string _GfxClipboardText;
+
+// Loads libX11 and looks up its functions; false if it is missing.
+bool _GfxXLoad()
+{
+    if (_GfxXw.Loaded)
+        return true;
+    unsafe
+    {
+        void* lib = dlopen("libX11.so.6".CStr(), 2); // RTLD_NOW
+        if (lib == null)
+            lib = dlopen("libX11.so".CStr(), 2);
+        if (lib == null)
+            lib = dlopen("/opt/X11/lib/libX11.6.dylib".CStr(), 2); // XQuartz
+        if (lib == null)
+            return false;
+        bool ok = true;
+        _GfxX.OpenDisplay = (Func<char*, void*>)_GfxXSym(lib, "XOpenDisplay", ref ok);
+        _GfxX.CloseDisplay = (Func<void*, int>)_GfxXSym(lib, "XCloseDisplay", ref ok);
+        _GfxX.DefaultScreen = (Func<void*, int>)_GfxXSym(lib, "XDefaultScreen", ref ok);
+        _GfxX.RootWindow = (Func<void*, int, nuint>)_GfxXSym(lib, "XRootWindow", ref ok);
+        _GfxX.DefaultVisual = (Func<void*, int, void*>)_GfxXSym(lib, "XDefaultVisual", ref ok);
+        _GfxX.DefaultDepth = (Func<void*, int, int>)_GfxXSym(lib, "XDefaultDepth", ref ok);
+        _GfxX.DefaultGC = (Func<void*, int, void*>)_GfxXSym(lib, "XDefaultGC", ref ok);
+        _GfxX.ConnectionNumber = (Func<void*, int>)_GfxXSym(lib, "XConnectionNumber", ref ok);
+        _GfxX.ResourceManagerString = (Func<void*, char*>)_GfxXSym(lib, "XResourceManagerString", ref ok);
+        _GfxX.CreateSimpleWindow = (Func<void*, nuint, int, int, uint32, uint32, uint32, nuint, nuint, nuint>)_GfxXSym(lib, "XCreateSimpleWindow", ref ok);
+        _GfxX.DestroyWindow = (Func<void*, nuint, int>)_GfxXSym(lib, "XDestroyWindow", ref ok);
+        _GfxX.MapWindow = (Func<void*, nuint, int>)_GfxXSym(lib, "XMapWindow", ref ok);
+        _GfxX.SelectInput = (Func<void*, nuint, nint, int>)_GfxXSym(lib, "XSelectInput", ref ok);
+        _GfxX.InternAtom = (Func<void*, char*, int, nuint>)_GfxXSym(lib, "XInternAtom", ref ok);
+        _GfxX.SetWMProtocols = (Func<void*, nuint, void*, int, int>)_GfxXSym(lib, "XSetWMProtocols", ref ok);
+        _GfxX.ChangeProperty = (Func<void*, nuint, nuint, nuint, int, int, void*, int, int>)_GfxXSym(lib, "XChangeProperty", ref ok);
+        _GfxX.StoreName = (Func<void*, nuint, char*, int>)_GfxXSym(lib, "XStoreName", ref ok);
+        _GfxX.Pending = (Func<void*, int>)_GfxXSym(lib, "XPending", ref ok);
+        _GfxX.NextEvent = (Func<void*, void*, int>)_GfxXSym(lib, "XNextEvent", ref ok);
+        _GfxX.LookupString = (Func<void*, char*, int, void*, void*, int>)_GfxXSym(lib, "XLookupString", ref ok);
+        _GfxX.CreateImage = (Func<void*, void*, uint32, int, int, char*, uint32, uint32, int, int, void*>)_GfxXSym(lib, "XCreateImage", ref ok);
+        _GfxX.PutImage = (Func<void*, nuint, void*, void*, int, int, int, int, uint32, uint32, int>)_GfxXSym(lib, "XPutImage", ref ok);
+        _GfxX.Free = (Func<void*, int>)_GfxXSym(lib, "XFree", ref ok);
+        _GfxX.Flush = (Func<void*, int>)_GfxXSym(lib, "XFlush", ref ok);
+        _GfxX.CreateFontCursor = (Func<void*, uint32, nuint>)_GfxXSym(lib, "XCreateFontCursor", ref ok);
+        _GfxX.DefineCursor = (Func<void*, nuint, nuint, int>)_GfxXSym(lib, "XDefineCursor", ref ok);
+        _GfxXw.Loaded = ok;
+        return ok;
+    }
+}
+
+void* _GfxXSym(void* lib, string name, ref bool ok)
+{
+    unsafe
+    {
+        void* p = dlsym(lib, name.CStr());
+        if (p == null)
+            ok = false;
+        return p;
+    }
+}
+
+// Xft.dpi from the X resources (set by the desktop for its scale), as a scale: 96 dpi = 1.
+double _GfxXScale(void* display)
+{
+    unsafe
+    {
+        char* resources = _GfxX.ResourceManagerString(display);
+        if (resources == null)
+            return 1.0;
+        string text = string.FromCStr(resources);
+        int at = text.IndexOf("Xft.dpi:");
+        if (at < 0)
+            return 1.0;
+        int i = at + 8;
+        while (i < text.Length && (text[i] == ' ' || text[i] == '\t'))
+            i += 1;
+        int dpi = 0;
+        while (i < text.Length && text[i] >= '0' && text[i] <= '9')
+        {
+            dpi = dpi * 10 + (int)(text[i] - '0');
+            i += 1;
+        }
+        return dpi >= 48 ? (double)dpi / 96.0 : 1.0;
+    }
+}
+
+// The Key of an X keysym.
+Key _GfxXKeyOf(nuint keysym)
+{
+    int k = (int)keysym;
+    if (k >= 0x61 && k <= 0x7A)
+        return (Key)((int)Key.A + k - 0x61);
+    if (k >= 0x41 && k <= 0x5A)
+        return (Key)((int)Key.A + k - 0x41);
+    if (k >= 0x30 && k <= 0x39)
+        return (Key)((int)Key.D0 + k - 0x30);
+    if (k >= 0xFFBE && k <= 0xFFC9)
+        return (Key)((int)Key.F1 + k - 0xFFBE);
+    switch (k)
+    {
+    case 0xFF0D: return Key.Enter;
+    case 0xFF8D: return Key.Enter;
+    case 0xFF1B: return Key.Escape;
+    case 0xFF08: return Key.Backspace;
+    case 0xFFFF: return Key.Delete;
+    case 0xFF09: return Key.Tab;
+    case 0xFE20: return Key.Tab; // Shift+Tab
+    case 0x20: return Key.Space;
+    case 0xFF63: return Key.Insert;
+    case 0xFF51: return Key.Left;
+    case 0xFF52: return Key.Up;
+    case 0xFF53: return Key.Right;
+    case 0xFF54: return Key.Down;
+    case 0xFF50: return Key.Home;
+    case 0xFF57: return Key.End;
+    case 0xFF55: return Key.PageUp;
+    case 0xFF56: return Key.PageDown;
+    case 0x2B: return Key.Plus;
+    case 0x3D: return Key.Plus;   // =, the key of + on a US keyboard
+    case 0xFFAB: return Key.Plus; // the number pad
+    case 0x2D: return Key.Minus;
+    case 0xFFAD: return Key.Minus;
+    case 0x2C: return Key.Comma;
+    case 0x2E: return Key.Period;
+    default:
+        if (k >= 0xFFB0 && k <= 0xFFB9)
+            return (Key)((int)Key.NumPad0 + k - 0xFFB0);
+        return Key.None;
+    }
+}
+
+// The character of a keysym (Latin-1 keysyms are their code points, 0x01000000 + U the others), or 0.
+int _GfxXCharOf(nuint keysym)
+{
+    int k = (int)keysym;
+    if ((k >= 0x20 && k <= 0x7E) || (k >= 0xA0 && k <= 0xFF))
+        return k;
+    if (k >= 0x01000100 && k <= 0x0110FFFF)
+        return k - 0x01000000;
+    return 0;
+}
+
+// Handles one event (an XEvent of 24 longs).
+void _GfxXEvent(int64[] buffer)
+{
+    unsafe
+    {
+        uint8* e = (uint8*)&buffer[0];
+        int p = (int)sizeof(nint);
+        int type = *(int*)e;
+        switch (type)
+        {
+        case 2: // KeyPress
+        case 3: // KeyRelease
+        {
+            uint32 state = *(uint32*)(e + 8 * p + 16);
+            _GfxXw.Shift = (state & 1u) != 0u;
+            _GfxXw.Ctrl = (state & 4u) != 0u;
+            _GfxXw.Alt = (state & 8u) != 0u;
+            var chars = new uint8[32];
+            nuint keysym = 0;
+            _GfxX.LookupString(e, (char*)&chars[0], 32, &keysym, null);
+            int k = (int)keysym;
+            bool down = type == 2;
+            // the modifier keys themselves (the state is the one before the event)
+            if (k == 0xFFE1 || k == 0xFFE2)
+                _GfxXw.Shift = down;
+            else if (k == 0xFFE3 || k == 0xFFE4)
+                _GfxXw.Ctrl = down;
+            else if (k == 0xFFE9 || k == 0xFFEA)
+                _GfxXw.Alt = down;
+            var key = _GfxXKeyOf(keysym);
+            if (key != Key.None)
+            {
+                // a held key repeats as KeyRelease and KeyPress: it is down again before the frame takes the input
+                if (!down)
+                    _GfxXw.Held.Remove(key);
+                else if (!_GfxXw.Held.Contains(key))
+                    _GfxXw.Held.Add(key);
+            }
+            if (!down)
+                break;
+            if (key != Key.None)
+            {
+                _GfxXw.Keys.Add(key);
+                _GfxXw.Mods.Add(_GfxModifiers(_GfxXw.Ctrl, _GfxXw.Shift, _GfxXw.Alt));
+            }
+            int code = _GfxXCharOf(keysym);
+            if (code != 0 && !_GfxXw.Ctrl)
+                _GfxAppendUtf8(_GfxXw.Text, code);
+            break;
+        }
+        case 10: // FocusOut: the keys that were held go up elsewhere
+            _GfxXw.Held.Clear();
+            break;
+        case 4: // ButtonPress
+        case 5: // ButtonRelease
+        {
+            _GfxXw.MouseX = *(int*)(e + 8 * p);
+            _GfxXw.MouseY = *(int*)(e + 8 * p + 4);
+            uint32 button = *(uint32*)(e + 8 * p + 20);
+            bool down = type == 4;
+            // while a button is held, the window gets the events of the mouse also outside of it (the implicit grab
+            // of X11, until the last button goes up)
+            if (button == 1u)
+            {
+                _GfxXw.MouseDown = down;
+                if (down)
+                    _GfxXw.Pressed = true;
+                else
+                    _GfxXw.Released = true;
+                _GfxXw.ButtonEvent = true;
+            }
+            else if (button == 3u)
+            {
+                _GfxXw.RightDown = down;
+                if (down)
+                    _GfxXw.RightPressed = true;
+                else
+                    _GfxXw.RightReleased = true;
+                _GfxXw.ButtonEvent = true;
+            }
+            else if (button == 2u)
+            {
+                _GfxXw.MiddleDown = down;
+                if (down)
+                    _GfxXw.MiddlePressed = true;
+                else
+                    _GfxXw.MiddleReleased = true;
+                _GfxXw.ButtonEvent = true;
+            }
+            else if (down && button == 4u)
+                _GfxXw.Wheel += 1;
+            else if (down && button == 5u)
+                _GfxXw.Wheel -= 1;
+            else if (down && button == 6u)
+                _GfxXw.WheelX -= 1;
+            else if (down && button == 7u)
+                _GfxXw.WheelX += 1;
+            break;
+        }
+        case 6: // MotionNotify
+            _GfxXw.MouseX = *(int*)(e + 8 * p);
+            _GfxXw.MouseY = *(int*)(e + 8 * p + 4);
+            break;
+        case 12: // Expose
+            _WindowOs.Present(_GfxXw.Last);
+            break;
+        case 22: // ConfigureNotify
+            _GfxXw.Width = *(int*)(e + 6 * p + 8);
+            _GfxXw.Height = *(int*)(e + 6 * p + 12);
+            break;
+        case 33: // ClientMessage
+        {
+            nuint atom = *(nuint*)(e + 7 * p);
+            if (atom == _GfxXw.DeleteAtom && _GfxXw.Confirm)
+            {
+                _GfxXw.CloseRequested = true;
+                _GfxXw.ButtonEvent = true; // a frame of its own
+            }
+            else if (atom == _GfxXw.DeleteAtom)
+                _GfxXw.Closed = true;
+            break;
+        }
+        default:
+            break;
+        }
+    }
+}
+
+struct _WindowOs
+{
+    static bool Supported() { return true; }
+
+    // the window can wake the program for the blinking text cursor
+    static bool Blinks() { return true; }
+    // Update waits for the frames of Window.SetFrameRate itself (the browser has frames of its own)
+    static bool PacesFrames() { return false; }
+
+    // 0: open, 2: no display (or no libX11), 3: failed, 4: a window is already open
+    static int Open(string title, int width, int height)
+    {
+        if (_GfxXw.Open)
+            return 4;
+        if (!_GfxXLoad())
+            return 2;
+        unsafe
+        {
+            void* display = _GfxX.OpenDisplay(null);
+            if (display == null)
+                return 2;
+            int screen = _GfxX.DefaultScreen(display);
+            double scale = _GfxXScale(display);
+            int w = (int)Math.Round((double)width * scale);
+            int h = (int)Math.Round((double)height * scale);
+            nuint window = _GfxX.CreateSimpleWindow(display, _GfxX.RootWindow(display, screen), 0, 0, (uint32)w, (uint32)h, 0u, 0, 0);
+            if (window == 0)
+            {
+                _GfxX.CloseDisplay(display);
+                return 3;
+            }
+            _GfxXw = _GfxXWindow { Loaded = true, Open = true, Display = display, Window = window, Screen = screen, Width = w, Height = h,
+                                 Scale = scale, MouseX = -1, MouseY = -1, Keys = List<Key>.Create(), Held = List<Key>.Create(), Mods = List<KeyModifiers>.Create(),
+                                 Text = StringBuilder.Create(), Last = Image.Create(0, 0) };
+            _GfxXw.Gc = _GfxX.DefaultGC(display, screen);
+            _GfxXw.Visual = _GfxX.DefaultVisual(display, screen);
+            _GfxXw.Depth = _GfxX.DefaultDepth(display, screen);
+            // keys, buttons, motion, exposure, structure (resizing), focus (the held keys are let go when it is lost)
+            _GfxX.SelectInput(display, window, (nint)(1 | 2 | 4 | 8 | 64 | 32768 | 131072 | 2097152));
+            nuint delete = _GfxX.InternAtom(display, "WM_DELETE_WINDOW".CStr(), 0);
+            _GfxXw.DeleteAtom = delete;
+            _GfxX.SetWMProtocols(display, window, &delete, 1);
+            _GfxXw.CursorArrow = _GfxX.CreateFontCursor(display, 68u); // XC_left_ptr
+            _GfxXw.CursorText = _GfxX.CreateFontCursor(display, 152u); // XC_xterm
+            _GfxXw.CursorHand = _GfxX.CreateFontCursor(display, 60u); // XC_hand2
+            _GfxXw.CursorCross = _GfxX.CreateFontCursor(display, 34u); // XC_crosshair
+            _GfxXw.CursorMove = _GfxX.CreateFontCursor(display, 52u); // XC_fleur
+            _GfxXw.CursorResizeColumn = _GfxX.CreateFontCursor(display, 108u); // XC_sb_h_double_arrow
+            _GfxXw.CursorResizeRow = _GfxX.CreateFontCursor(display, 116u);    // XC_sb_v_double_arrow
+            _GfxX.DefineCursor(display, window, _GfxXw.CursorArrow);
+            SetTitle(title);
+            _GfxX.MapWindow(display, window);
+            _GfxX.Flush(display);
+            return 0;
+        }
+    }
+
+    static bool Pump(int waitMs)
+    {
+        if (!_GfxXw.Open)
+            return false;
+        unsafe
+        {
+            void* display = _GfxXw.Display;
+            if (waitMs != 0 && !_GfxXw.Closed && _GfxX.Pending(display) == 0)
+            {
+                var fds = new int32[2]; // struct pollfd: fd, events (POLLIN), revents
+                fds[0] = _GfxX.ConnectionNumber(display);
+                fds[1] = 1;
+                poll(&fds[0], 1, waitMs < 0 ? -1 : waitMs);
+            }
+            var ev = new int64[24]; // XEvent
+            _GfxXw.ButtonEvent = false;
+            while (!_GfxXw.ButtonEvent && _GfxX.Pending(display) > 0)
+            {
+                _GfxX.NextEvent(display, &ev[0]);
+                _GfxXEvent(ev);
+            }
+        }
+        return !_GfxXw.Closed;
+    }
+
+    static Input TakeInput()
+    {
+        var input = Input.Create();
+        if (!_GfxXw.Open)
+            return input;
+        input.MouseX = _GfxXw.MouseX;
+        input.MouseY = _GfxXw.MouseY;
+        input.MouseDown = _GfxXw.MouseDown;
+        input.MousePressed = _GfxXw.Pressed;
+        input.MouseReleased = _GfxXw.Released;
+        input.RightDown = _GfxXw.RightDown;
+        input.RightPressed = _GfxXw.RightPressed;
+        input.RightReleased = _GfxXw.RightReleased;
+        input.MiddleDown = _GfxXw.MiddleDown;
+        input.MiddlePressed = _GfxXw.MiddlePressed;
+        input.MiddleReleased = _GfxXw.MiddleReleased;
+        input.Wheel = _GfxXw.Wheel;
+        input.WheelX = _GfxXw.WheelX;
+        input.Modifiers = List<KeyModifiers>.Create();
+        input.Held.AddRange(_GfxXw.Held.ToArray());
+        for (var i = 0; i < _GfxXw.Keys.Count(); i += 1)
+            input.AddKey(_GfxXw.Keys.Get(i), _GfxXw.Mods.Get(i));
+        input.Text = _GfxXw.Text.ToString();
+        input.Ctrl = _GfxXw.Ctrl;
+        input.Shift = _GfxXw.Shift;
+        input.Alt = _GfxXw.Alt;
+        input.CloseRequested = _GfxXw.CloseRequested;
+        _GfxXw.CloseRequested = false;
+        _GfxXw.Pressed = false;
+        _GfxXw.Released = false;
+        _GfxXw.RightPressed = false;
+        _GfxXw.RightReleased = false;
+        _GfxXw.MiddlePressed = false;
+        _GfxXw.MiddleReleased = false;
+        _GfxXw.Wheel = 0;
+        _GfxXw.WheelX = 0;
+        _GfxXw.Keys.Clear();
+        _GfxXw.Mods.Clear();
+        _GfxXw.Text.Clear();
+        return input;
+    }
+
+    static int Width() { return _GfxXw.Width; }
+    static int Height() { return _GfxXw.Height; }
+    static double Scale() { return _GfxXw.Scale > 0 ? _GfxXw.Scale : 1.0; }
+
+    static void Present(Image image)
+    {
+        if (!_GfxXw.Open)
+            return;
+        _GfxXw.Last = image;
+        if (image.Width <= 0 || image.Height <= 0)
+            return;
+        unsafe
+        {
+            void* display = _GfxXw.Display;
+            // an XImage around the pixels of the image (ZPixmap, 32 bits per pixel); its data is not freed with it
+            void* ximage = _GfxX.CreateImage(display, _GfxXw.Visual, (uint32)_GfxXw.Depth, 2, 0, (char*)&image.Pixels[0], (uint32)image.Width,
+                                            (uint32)image.Height, 32, image.Width * 4);
+            if (ximage == null)
+                return;
+            _GfxX.PutImage(display, _GfxXw.Window, _GfxXw.Gc, ximage, 0, 0, 0, 0, (uint32)image.Width, (uint32)image.Height);
+            *(void**)((uint8*)ximage + 16) = null; // XImage.data
+            _GfxX.Free(ximage);
+            _GfxX.Flush(display);
+        }
+    }
+
+    static void SetPointer(Cursor cursor)
+    {
+        if (!_GfxXw.Open || cursor == _GfxXw.Cursor)
+            return;
+        _GfxXw.Cursor = cursor;
+        nuint shape = cursor == Cursor.Text ? _GfxXw.CursorText : cursor == Cursor.Hand ? _GfxXw.CursorHand :
+                      cursor == Cursor.Crosshair ? _GfxXw.CursorCross : cursor == Cursor.Move ? _GfxXw.CursorMove :
+                      cursor == Cursor.ResizeColumn ? _GfxXw.CursorResizeColumn : cursor == Cursor.ResizeRow ? _GfxXw.CursorResizeRow : _GfxXw.CursorArrow;
+        unsafe
+        {
+            _GfxX.DefineCursor(_GfxXw.Display, _GfxXw.Window, shape);
+            _GfxX.Flush(_GfxXw.Display);
+        }
+    }
+
+    // the frame is drawn by the window manager (X11), the browser or Intuition: no dark frame to ask for
+    static void DarkFrame(bool dark) { }
+
+    // there is no setting of the system to read (yet): unknown
+    static int SystemTheme() { return -1; }
+
+    static void SetTitle(string title)
+    {
+        if (!_GfxXw.Open)
+            return;
+        unsafe
+        {
+            void* display = _GfxXw.Display;
+            nuint name = _GfxX.InternAtom(display, "_NET_WM_NAME".CStr(), 0);
+            nuint utf8 = _GfxX.InternAtom(display, "UTF8_STRING".CStr(), 0);
+            _GfxX.ChangeProperty(display, _GfxXw.Window, name, utf8, 8, 0, title.CStr(), title.Length); // PropModeReplace
+            _GfxX.StoreName(display, _GfxXw.Window, title.CStr());
+        }
+    }
+
+    static void ConfirmClose(bool confirm) { _GfxXw.Confirm = confirm; }
+
+    static void Close()
+    {
+        if (!_GfxXw.Open)
+            return;
+        unsafe
+        {
+            _GfxX.DestroyWindow(_GfxXw.Display, _GfxXw.Window);
+            _GfxX.CloseDisplay(_GfxXw.Display);
+        }
+        _GfxXw = _GfxXWindow { Loaded = true };
+    }
+
+    static string GetClipboard() { return _GfxClipboardText; }
+    static void SetClipboard(string text) { _GfxClipboardText = text; }
+}

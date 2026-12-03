@@ -6,6 +6,8 @@
 // expect-exit: 0
 
 using System;
+using System.Drawing;
+using System.Graphics;
 using System.Ui;
 
 int Failures;
@@ -19,16 +21,16 @@ void Check(bool ok, string what)
     }
 }
 
-UiInput At(int x, int y)
+Input At(int x, int y)
 {
-    var input = UiInput.Create();
+    var input = Input.Create();
     input.MouseX = x;
     input.MouseY = y;
     return input;
 }
 
 // pressed and released within the frame: the button is up at its end
-UiInput QuickClick(int x, int y)
+Input QuickClick(int x, int y)
 {
     var input = At(x, y);
     input.MousePressed = true;
@@ -48,7 +50,7 @@ struct Rects
 double Value;
 string Name;
 
-void Frame(Ui ui, UiInput input, ref Rects rects)
+void Frame(Ui ui, Input input, ref Rects rects)
 {
     ui.Begin(input, 400, 400, 1.0);
     ui.Slider("value", ref Value, 0.0, 100.0);
