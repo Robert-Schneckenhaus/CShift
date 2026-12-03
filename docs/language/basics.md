@@ -248,6 +248,37 @@ string name = color switch { Color.Red => "red", Color.Green => "green", Color.B
 Without `_` the arms must name every member of an enum or union (like a `switch` without `default:`); over numbers or
 strings `_` is required, because the expression needs a value in every case.
 
+**Relational patterns** compare numbers, `char`s and enums with `<`, `<=`, `>`, `>=`, and combine patterns with
+`and`, `or`, `not` and parentheses, in switch expressions, `case` labels and `is`:
+
+```csharp
+int hue = hour switch
+{
+    >= 5 and < 6 => 60,      // yellow
+    >= 6 and < 18 => 0,      // white
+    >= 18 and < 20 => 30,    // orange
+    _ => 0
+};
+
+switch (c)
+{
+case >= 'a' and <= 'z':
+case >= 'A' and <= 'Z':
+    return "letter";
+case ' ' or '\t':
+    return "space";
+default:
+    return "other";
+}
+
+if (hour is >= 9 and < 17) { /* ... */ }
+if (points is not (>= 0 and <= 100)) { /* ... */ }
+```
+
+`and` binds tighter than `or`; `not` tighter than both. The values are expressions without comparisons, usually
+constants. Relational patterns cover no enum member for the completeness check: a switch with them needs `_` or
+`default` unless the other arms name every member.
+
 `switch` also supports pattern matching for `Error<T>`/`Optional<T>` — see [error handling](error-handling.md).
 `break` exits the nearest loop or `switch`; `continue` starts the next iteration. Neither takes a label.
 

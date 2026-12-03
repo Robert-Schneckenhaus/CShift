@@ -143,7 +143,7 @@ leave several loops, use a `return` or a flag.
 ```ebnf
 SwitchStatement = 'switch' '(' Expression ')' '{' { SwitchSection } '}' ;
 SwitchSection   = CaseLabel { CaseLabel } { Statement } ;
-CaseLabel       = 'case' Expression ':' | 'case' Type Identifier ':' | 'default' ':' ;
+CaseLabel       = 'case' Expression ':' | 'case' Type Identifier ':' | 'case' RelPattern ':' | 'default' ':' ;
 ```
 
 The subject is evaluated once. The labels are tested in the order of the program; the section of the first label
@@ -162,6 +162,9 @@ is any expression that can be compared with the subject (usually a constant). **
 | `Error<T, E>` | `case E code:` | a failure; `code` is its code |
 
 The name of a pattern label is visible in its section. A label that declares a name should have a section of its own.
+
+**Relational patterns** (`case >= 5 and < 6:`, `case 1 or 2:`, `case not (< 0 or > 9):`) match a number, a `char` or
+an enum ([expressions](expressions.md#relational-patterns)); they cover no member for the exhaustiveness check.
 
 **No fall-through.** The end of a section must not be reachable: every section ends with `break`, `return`,
 `continue`, a call that does not return (`Environment.Panic`, `Environment.Exit`) or another statement that leaves

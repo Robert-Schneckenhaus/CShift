@@ -512,6 +512,22 @@ void CheckSwitchLabel(const ref Compiler cg, int st, bool known, CaseLabel label
                 allKnown = false; // an error in the label: the coverage is not checked
         }
     }
+    else if (label.IsTest)
+    {
+        // a relational pattern: its test sees the subject as '$pattern' (it covers no case of an enum)
+        if (known && !RelationalSubject(cg, st))
+        {
+            CheckError(cg, label.Loc, "a relational pattern (<, <=, >, >=, and, or, not) needs a number, a char or an enum to match, not '" +
+                       types.Name(st) + "'");
+            return;
+        }
+        PushScope(cg);
+        DeclareVar(cg, "$pattern", known ? st : types.Unknown, "%v");
+        Value tv = CheckRValue(cg, label.Value);
+        if (!IsUnknown(cg, tv) && tv.Type != types.Bool)
+            CheckError(cg, label.Loc, "the pattern does not test the value");
+        PopScope(cg, false);
+    }
     else if (known && types.IsError(st) && types.Code(st) != 0)
     {
         Value cv = CheckRValue(cg, label.Value);

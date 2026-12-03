@@ -383,6 +383,8 @@ struct CaseLabel
     Expr Value;       // constant case
     TypeRef PatType;  // pattern case: 'case T name:'
     string PatName;
+    bool IsTest;      // a relational pattern ('>= 5 and < 6', '1 or 2', 'not 0'): Value is a bool expression over the
+                      // name '$pattern', which stands for the value that is matched (a number, a char or an enum)
 }
 
 struct SwitchSection

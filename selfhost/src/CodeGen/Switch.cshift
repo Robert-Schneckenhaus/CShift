@@ -137,6 +137,19 @@ string EmitLabelCondition(const ref Compiler cg, int st, string subjVal, string 
             cond = "true";
         }
     }
+    else if (label.IsTest)
+    {
+        // a relational pattern: a bool expression over '$pattern', a copy of the subject (a number, a char or an enum)
+        if (!RelationalSubject(cg, st))
+            Fail(cg, label.Loc, "a relational pattern needs a number, a char or an enum to match, not '" + types.Name(st) + "'");
+        string slot = ir.Alloca(LlvmType(cg, st), "pattern");
+        ir.Store(LlvmType(cg, st), subjVal, slot);
+        PushScope(cg);
+        DeclareVar(cg, "$pattern", st, slot);
+        cond = EmitRValue(cg, label.Value).V;
+        FlushTemps(cg, tempMark, true);
+        PopScope(cg, true);
+    }
     else if (types.IsError(st) && types.Code(st) != 0)
     {
         // "case E.Member:" on an Error<T, E>: failed with that code
@@ -158,6 +171,12 @@ string EmitLabelCondition(const ref Compiler cg, int st, string subjVal, string 
         FlushTemps(cg, tempMark, true);
     }
     return cond;
+}
+
+// A value that relational patterns can match: a number, a char or an enum.
+bool RelationalSubject(const ref Compiler cg, int t)
+{
+    return cg.Types.IsNumeric(t) || cg.Types.IsEnum(t);
 }
 
 // The value a pattern label binds: the member of a union, the value of an Optional/Error, the Error itself

@@ -1,0 +1,6 @@
+// expect-error: cannot compare 'int32' with 'string'
+int Main()
+{
+    int hour = 3;
+    return hour switch { >= "five" => 1, _ => 0 };
+}

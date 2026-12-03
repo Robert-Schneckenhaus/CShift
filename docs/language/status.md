@@ -45,6 +45,7 @@ marked *(self-hosted)* were added after the first compiler (C++, retired after 0
 | `foreach` over ranges (`0..n`), over `Dictionary`/`HashSet` without allocating (`GetEnumerator()`), and over cursors (`MoveNext()`/`Current()`) | ✔ (self-hosted, [statements](../spec/statements.md)) |
 | `SlotMap<T>`: elements reached by generation-checked `Handle<T>` (no reference cycles, removed elements recognised) | ✔ (standard library, [SlotMap](arrays-strings-collections.md#slotmapt-handles-instead-of-references)) |
 | Switch expressions: `x switch { Circle c => ..., 0 => ..., _ => ... }` (the patterns of `case`, `_` last, every case named without `_`, a common type or the target type) | ✔ (self-hosted, [expressions](../spec/expressions.md#switch-expressions)) |
+| Relational patterns: `>= 5 and < 6`, `1 or 2`, `not (< 0 or > 9)` in switch arms, `case` labels and `is` | ✔ (self-hosted, [expressions](../spec/expressions.md#relational-patterns)) |
 | Function overloading | ✔ |
 | C FFI: `extern "C"`, variadic functions (`printf`), `link "lib"`, pointers | ✔ |
 | Function values `Action<…>`/`Func<…,R>`, C-compatible | ✔ (extension) |

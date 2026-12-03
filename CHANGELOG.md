@@ -6,6 +6,11 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Language
+- Relational patterns: `hour switch { >= 5 and < 6 => 60, >= 6 and < 18 => 0, _ => 0 }`, `case >= 'a' and <= 'z':`,
+  `if (hour is >= 9 and < 17)`. `<`, `<=`, `>`, `>=` compare numbers, `char`s and enums; `and`, `or`, `not` and
+  parentheses combine patterns ([basics](docs/language/basics.md), [spec](docs/spec/expressions.md#relational-patterns)).
+
 ### Projects
 - `"gui": true` in `cshift.json` (or `--gui`): on Windows a program of the GUI subsystem, which starts without a
   console window, for games and programs with a window ([build.md](docs/build.md)). Started from a console, its

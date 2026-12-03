@@ -1,0 +1,112 @@
+// Relational patterns: <, <=, >, >= with 'and', 'or', 'not' and parentheses, in switch expressions, case labels and 'is'.
+// expect-exit: 0
+
+using System;
+
+enum Level : uint8 { Low, Middle, High, Extreme }
+
+const int Noon = 12;
+
+int Hue(int hour)
+{
+    return hour switch
+    {
+        >= 5 and < 6 => 60,     // yellow
+        >= 6 and < 18 => 0,     // white
+        >= 18 and < 20 => 30,   // orange
+        _ => 0
+    };
+}
+
+string Kind(char c)
+{
+    switch (c)
+    {
+    case >= 'a' and <= 'z':
+    case >= 'A' and <= 'Z':
+        return "letter";
+    case >= '0' and <= '9':
+        return "digit";
+    case ' ' or '\t':
+        return "space";
+    default:
+        return "other";
+    }
+}
+
+string Sign(double x)
+{
+    return x switch { < 0.0 => "negative", 0.0 => "zero", > 0.0 => "positive", _ => "nan" };
+}
+
+string Grade(int points)
+{
+    return points switch
+    {
+        not (>= 0 and <= 100) => "invalid",
+        >= 90 => "A",
+        >= Noon * 6 => "B",   // a constant expression: 72
+        1 or 2 or 3 => "almost nothing",
+        _ => "C"
+    };
+}
+
+int Count(int calls)
+{
+    // the subject is evaluated once
+    return calls;
+}
+
+int Main()
+{
+    int failed = 0;
+    if (Hue(5) != 60 || Hue(12) != 0 || Hue(19) != 30 || Hue(22) != 0 || Hue(3) != 0)
+    {
+        Console.WriteLine("FAIL: hue");
+        failed += 1;
+    }
+    if (Kind('q') != "letter" || Kind('Q') != "letter" || Kind('7') != "digit" || Kind('\t') != "space" || Kind('#') != "other")
+    {
+        Console.WriteLine("FAIL: kind");
+        failed += 1;
+    }
+    if (Sign(-2.5) != "negative" || Sign(0.0) != "zero" || Sign(3.0) != "positive")
+    {
+        Console.WriteLine("FAIL: sign");
+        failed += 1;
+    }
+    if (Grade(-1) != "invalid" || Grade(101) != "invalid" || Grade(95) != "A" || Grade(80) != "B" || Grade(2) != "almost nothing" ||
+        Grade(50) != "C")
+    {
+        Console.WriteLine("FAIL: grade");
+        failed += 1;
+    }
+    var level = Level.High;
+    if (!(level is >= Level.Middle and < Level.Extreme) || level is < Level.Middle || !(level is not < Level.Middle))
+    {
+        Console.WriteLine("FAIL: enum is");
+        failed += 1;
+    }
+    int hour = 19;
+    if (!(hour is >= 18 and < 20) || hour is not (> 0 and < 24) || !(hour is 19 or 20) || hour is -1)
+    {
+        Console.WriteLine("FAIL: int is");
+        failed += 1;
+    }
+    bool both = hour is > 10 && hour is < 20;   // 'is' binds tighter than &&
+    if (!both)
+    {
+        Console.WriteLine("FAIL: precedence");
+        failed += 1;
+    }
+    var counter = new int[] { 0 };
+    bool inRange = Count(counter[0] += 1) is >= 1 and <= 1;
+    if (!inRange || counter[0] != 1)
+    {
+        Console.WriteLine("FAIL: evaluated once");
+        failed += 1;
+    }
+    if (failed == 0)
+        Console.WriteLine("relational patterns ok");
+    return failed;
+}

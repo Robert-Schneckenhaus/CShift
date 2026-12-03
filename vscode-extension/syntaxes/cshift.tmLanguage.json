@@ -229,6 +229,11 @@
 					"match": "(?<=\\bis\\s|\\bcase\\s|\\bnot\\s)error\\b(?!\\s*\\()"
 				},
 				{
+					"comment": "the combinators of patterns: 'x is not T', '>= 5 and < 6', '1 or 2', 'not (< 0)' (contextual: only before a pattern)",
+					"name": "keyword.operator.expression.cshift",
+					"match": "(?<=\\bis\\s)not\\b|\\b(and|or|not)\\b(?=\\s*(?:<|>|\\(|-?\\d|'|[A-Z]\\w*\\s*(?:=>|:|and\\b|or\\b)))"
+				},
+				{
 					"name": "keyword.operator.expression.cshift",
 					"match": "\\b(sizeof|embed|embed_filenames|embed_lines)\\b"
 				},

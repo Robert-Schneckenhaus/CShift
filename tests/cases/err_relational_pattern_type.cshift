@@ -1,0 +1,6 @@
+// expect-error: a relational pattern (<, <=, >, >=, and, or, not) needs a number, a char or an enum to match, not 'string'
+int Main()
+{
+    string name = "x";
+    return name switch { < "m" => 1, _ => 0 };
+}
