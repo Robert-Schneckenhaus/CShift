@@ -15,7 +15,7 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
   ([stdlib.md](docs/stdlib.md)).
 - **Migration:** add the `using` of the namespace, e.g. `using System.IO;`. For this release, a program with only
   `using System;` still compiles. The compiler warns once per file and namespace: `'File' is in System.IO now: add
-  'using System.IO;'`. A later release will require the `using`.
+  'using System.IO;'`. From 0.51 on, the `using` is required.
 - `File.ReadAllLines(path [, encoding])` and `File.WriteAllLines(path, lines [, encoding])`. Lines are returned
   without their line breaks (`\n` or `\r\n`); a final line break does not add an empty line. Each written line ends
   with `\n`.

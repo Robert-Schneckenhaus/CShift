@@ -372,7 +372,7 @@ else
     fi
     if [ -n "$problem" ]; then report_fail "cshiftc new game2d" "$problem"; else report_ok "cshiftc new game2d"; fi
 
-    # A program of before 0.46 with only 'using System;' still finds the types that moved out of System, with one
+    # A program of before 0.50 with only 'using System;' still finds the types that moved out of System, with one
     # warning per namespace that names the 'using' to add (tests/moved_types.cshift)
     problem=""
     if ! "$COMPILER" "$DIR/moved_types.cshift" $OPT "${CC_ARGS[@]}" -o "$TMP/moved_types" > /dev/null 2> "$TMP/moved.err"; then

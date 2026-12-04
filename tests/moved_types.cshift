@@ -1,4 +1,4 @@
-// A program of before 0.46 with only 'using System;': the types that moved to System.IO, System.Text, System.Json,
+// A program of before 0.50 with only 'using System;': the types that moved to System.IO, System.Text, System.Json,
 // System.Threading and System.Diagnostics are still found, with one warning per namespace (tests/run_tests.sh).
 
 using System;
