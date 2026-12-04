@@ -1101,6 +1101,11 @@ Value EmitBuiltinMethod(const ref Compiler cg, Value obj, string method, Arg[] a
             ExpectArgs(cg, args, 0, tname, method, loc);
             return EmitArrayClone(cg, obj);
         }
+        // Everything else (Index, ...) is written in CShift: namespace ArrayMethods of the standard library.
+        var arrayFound = false;
+        Value ar = EmitExtensionCall(cg, "ArrayMethods", true, ToRValue(cg, obj), method, args, loc, ref arrayFound);
+        if (arrayFound)
+            return ar;
     }
     else if (types.IsFixed(t))
     {
@@ -1150,6 +1155,14 @@ Value EmitBuiltinMethod(const ref Compiler cg, Value obj, string method, Arg[] a
             // like strings: Contains, Trim, Split, ... from namespace String (they take StringSlice)
             var sliceFound = false;
             Value sr = EmitExtensionCall(cg, "String", true, ToRValue(cg, obj), method, args, loc, ref sliceFound);
+            if (sliceFound)
+                return sr;
+        }
+        else
+        {
+            // like arrays: Index, ... from namespace ArrayMethods (they take ReadOnlySlice<T>)
+            var sliceFound = false;
+            Value sr = EmitExtensionCall(cg, "ArrayMethods", true, ToRValue(cg, obj), method, args, loc, ref sliceFound);
             if (sliceFound)
                 return sr;
         }

@@ -1,0 +1,66 @@
+namespace System;
+
+/// The cursor of `Index()` over an array or a slice, for `foreach`: each element with its index, as a tuple
+/// `(Index, Value)`. Nothing is allocated.
+///
+/// ```
+/// string[] names = ["Ann", "Bob"];
+/// foreach (var (i, name) in names.Index())
+///     Console.WriteLine($"{i}: {name}");      // 0: Ann, 1: Bob
+/// ```
+///
+/// A slice counts from its own start: `names[1..].Index()` gives `(0, "Bob")`.
+struct IndexCursor<T>
+{
+    ReadOnlySlice<T> _items;
+    int _index;
+
+    /// A cursor before the first element of `items`.
+    static IndexCursor<T> Over(ReadOnlySlice<T> items)
+    {
+        return IndexCursor<T> { _items = items, _index = -1 };
+    }
+
+    /// Moves to the next element; false after the last one.
+    bool MoveNext()
+    {
+        if (_index < _items.Length)
+            _index += 1;
+        return _index < _items.Length;
+    }
+
+    /// The current element and its index.
+    (int Index, T Value) Current()
+    {
+        return (_index, _items[_index]);
+    }
+}
+
+/// The cursor of [List<T>.Index] for `foreach`: each element with its index, as a tuple `(Index, Value)`. Like a
+/// `foreach` over the list itself, it reads the list at each step, so elements added during the loop are visited too.
+struct ListIndexCursor<T>
+{
+    ListState<T>[] _state;
+    int _index;
+
+    /// A cursor before the first element of the storage of a list.
+    static ListIndexCursor<T> Over(ListState<T>[] state)
+    {
+        return ListIndexCursor<T> { _state = state, _index = -1 };
+    }
+
+    /// Moves to the next element; false after the last one.
+    bool MoveNext()
+    {
+        int count = _state == null ? 0 : _state[0].Count;
+        if (_index < count)
+            _index += 1;
+        return _index < count;
+    }
+
+    /// The current element and its index.
+    (int Index, T Value) Current()
+    {
+        return (_index, _state[0].Items[_index]);
+    }
+}

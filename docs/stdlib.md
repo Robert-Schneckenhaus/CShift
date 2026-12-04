@@ -47,7 +47,8 @@ the `using` to add; a later release will require that `using`.
 `list[i] = v`, `Count()`, `Capacity()`, `IndexOf(v)`, `Contains(v)` (T: `IEquatable<T>`), `Sort()` (T:
 `IComparable<T>`, stable), `Reverse()`, `ToArray()`; with functions: `ForEach(action)`, `Where(test)` (a new list),
 `Select<U>(convert)`, `Any(test)`, `All(test)`, `FindIndex(test)` (`list.Where(x => x > 0)`), `IsCreated()`.
-`foreach (var x in list)` works. An invalid index ends the program with a panic.
+`foreach (var x in list)` works, and `foreach (var (i, x) in list.Index())` gives the index with each element (also on
+arrays and slices: `names.Index()`; a cursor, nothing is allocated). An invalid index ends the program with a panic.
 
 **`Dictionary<TKey, TValue>`** — a hash table. `Create()`, `Set(k, v)` / `dict[k] = v`, `Get(k)` / `dict[k]` (panics
 if the key is missing), `Add(k, v)` (`Error<void>`, fails on a duplicate key), `TryGet(k)` (`Optional<TValue>`), `GetOrDefault(k, fallback)`, `ContainsKey(k)`, `Remove(k)`,

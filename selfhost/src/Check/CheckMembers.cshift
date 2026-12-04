@@ -642,6 +642,9 @@ Value CheckBuiltinMethod(const ref Compiler cg, Value obj, string method, Arg[] 
     {
         if (method == "Clone")
             return ReportIf(cg, loc, ArgCountError(cg, args, 0, tname, method)) ? UnknownValue(cg) : Rvalue(t, "", false);
+        var acands = FreeCandidates(cg, cg.Fn[0].File, "ArrayMethods." + method);
+        if (acands.Length > 0)
+            return CheckResolvedCallAt(cg, acands, WithSelf(obj, args), known, new int[0], method, loc, nameLoc);
     }
     else if (types.IsFixed(t))
     {
@@ -673,6 +676,12 @@ Value CheckBuiltinMethod(const ref Compiler cg, Value obj, string method, Arg[] 
             var cands = FreeCandidates(cg, cg.Fn[0].File, "String." + method);
             if (cands.Length > 0)
                 return CheckResolvedCallAt(cg, cands, WithSelf(obj, args), known, new int[0], method, loc, nameLoc);
+        }
+        else
+        {
+            var scands = FreeCandidates(cg, cg.Fn[0].File, "ArrayMethods." + method);
+            if (scands.Length > 0)
+                return CheckResolvedCallAt(cg, scands, WithSelf(obj, args), known, new int[0], method, loc, nameLoc);
         }
     }
     else if (types.IsNumeric(t) || types.IsBool(t) || types.IsEnum(t))
