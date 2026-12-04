@@ -6,6 +6,10 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Fixed
+- `if ... else if ... else` with a `return` in every branch failed to build with "not all code paths of 'F' return a
+  value" (`cshiftc check` did not report it); it returns on all paths now.
+
 ## [0.45] - 2026-12-03
 
 ### 2D graphics
