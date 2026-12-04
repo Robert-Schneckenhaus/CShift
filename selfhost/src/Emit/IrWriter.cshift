@@ -338,13 +338,16 @@ struct IrWriter
         S[0].BlockOpen = true;
     }
 
-    // A branch is only written if the current block is still open (code after 'return' is dead).
+    // A branch is only written if the current block is still open (code after 'return' is dead). A branch out of a
+    // block that nothing reaches does not make its target reachable (the end of an 'if' whose branches all return,
+    // inside another 'if': 'if ... else if ... else' with a return in each branch).
     void Br(string label)
     {
         if (!S[0].BlockOpen)
             return;
         Line("br label %" + label);
-        Preds.Add(label);
+        if (S[0].Live)
+            Preds.Add(label);
         S[0].BlockOpen = false;
     }
 
@@ -353,8 +356,11 @@ struct IrWriter
         if (!S[0].BlockOpen)
             return;
         Line("br i1 " + cond + ", label %" + thenLabel + ", label %" + elseLabel);
-        Preds.Add(thenLabel);
-        Preds.Add(elseLabel);
+        if (S[0].Live)
+        {
+            Preds.Add(thenLabel);
+            Preds.Add(elseLabel);
+        }
         S[0].BlockOpen = false;
     }
 
