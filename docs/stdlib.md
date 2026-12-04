@@ -37,10 +37,10 @@ actually uses gets compiled (generics are instantiated per type). Examples are i
 | `Amiga` | `amiga/hardware.cshift` | `Hardware`: the Amiga's custom chips (take over the machine, copper, vertical blank, chip memory); only for `m68k-amigaos`, see [amiga.md](amiga.md#the-custom-chips-amigahardware) |
 | `Amiga` | `amiga/graphics.cshift` | `Screen`, `Bitmap`, `Sprite`, `CopperList`, `Blitter`, `SystemFont`: graphics with the blitter, sprites and the copper; only for `m68k-amigaos`, see [amiga.md](amiga.md#graphics-amigascreen-bitmap-the-blitter-and-sprites) |
 
-Since 0.50 files, text, JSON, threads and processes have namespaces of their own (`System.IO`, `System.Text`,
+Since 0.46 files, text, JSON, threads and processes have namespaces of their own (`System.IO`, `System.Text`,
 `System.Json`, `System.Threading`, `System.Diagnostics`); the collections, `StringBuilder`, `DateTime` and `Random` stay
-in `System`. A program that names e.g. `File` with only `using System;` still compiles in 0.50, with a warning that
-names the `using` to add; from 0.51 on that `using` is required.
+in `System`. A program that names e.g. `File` with only `using System;` still compiles, with a warning that names
+the `using` to add; a later release will require that `using`.
 
 **`List<T>`** — a growable array. Create it with `List<int>.Create()` or a collection expression (`List<int> xs = [];`).
 `Add`, `AddRange(T[])`, `Insert(i, v)`, `RemoveAt(i)`, `Remove(v)`, `Clear()`, `Get(i)` / `list[i]`, `Set(i, v)` /

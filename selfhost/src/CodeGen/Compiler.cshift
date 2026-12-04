@@ -597,7 +597,7 @@ string[] CandidateNames(const ref Compiler cg, int file, string name)
     return names.ToArray();
 }
 
-// The namespace that a type of the standard library moved to from System in 0.50, if a file of the program uses
+// The namespace that a type of the standard library moved to from System in 0.46, if a file of the program uses
 // System but not that namespace ("" otherwise). For one release such a name is still found, with a warning
 // (WarnMoved); then the 'using' is required.
 string MovedFromSystem(const ref Compiler cg, int file, string name)
@@ -631,7 +631,7 @@ void WarnMoved(const ref Compiler cg, int file, string name, string found)
         return;
     var f = cg.Files.Get(file);
     cg.Diag.WarnAt(SourceLoc { File = f.FileId, Line = 1, Col = 1 },
-                   "'" + name + "' is in " + moved + " now: add 'using " + moved + ";' (it is required from CShift 0.51 on)",
+                   "'" + name + "' is in " + moved + " now: add 'using " + moved + ";' (a later CShift release will require it)",
                    f.FileId.ToString() + " " + moved);
 }
 
