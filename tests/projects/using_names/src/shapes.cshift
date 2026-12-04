@@ -1,4 +1,4 @@
-// Shapes and App.Model both have a JsonValue, like System
+// Shapes and App.Model both have a JsonValue, like System.Json
 namespace Shapes;
 
 struct JsonValue

@@ -4,6 +4,7 @@ using System;
 using System.Drawing;
 using System.Graphics;
 using System.Image;
+using System.IO;
 
 //! User interfaces in immediate mode: the program describes its whole window again for every frame, from its own
 //! state, and a widget reports what the user did with it as its result. There are no widget objects, callbacks or

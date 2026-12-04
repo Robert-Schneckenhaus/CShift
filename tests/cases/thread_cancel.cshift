@@ -11,6 +11,7 @@
 // expect-stdout: plain=20
 
 using System;
+using System.Threading;
 
 // Only cancellation can ever end this loop, so waiting for it (CancelAndWait) is never a race.
 thread int CountUp()

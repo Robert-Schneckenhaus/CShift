@@ -1,6 +1,7 @@
 // cshiftc publish: the files of "assets" are in the file system of the program, at their paths in the project.
 
 using System;
+using System.IO;
 
 int Main()
 {

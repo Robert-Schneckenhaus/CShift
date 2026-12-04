@@ -4,6 +4,8 @@
 // expect-stdout: exists: true
 
 using System;
+using System.Diagnostics;
+using System.IO;
 
 int Main()
 {

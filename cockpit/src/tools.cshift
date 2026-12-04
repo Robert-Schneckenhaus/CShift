@@ -4,6 +4,8 @@
 // on/off) is kept in tools.json.
 
 using System;
+using System.IO;
+using System.Json;
 
 enum Permission : uint8
 {

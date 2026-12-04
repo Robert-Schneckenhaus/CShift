@@ -8,6 +8,7 @@
 // expect-stdout: 36
 
 using System;
+using System.Threading;
 
 struct Range
 {

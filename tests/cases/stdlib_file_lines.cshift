@@ -1,0 +1,51 @@
+// File.ReadAllLines and File.WriteAllLines: lines without their line breaks (\n or \r\n), a final line break starts no
+// empty line, an empty file has no lines, a missing file is IoError.CannotOpen.
+// expect-stdout: 3 [a] [] [b c]
+// expect-stdout: crlf 4 x|y||z
+// expect-stdout: empty 0
+// expect-stdout: no break 2 one|two
+// expect-stdout: missing CannotOpen
+// expect-stdout: ascii 1 caf
+
+using System;
+using System.IO;
+using System.Text;
+
+int Main()
+{
+    string dir = Path.Combine(Directory.GetCurrentDirectory(), "file_lines_test");
+    if (!Directory.Create(dir)) return 1;
+    string path = Path.Combine(dir, "lines.txt");
+
+    string[] lines = ["a", "", "b c"];
+    if (File.WriteAllLines(path, lines) is error) return 2;
+    if (File.ReadAllText(path) is string text && text != "a\n\nb c\n") return 3;
+    if (File.ReadAllLines(path) is string[] back)
+        Console.WriteLine($"{back.Length} [{back[0]}] [{back[1]}] [{back[2]}]");
+
+    if (File.WriteAllText(path, "x\r\ny\r\n\r\nz") is error) return 4;
+    if (File.ReadAllLines(path) is string[] crlf)
+        Console.WriteLine($"crlf {crlf.Length} {string.Join("|", crlf)}");
+
+    if (File.WriteAllText(path, "") is error) return 5;
+    if (File.ReadAllLines(path) is string[] empty)
+        Console.WriteLine($"empty {empty.Length}");
+
+    if (File.WriteAllText(path, "one\ntwo") is error) return 6;
+    if (File.ReadAllLines(path) is string[] noBreak)
+        Console.WriteLine($"no break {noBreak.Length} {string.Join("|", noBreak)}");
+
+    switch (File.ReadAllLines(Path.Combine(dir, "missing.txt")))
+    {
+        case IoError.CannotOpen: Console.WriteLine("missing CannotOpen"); break;
+        default: Console.WriteLine("missing ?"); break;
+    }
+
+    string[] ascii = ["caf"];
+    if (File.WriteAllLines(path, ascii, Encoding.ASCII()) is error) return 7;
+    if (File.ReadAllLines(path, Encoding.ASCII()) is string[] read)
+        Console.WriteLine($"ascii {read.Length} {read[0]}");
+
+    if (Directory.Delete(dir, true) is error) return 8;
+    return 0;
+}

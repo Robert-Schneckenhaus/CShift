@@ -2,6 +2,9 @@
 // and the active mode (the tags of the tools Claude gets).
 
 using System;
+using System.Diagnostics;
+using System.IO;
+using System.Json;
 
 struct Settings
 {

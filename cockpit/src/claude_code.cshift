@@ -8,6 +8,9 @@
 // bestaetigung-<id>.antwort) that the window or `cockpit frage` answers while they wait for Claude Code.
 
 using System;
+using System.Diagnostics;
+using System.IO;
+using System.Json;
 
 // What a run of `claude -p` gave.
 struct CodeReply

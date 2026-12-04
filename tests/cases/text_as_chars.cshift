@@ -9,6 +9,7 @@
 // expect-stdout: written héllo, wörld
 
 using System;
+using System.IO;
 
 int CountVowels(ReadOnlySlice<char> chars)
 {

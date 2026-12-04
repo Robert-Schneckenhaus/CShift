@@ -8,6 +8,7 @@ that returns `void`, `Thread<T>` for a function that returns `T`.
 
 ```csharp
 using System;
+using System.Threading;
 
 thread int Square(int x)
 {
@@ -159,6 +160,7 @@ thread:
 
 ```csharp
 using System;
+using System.Threading;
 
 thread int ReadIt(SharedPtr<int> shared)
 {
@@ -188,6 +190,7 @@ share the value and the lock) and can be passed to `thread` functions:
 
 ```csharp
 using System;
+using System.Threading;
 
 thread void Count(Mutex<int> counter, int times)
 {

@@ -1,6 +1,7 @@
 // The built-in tool "Notizen": notes with a title, text and tags; create, list, search, show, change, delete.
 
 using System;
+using System.Json;
 
 const string NotesSchema = embed("schemas/notes.json");
 

@@ -5,6 +5,7 @@
 // expect-stdout: 99
 
 using System;
+using System.Threading;
 
 struct Calculator
 {

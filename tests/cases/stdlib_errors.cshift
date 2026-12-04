@@ -9,6 +9,8 @@
 // expect-stdout: exists AlreadyExists
 
 using System;
+using System.IO;
+using System.Text;
 
 Error<string> Plain(string path)
 {

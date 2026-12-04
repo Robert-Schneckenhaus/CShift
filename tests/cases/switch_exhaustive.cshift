@@ -6,6 +6,7 @@
 // expect-stdout: io denied
 
 using System;
+using System.IO;
 
 enum Color : uint8 { Red, Green, Blue, Lime = 1 }
 

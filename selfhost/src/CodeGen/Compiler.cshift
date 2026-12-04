@@ -575,7 +575,8 @@ void AddTypeDecl(const ref Compiler cg, int file, string name, SourceLoc loc, Ty
 }
 
 // The names a simple name can stand for in a file, in lookup order: the file's own namespace (and its parents),
-// then the global namespace (they win over 'using' directives, like in C#), then the 'using' namespaces.
+// then the global namespace (they win over 'using' directives, like in C#), then the 'using' namespaces, and last a
+// type that moved out of System (MovedFromSystem) in a file of the program with 'using System;'.
 string[] CandidateNames(const ref Compiler cg, int file, string name)
 {
     var f = cg.Files.Get(file);
@@ -590,7 +591,48 @@ string[] CandidateNames(const ref Compiler cg, int file, string name)
     names.Add(name);
     for (var i = 0; i < f.Usings.Count(); i += 1)
         names.Add(f.Usings.Get(i) + "." + name);
+    string moved = MovedFromSystem(cg, file, name);
+    if (moved.Length > 0)
+        names.Add(moved + "." + name);
     return names.ToArray();
+}
+
+// The namespace that a type of the standard library moved to from System in 0.50, if a file of the program uses
+// System but not that namespace ("" otherwise). For one release such a name is still found, with a warning
+// (WarnMoved); then the 'using' is required.
+string MovedFromSystem(const ref Compiler cg, int file, string name)
+{
+    var f = cg.Files.Get(file);
+    if (f.IsPrelude || !f.Usings.Contains("System"))
+        return "";
+    string ns = "";
+    if (name == "File" || name == "Directory" || name == "Path" || name == "FileStream" || name == "StreamReader" ||
+        name == "StreamWriter" || name == "SeekOrigin" || name == "IoError")
+        ns = "System.IO";
+    else if (name == "Encoding" || name == "EncodingKind" || name == "EncodingError" || name == "Regex" ||
+             name == "RegexMatch" || name == "RegexError")
+        ns = "System.Text";
+    else if (name == "Json" || name == "JsonValue" || name == "JsonKind" || name == "JsonError")
+        ns = "System.Json";
+    else if (name == "Thread" || name == "Mutex" || name == "MutexGuard" || name == "SharedPtr")
+        ns = "System.Threading";
+    else if (name == "Process" || name == "Stopwatch")
+        ns = "System.Diagnostics";
+    if (ns.Length == 0 || f.Usings.Contains(ns) || f.Ns == ns || f.Ns.StartsWith(ns + "."))
+        return "";
+    return ns;
+}
+
+// Warns (once per file and namespace) when a name was found only because it moved out of System.
+void WarnMoved(const ref Compiler cg, int file, string name, string found)
+{
+    string moved = MovedFromSystem(cg, file, name);
+    if (moved.Length == 0 || found != moved + "." + name)
+        return;
+    var f = cg.Files.Get(file);
+    cg.Diag.WarnAt(SourceLoc { File = f.FileId, Line = 1, Col = 1 },
+                   "'" + name + "' is in " + moved + " now: add 'using " + moved + ";' (it is required from CShift 0.51 on)",
+                   f.FileId.ToString() + " " + moved);
 }
 
 // Finds a struct, interface or enum; returns false if there is none.
@@ -600,7 +642,7 @@ void UseBareThread(const ref Compiler cg, int file, string dotted, int typeArgs,
     if (dotted != "Thread" || typeArgs != 0 || entry.Kind != DeclKind.Struct || cg.Structs.Get(entry.Index).Decl.TypeParams.Length == 0)
         return;
     var voidEntry = TypeDeclEntry { };
-    if (LookupTypeDecl(cg, file, "System._ThreadVoid", ref voidEntry))
+    if (LookupTypeDecl(cg, file, "System.Threading._ThreadVoid", ref voidEntry))
         entry = voidEntry;
 }
 
@@ -612,6 +654,7 @@ bool LookupTypeDecl(const ref Compiler cg, int file, string name, ref TypeDeclEn
         if (found is TypeDeclEntry e)
         {
             entry = e;
+            WarnMoved(cg, file, name, c);
             return true;
         }
     }
@@ -626,8 +669,9 @@ string AmbiguousName(const ref Compiler cg, int file, string name, int kind)
     var f = cg.Files.Get(file);
     var found = List<string>.Create();
     var names = CandidateNames(cg, file, name);
-    int own = names.Length - f.Usings.Count();
-    for (var i = 0; i < names.Length; i += 1)
+    int end = names.Length - (MovedFromSystem(cg, file, name).Length > 0 ? 1 : 0); // a moved type is never ambiguous
+    int own = end - f.Usings.Count();
+    for (var i = 0; i < end; i += 1)
     {
         bool declared = kind == 0 ? cg.TypeDecls.ContainsKey(names[i]) : kind == 1 ? cg.ConstDecls.ContainsKey(names[i]) :
                         cg.GlobalDecls.ContainsKey(names[i]);
@@ -670,6 +714,15 @@ int[] LookupFunctions(const ref Compiler cg, int file, string name)
         }
     }
     return result.ToArray();
+}
+
+// A namespace that a name stands for in 'Name.Member', unless a constant or a global of that simple name hides it:
+// 'Text.Length' with 'const string Text' and 'using System;' (which has System.Text) is the constant.
+bool IsNamespaceHere(const ref Compiler cg, int file, string name)
+{
+    if (!IsNamespace(cg, file, name))
+        return false;
+    return name.Contains('.') || (LookupConst(cg, file, name) < 0 && LookupGlobal(cg, file, name) < 0);
 }
 
 bool IsNamespace(const ref Compiler cg, int file, string name)
@@ -866,7 +919,7 @@ int ResolveType(const ref Compiler cg, int refType, int file, Dictionary<string,
         // Bare 'Thread' (no type argument) is the non-generic handle, a separate struct ('_ThreadVoid') because a
         // struct name cannot be overloaded by the number of type arguments; see stdlib/thread.cshift.
         var voidEntry = TypeDeclEntry { };
-        if (LookupTypeDecl(cg, file, "System._ThreadVoid", ref voidEntry))
+        if (LookupTypeDecl(cg, file, "System.Threading._ThreadVoid", ref voidEntry))
             return GetStructType(cg, voidEntry.Index, new int[0], node.Loc);
     }
     if (!found && node.Path.Length == 1 && dotted == "Slice")

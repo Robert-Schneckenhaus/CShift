@@ -88,7 +88,7 @@ int GetStructType(const ref Compiler cg, int entry, int[] args, SourceLoc loc)
     int t = CreateStructType(cg, entry, args, key);
     int index = types.Info(t).Decl;
     CheckConstraints(cg, decl.Constraints, cg.StructInfos.Get(index).Env, se.File, decl.Loc);
-    if ((key.StartsWith("System.Mutex<") || key.StartsWith("System.MutexGuard<")) && cg.Files.Get(se.File).IsPrelude &&
+    if ((key.StartsWith("System.Threading.Mutex<") || key.StartsWith("System.Threading.MutexGuard<")) && cg.Files.Get(se.File).IsPrelude &&
         !IsThreadTransferable(cg, args[0]))
         Fail(cg, loc, "Mutex<T> needs a value that can be copied between threads (numbers, strings, SharedPtr<T> of thread-safe " +
                           "values, arrays, containers, Optional<T>/Error<T>/structs of them; not delegates or pointers), not '" + types.Name(args[0]) + "'");
@@ -659,7 +659,7 @@ Value EmitMember(const ref Compiler cg, Expr e)
                     Fail(cg, e.Loc, "enum '" + types.Name(et) + "' has no member '" + m.Name + "'");
                 return ConstInt(cg, et, einfo.Values[member]);
             }
-            if (isTypeName || IsNamespace(cg, cg.Fn[0].File, dotted))
+            if (isTypeName || IsNamespaceHere(cg, cg.Fn[0].File, dotted))
             {
                 int c = LookupConst(cg, cg.Fn[0].File, dotted + "." + m.Name);
                 if (c >= 0)

@@ -617,7 +617,7 @@ Value EmitMemberCall(const ref Compiler cg, Expr e, CallExpr call, MemberExpr m,
                 Fail(cg, e.Loc, "'start' can only be used with a 'thread' function, not '" + types.Name(st) + "." + m.Name + "'");
             return EmitDirectCall(cg, sinstance, "", sargs, e.Loc);
         }
-        if (IsNamespace(cg, file, dotted))
+        if (IsNamespaceHere(cg, file, dotted))
         {
             var ncands = FreeCandidates(cg, file, dotted + "." + m.Name);
             if (ncands.Length == 0)

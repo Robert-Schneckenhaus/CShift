@@ -2,6 +2,7 @@ namespace System.Image;
 
 using System;
 using System.Drawing;
+using System.IO;
 
 //! Images in memory and the file formats PNG, BMP and PPM: [Image] holds the pixels as 32-bit ARGB values; one of
 //! them is a `System.Drawing.Color`.

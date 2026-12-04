@@ -13,6 +13,7 @@
 // expect-stdout: not empty true
 // expect-stdout: directory gone true
 using System;
+using System.IO;
 
 int Main()
 {

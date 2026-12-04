@@ -2,6 +2,7 @@
 // and nothing may leak.
 
 using System;
+using System.Threading;
 
 thread void Count(Mutex<int> counter, int times)
 {

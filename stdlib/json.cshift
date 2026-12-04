@@ -1,4 +1,12 @@
-namespace System;
+//! JSON: [Json.Parse] reads a document into a [JsonValue], [JsonValue.ToString] writes one.
+//!
+//! ```
+//! using System.Json;
+//!
+//! var doc = try Json.Parse("{\"name\": \"Ann\"}");
+//! ```
+
+namespace System.Json;
 
 /// The kind of a [JsonValue].
 enum JsonKind : uint8

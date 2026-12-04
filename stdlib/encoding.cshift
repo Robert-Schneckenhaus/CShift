@@ -1,4 +1,14 @@
-namespace System;
+//! Text: converting between bytes and strings ([Encoding]: UTF-8 and ASCII) and regular expressions
+//! ([Regex]).
+//!
+//! ```
+//! using System.Text;
+//!
+//! var re = try Regex.Create("([0-9]+) x ([0-9]+)");
+//! bool found = re.IsMatch("320 x 200");
+//! ```
+
+namespace System.Text;
 
 /// The encodings that [Encoding] knows.
 enum EncodingKind : uint8

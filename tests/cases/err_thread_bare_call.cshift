@@ -2,6 +2,7 @@
 // expect-error: must be prefixed with 'start'
 
 using System;
+using System.Threading;
 
 thread int Square(int x)
 {

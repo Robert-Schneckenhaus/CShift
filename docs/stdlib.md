@@ -10,7 +10,11 @@ actually uses gets compiled (generics are instantiated per type). Examples are i
 | global | `core.cshift` | `IDisposable`, `IComparable<T>`, `IEquatable<T>`, `IHashable`, `sqrt` |
 | `Assert` | `assert.cshift` | the checks of [tests](language/testing.md): `Assert.Equal(expected, actual)`, `True`, `False`, `NotEqual`, `Near`, `Fail` |
 | global | `tuple.cshift` | `Tuple2<T1, T2>` to `Tuple7<...>`: the structs behind tuple types, `(int, string)` ([tuples](language/tuples.md)) |
-| `System` | `list.cshift`, `dictionary.cshift`, `hashset.cshift`, `stack.cshift`, `queue.cshift`, `slotmap.cshift`, `stringbuilder.cshift`, `process.cshift`, `file.cshift`, `directory.cshift`, `encoding.cshift` | `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Stack<T>`, `Queue<T>`, `SlotMap<T>`, `Handle<T>`, `StringBuilder`, `Process`, `KeyValuePair<K,V>`, `File`, `Directory`, `Path`, `Encoding` (`using System;`) |
+| `System` | `list.cshift`, `dictionary.cshift`, `hashset.cshift`, `stack.cshift`, `queue.cshift`, `slotmap.cshift`, `stringbuilder.cshift`, `errors.cshift` | `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Stack<T>`, `Queue<T>`, `SlotMap<T>`, `Handle<T>`, `KeyValuePair<K,V>`, `StringBuilder`, `ParseError` (`using System;`) |
+| `System.IO` | `file.cshift`, `directory.cshift`, `stream.cshift`, `io_errors.cshift` | `File`, `Directory`, `Path`, `FileStream`, `StreamReader`, `StreamWriter`, `SeekOrigin`, `IoError` (`using System.IO;`) |
+| `System.Text` | `encoding.cshift`, `encoding_errors.cshift`, `regex.cshift` | `Encoding`, `EncodingError`, `Regex`, `RegexMatch`, `RegexError` (`using System.Text;`) |
+| `System.Json` | `json.cshift` | `Json`, `JsonValue`, `JsonKind`, `JsonError` (`using System.Json;`) |
+| `System.Diagnostics` | `process.cshift`, `stopwatch.cshift` | `Process`, `Stopwatch` (`using System.Diagnostics;`) |
 | `Char` | `char.cshift` | `Char.IsDigit/IsLetter/IsLetterOrDigit/IsHexDigit/IsWhiteSpace/IsUpper/IsLower/ToUpper/ToLower/HexValue` |
 | `ConsoleInput` | `console.cshift` | `ReadLine`, which the compiler calls for `Console.ReadLine()` |
 | `System.Native` | `args.cshift` | a helper function for `Main(string[] args)` |
@@ -18,12 +22,9 @@ actually uses gets compiled (generics are instantiated per type). Examples are i
 | `FastTrig` | `fasttrig.cshift` | table-based trigonometry with integer angles and fixed point results (`FastTrig.Sin(angle)`) |
 | `String` | `string.cshift` | string helpers, visible as methods on `string` |
 | `System.Native` | `native.cshift` | C imports (`fopen`, `sin`, `pthread_mutex/cond_*`, …), also usable by your own programs (`using System.Native;`) |
-| `System` | `thread.cshift`, `mutex.cshift` | `Thread`/`Thread<T>`, `SharedPtr<T>`, `Mutex<T>` (`using System;`, see [threading.md](language/threading.md)) |
+| `System.Threading` | `thread.cshift`, `mutex.cshift` | `Thread`/`Thread<T>`, `SharedPtr<T>`, `Mutex<T>` (`using System.Threading;`, see [threading.md](language/threading.md)) |
 | `System` | `random.cshift` | `Random`: seeded pseudo-random numbers |
-| `System` | `datetime.cshift` | `DateTime`, `TimeSpan`, `DayOfWeek`, `Stopwatch` |
-| `System` | `stream.cshift` | `FileStream`, `StreamReader`, `StreamWriter`, `SeekOrigin` |
-| `System` | `json.cshift` | `Json`, `JsonValue`, `JsonKind`, `JsonError` |
-| `System` | `regex.cshift` | `Regex`, `RegexMatch`, `RegexError` |
+| `System` | `datetime.cshift` | `DateTime`, `TimeSpan`, `DayOfWeek` |
 | `System.Compression` | `compression.cshift` | `Deflate`, `Zlib`, `Gzip`, `Crc32`, `Adler32`, `CompressionError` |
 | `System.Drawing` | `drawing.cshift` | `Color`, `Point`, `Size`, `Rect`, `Vector2`: the basic types of 2D graphics, shared by System.Image, System.Graphics and System.Ui, see [graphics.md](graphics.md#systemdrawing) |
 | `System.Image` | `image.cshift`, `image_png.cshift`, `image_bmp.cshift`, `image_ppm.cshift` | `Image`, `ImageFormat`, `ImageError`: PNG, BMP and PPM files |
@@ -35,6 +36,11 @@ actually uses gets compiled (generics are instantiated per type). Examples are i
 | `System` | `os/…`, `amiga/os.cshift` | the operating system layer (`_Os`: clock, time zone, file times, seeking; `_Net`: sockets; `_AudioOs`: the sound output); the compiler adds the one of the target |
 | `Amiga` | `amiga/hardware.cshift` | `Hardware`: the Amiga's custom chips (take over the machine, copper, vertical blank, chip memory); only for `m68k-amigaos`, see [amiga.md](amiga.md#the-custom-chips-amigahardware) |
 | `Amiga` | `amiga/graphics.cshift` | `Screen`, `Bitmap`, `Sprite`, `CopperList`, `Blitter`, `SystemFont`: graphics with the blitter, sprites and the copper; only for `m68k-amigaos`, see [amiga.md](amiga.md#graphics-amigascreen-bitmap-the-blitter-and-sprites) |
+
+Since 0.50 files, text, JSON, threads and processes have namespaces of their own (`System.IO`, `System.Text`,
+`System.Json`, `System.Threading`, `System.Diagnostics`); the collections, `StringBuilder`, `DateTime` and `Random` stay
+in `System`. A program that names e.g. `File` with only `using System;` still compiles in 0.50, with a warning that
+names the `using` to add; from 0.51 on that `using` is required.
 
 **`List<T>`** — a growable array. Create it with `List<int>.Create()` or a collection expression (`List<int> xs = [];`).
 `Add`, `AddRange(T[])`, `Insert(i, v)`, `RemoveAt(i)`, `Remove(v)`, `Clear()`, `Get(i)` / `list[i]`, `Set(i, v)` /
@@ -76,17 +82,17 @@ there), `Count()`, `Clear()`, `Handles()`. `foreach (var (handle, value) in map)
 **Number formats** (`numberformat.cshift`) — `x.ToString("F2")`, `$"{x,8:F2}"`: `D`, `X`, `B`, `F`, `N`, `E`, `P`, `G`
 with up to two digits, see [number formats](language/arrays-strings-collections.md#number-formats-and-alignment).
 `NumberFormat.Check(format, floatingPoint)` tells why a format is not valid (`""` if it is).
-**`Process.Run("command")`** runs a command line through the shell and returns its exit code (what the program wrote
+**`Process.Run("command")`** (`System.Diagnostics`) runs a command line through the shell and returns its exit code (what the program wrote
 before is written out first, so the output of the command comes after it); `RunCapture("command")`
 also captures what it wrote to stdout (`Optional<string>`); `GetEnv("NAME")` reads an environment variable
 (`Optional<string>`); `IsWindows()` and `IsMacOS()` report the platform; `ExecutablePath()` is the full path of the
 running program (`Optional<string>`: null on macOS for now, WebAssembly and AmigaOS). `RunCapture` can run in a
 `thread` function while the main thread reads the console: it reads the pipe without holding the lock of the C
 stream, which `Console.ReadLine` and `Run` would wait for when they write out what is held back.
-**`Directory`** — `Exists(path)`, `Create(path)` (including parent directories), `GetEntries(path)` (names, sorted),
+**`Directory`** (`System.IO`) — `Exists(path)`, `Create(path)` (including parent directories), `GetEntries(path)` (names, sorted),
 `FindFiles(path, extension)` (recursive, sorted), `GetCurrentDirectory()` (C library calls, no shell),
 `Delete(path [, recursive])` (an empty directory, or everything in it), `Move(source, target)` (`IoError<void>`).
-**`Path`** — `Combine`, `Normalize`, `GetDirectory`, `GetFileName`, `GetExtension`, `GetStem`, `ChangeExtension`,
+**`Path`** (`System.IO`) — `Combine`, `Normalize`, `GetDirectory`, `GetFileName`, `GetExtension`, `GetStem`, `ChangeExtension`,
 `IsRooted`, `GetFullPath` (absolute, without `.`/`..`), `GetRelativePath(from, to)`.
 **Command line:** `int Main(string[] args)` receives the arguments without the program name. `Console.WriteError(Line)`
 writes to stderr, `string.FromCStr(char*)` copies a C string (`unsafe`) into a `string`. `Console.ReadLine()` reads a
@@ -99,8 +105,9 @@ if (Console.ReadLine() is string name)
     Console.WriteLine("Hello, " + name);
 ```
 
-**`File`** (static, text is UTF-8 by default): `ReadAllText(path [, encoding])`, `ReadAllBytes(path)`,
-`WriteAllText(path, text [, encoding])`, `WriteAllBytes(path, bytes)`, `Exists(path)`, `Delete(path)`,
+**`File`** (`System.IO`; static, text is UTF-8 by default): `ReadAllText(path [, encoding])`, `ReadAllLines(path [,
+encoding])` (`string[]` without the line breaks, `\n` or `\r\n`), `ReadAllBytes(path)`, `WriteAllText(path, text [,
+encoding])`, `WriteAllLines(path, lines [, encoding])` (each line followed by `\n`), `WriteAllBytes(path, bytes)`, `Exists(path)`, `Delete(path)`,
 `Copy(source, target [, overwrite])`, `Move(source, target [, overwrite])`, `GetLastWriteTime(path)` /
 `GetLastWriteTimeUtc(path)` (`IoError<DateTime>`), `SetLastWriteTime(path, time)` / `SetLastWriteTimeUtc(path, time)`
 (also for folders; on POSIX systems the time of the last access is set too). Reading returns
@@ -112,6 +119,7 @@ string is copied for the C library, a whole string is not.
 
 ```csharp
 using System;
+using System.IO;
 
 Error<string> Load(string path)
 {

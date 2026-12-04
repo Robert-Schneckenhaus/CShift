@@ -6,6 +6,8 @@
 
 using System;
 using System.Audio;
+using System.IO;
+using System.Threading;
 
 const int Rate = 44100;
 const int Frames = 22050;

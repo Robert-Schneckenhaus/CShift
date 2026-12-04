@@ -6,6 +6,20 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Standard library: namespaces
+- **Breaking: `System` is split up.** Files and streams are in `System.IO` (`File`, `Directory`, `Path`, `FileStream`,
+  `StreamReader`, `StreamWriter`, `SeekOrigin`, `IoError`), text in `System.Text` (`Encoding`, `EncodingError`,
+  `Regex`, `RegexMatch`, `RegexError`), JSON in `System.Json` (`Json`, `JsonValue`, `JsonKind`, `JsonError`), threads
+  in `System.Threading` (`Thread`, `Mutex`, `SharedPtr`), and `Process` and `Stopwatch` in `System.Diagnostics`. The
+  collections, `StringBuilder`, `DateTime`, `TimeSpan`, `Random` and `ParseError` stay in `System`
+  ([stdlib.md](docs/stdlib.md)).
+- **Migration:** add the `using` of the namespace, e.g. `using System.IO;`. For this release, a program with only
+  `using System;` still compiles. The compiler warns once per file and namespace: `'File' is in System.IO now: add
+  'using System.IO;'`. From 0.51 on, the `using` is required.
+- `File.ReadAllLines(path [, encoding])` and `File.WriteAllLines(path, lines [, encoding])`. Lines are returned
+  without their line breaks (`\n` or `\r\n`); a final line break does not add an empty line. Each written line ends
+  with `\n`.
+
 ### Fixed
 - `if ... else if ... else` with a `return` in every branch failed to build with "not all code paths of 'F' return a
   value" (`cshiftc check` did not report it); it returns on all paths now.

@@ -1,0 +1,16 @@
+// A program of before 0.50 with only 'using System;': the types that moved to System.IO, System.Text, System.Json,
+// System.Threading and System.Diagnostics are still found, with one warning per namespace (tests/run_tests.sh).
+
+using System;
+
+int Main()
+{
+    var watch = Stopwatch.StartNew();
+    Console.WriteLine(Path.GetFileName("a/b/c.txt"));
+    Console.WriteLine(Path.GetExtension("c.txt"));
+    Console.WriteLine(Encoding.UTF8().GetBytes("ab").Length.ToString());
+    if (Json.Parse("[1]") is JsonValue v)
+        Console.WriteLine(v.ToString());
+    Console.WriteLine((watch.ElapsedMilliseconds() >= 0).ToString());
+    return 0;
+}

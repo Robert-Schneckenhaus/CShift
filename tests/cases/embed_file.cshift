@@ -8,6 +8,7 @@
 // expect-stdout: local true
 
 using System;
+using System.IO;
 
 const string Shader = embed("embed/shader.glsl");
 const string Empty = embed("embed/empty.txt");

@@ -49,9 +49,9 @@ bool IsThreadSafeType(const ref Compiler cg, int t)
         return false;
     // Mutex<T> (stdlib/mutex.cshift) copies its value in and out under its lock, so T only has to be copyable between
     // threads. A MutexGuard holds the lock, which only the locking thread may release.
-    if (si.Name.StartsWith("System.MutexGuard<"))
+    if (si.Name.StartsWith("System.Threading.MutexGuard<"))
         return false;
-    if (si.Name.StartsWith("System.Mutex<"))
+    if (si.Name.StartsWith("System.Threading.Mutex<"))
     {
         var arg = si.Env.TryGet("T");
         return arg is int valueType && IsThreadTransferable(cg, valueType);
@@ -88,9 +88,9 @@ bool IsThreadTransferable(const ref Compiler cg, int t)
     if (kind == TypeKind.Struct)
     {
         var si = GetStructInfo(cg, t);
-        if (si.LayoutInProgress || si.Name.StartsWith("System.MutexGuard<"))
+        if (si.LayoutInProgress || si.Name.StartsWith("System.Threading.MutexGuard<"))
             return false;
-        if (si.Name.StartsWith("System.Mutex<"))
+        if (si.Name.StartsWith("System.Threading.Mutex<"))
             return IsThreadSafeType(cg, t);
         if (si.Base != 0 && !IsThreadTransferable(cg, si.Base))
             return false;
@@ -249,18 +249,18 @@ int ThreadStruct(const ref Compiler cg, string name, int[] args, SourceLoc loc)
 ThreadTypes ResolveThreadTypes(const ref Compiler cg, int result, SourceLoc loc)
 {
     var tt = ThreadTypes { HasResult = !cg.Types.IsVoid(result) };
-    tt.Core = ThreadStruct(cg, "System._ThreadCore", new int[0], loc);
+    tt.Core = ThreadStruct(cg, "System.Threading._ThreadCore", new int[0], loc);
     if (tt.HasResult)
     {
         var args = new int[1];
         args[0] = result;
-        tt.Payload = ThreadStruct(cg, "System._ThreadControl", args, loc);
-        tt.Handle = ThreadStruct(cg, "System.Thread", args, loc);
+        tt.Payload = ThreadStruct(cg, "System.Threading._ThreadControl", args, loc);
+        tt.Handle = ThreadStruct(cg, "System.Threading.Thread", args, loc);
     }
     else
     {
         tt.Payload = tt.Core;
-        tt.Handle = ThreadStruct(cg, "System._ThreadVoid", new int[0], loc);
+        tt.Handle = ThreadStruct(cg, "System.Threading._ThreadVoid", new int[0], loc);
     }
     return tt;
 }
@@ -734,6 +734,6 @@ Value EmitThreadCancelled(const ref Compiler cg, SourceLoc loc)
     if (fi.Entry < 0 || !cg.Funcs.Get(fi.Entry).Decl.IsThread)
         Fail(cg, loc, "'Thread.Cancelled' can only be used inside a 'thread' function");
     string core = cg.Ir.Load("ptr", CurrentThreadCore(cg));
-    int coreType = ThreadStruct(cg, "System._ThreadCore", new int[0], loc);
+    int coreType = ThreadStruct(cg, "System.Threading._ThreadCore", new int[0], loc);
     return EmitDirectCall(cg, ThreadMethod(cg, coreType, "IsCancelled", loc), core, new Arg[0], loc);
 }

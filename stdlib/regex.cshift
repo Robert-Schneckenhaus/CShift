@@ -1,4 +1,4 @@
-namespace System;
+namespace System.Text;
 
 /// The error of [Regex.Create].
 error RegexError

@@ -1,7 +1,8 @@
 // A Thread<T> handle holds a SharedPtr to the result, so it can only be passed to another thread if T is thread-safe.
-// expect-error: not 'System.Thread<string>' (parameter 'other') ('string' is reference-counted
+// expect-error: not 'System.Threading.Thread<string>' (parameter 'other') ('string' is reference-counted
 
 using System;
+using System.Threading;
 
 thread string Name()
 {

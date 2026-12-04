@@ -17,6 +17,8 @@
 // expect-stdout: utc round trip true
 // expect-stdout: now true, stopwatch true
 using System;
+using System.Diagnostics;
+using System.Threading;
 
 int Main()
 {
