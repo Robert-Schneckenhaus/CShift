@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.50] - 2026-12-04
+
 ### Standard library: namespaces
 - **Breaking: `System` is split up.** Files and streams are in `System.IO` (`File`, `Directory`, `Path`, `FileStream`,
   `StreamReader`, `StreamWriter`, `SeekOrigin`, `IoError`), text in `System.Text` (`Encoding`, `EncodingError`,
