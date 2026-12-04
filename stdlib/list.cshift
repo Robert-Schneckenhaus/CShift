@@ -50,6 +50,13 @@ struct List<T>
         return _state != null;
     }
 
+    /// Each element with its index, for `foreach`: `foreach (var (i, name) in names.Index())`. Like a `foreach` over
+    /// the list, it reads the list at each step (see [ListIndexCursor]).
+    ListIndexCursor<T> Index()
+    {
+        return ListIndexCursor<T>.Over(_state);
+    }
+
     /// The number of elements.
     int Count()
     {

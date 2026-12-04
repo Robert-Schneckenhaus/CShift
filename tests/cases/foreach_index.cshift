@@ -1,0 +1,92 @@
+// Index(): each element with its index in a foreach, over arrays, slices, ReadOnlySlice constants and List; nested
+// loops name their indices themselves, and nothing is leaked.
+// expect-stdout: array 0:Ann 1:Bob 2:Cid
+// expect-stdout: slice 0:Bob 1:Cid
+// expect-stdout: const 0:2 1:3 2:5
+// expect-stdout: list 0:10 1:20 2:30 3:40
+// expect-stdout: nested 0.0 0.1 1.0 1.1
+// expect-stdout: empty 0
+// expect-stdout: break 0:Ann 1:Bob
+// expect-stdout: names (0, Ann)
+// expect-stdout: fixed 0:4 1:5
+
+using System;
+
+const ReadOnlySlice<int> Primes = [2, 3, 5];
+
+struct Box
+{
+    Fixed<int, 2> Values;
+}
+
+int Main()
+{
+    string[] names = ["Ann", "Bob", "Cid"];
+    var line = "array";
+    foreach (var (i, name) in names.Index())
+        line += $" {i}:{name}";
+    Console.WriteLine(line);
+
+    line = "slice";
+    foreach (var (i, name) in names[1..].Index())
+        line += $" {i}:{name}";
+    Console.WriteLine(line);
+
+    line = "const";
+    foreach (var (i, p) in Primes.Index())
+        line += $" {i}:{p}";
+    Console.WriteLine(line);
+
+    var list = List<int>.Create();
+    list.Add(10);
+    list.Add(20);
+    line = "list";
+    foreach (var (i, x) in list.Index())
+    {
+        line += $" {i}:{x}";
+        if (x == 20)
+            list.Add(30);      // like foreach over the list: visited too
+        if (x == 30)
+            list.Add(40);
+    }
+    Console.WriteLine(line);
+
+    line = "nested";
+    int[][] grid = [[1, 2], [3, 4]];
+    foreach (var (row, cells) in grid.Index())
+    {
+        foreach (var (col, cell) in cells.Index())
+            line += $" {row}.{col}";
+    }
+    Console.WriteLine(line);
+
+    int count = 0;
+    string[] none = [];
+    foreach (var (i, s) in none.Index())
+        count += 1;
+    Console.WriteLine($"empty {count}");
+
+    line = "break";
+    foreach (var (i, name) in names.Index())
+    {
+        if (i == 2)
+            break;
+        line += $" {i}:{name}";
+    }
+    Console.WriteLine(line);
+
+    foreach (var entry in names.Index())
+    {
+        Console.WriteLine($"names ({entry.Index}, {entry.Value})");
+        break;
+    }
+
+    var box = Box { };
+    box.Values[0] = 4;
+    box.Values[1] = 5;
+    line = "fixed";
+    foreach (var (i, v) in box.Values.ToArray().Index())
+        line += $" {i}:{v}";
+    Console.WriteLine(line);
+    return 0;
+}

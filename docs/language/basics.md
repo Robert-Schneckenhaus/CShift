@@ -195,6 +195,9 @@ for (var i = 0; i < 10; i += 1)
 foreach (var item in items)     // arrays, strings, List<T>, Dictionary<K, V>, HashSet<T>, ... (see the spec)
     Process(item);
 
+foreach (var (i, item) in items.Index())    // with the index: arrays, slices and List<T> (nothing is allocated)
+    Console.WriteLine($"{i}: {item}");
+
 switch (color)
 {
     case Color.Red:

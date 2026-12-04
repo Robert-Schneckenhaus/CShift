@@ -20,6 +20,12 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
   without their line breaks (`\n` or `\r\n`); a final line break does not add an empty line. Each written line ends
   with `\n`.
 
+### Language and library
+- `Index()` on arrays, slices and `List<T>` gives each element with its index in a `foreach`:
+  `foreach (var (i, name) in names.Index())`. It is a cursor (`IndexCursor<T>`, `ListIndexCursor<T>`) that allocates
+  nothing; nested loops name their indices themselves. Methods of arrays and slices that the compiler does not have
+  built in are now looked up in the standard library (namespace `ArrayMethods`), the way the methods of strings are.
+
 ### Fixed
 - `if ... else if ... else` with a `return` in every branch failed to build with "not all code paths of 'F' return a
   value" (`cshiftc check` did not report it); it returns on all paths now.

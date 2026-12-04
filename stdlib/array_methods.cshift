@@ -1,0 +1,13 @@
+//! Methods of arrays and slices that are written in CShift: a method of `T[]`, `Slice<T>` or `ReadOnlySlice<T>` that
+//! the compiler does not have built in is looked up here, with the array or slice as the first argument
+//! (`names.Index()` is `ArrayMethods.Index(names)`).
+
+namespace ArrayMethods;
+
+using System;
+
+/// Each element with its index, for `foreach`: `foreach (var (i, name) in names.Index())` (see [IndexCursor]).
+IndexCursor<T> Index<T>(ReadOnlySlice<T> items)
+{
+    return IndexCursor<T>.Over(items);
+}
