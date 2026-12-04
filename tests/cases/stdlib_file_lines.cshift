@@ -46,6 +46,7 @@ int Main()
     if (File.ReadAllLines(path, Encoding.ASCII()) is string[] read)
         Console.WriteLine($"ascii {read.Length} {read[0]}");
 
-    if (Directory.Delete(dir, true) is error) return 8;
+    if (File.Delete(path) is error) return 8;
+    if (Directory.Delete(dir) is error) return 9;
     return 0;
 }
