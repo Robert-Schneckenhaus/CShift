@@ -2,6 +2,7 @@
 // delete. The scheduler (DueReminders, FireReminder) makes them go off.
 
 using System;
+using System.Json;
 
 const string RemindersSchema = embed("schemas/reminders.json");
 

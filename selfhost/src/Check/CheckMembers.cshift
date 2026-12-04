@@ -113,7 +113,7 @@ Value CheckMember(const ref Compiler cg, Expr e)
                 IndexEnumMember(cg, m.NameLoc, m.Name.Length, entry.Index, et, member);
                 return ConstInt(cg, et, einfo.Values[member]);
             }
-            if (isTypeName || IsNamespace(cg, file, dotted))
+            if (isTypeName || IsNamespaceHere(cg, file, dotted))
             {
                 if (isTypeName)
                     IndexTypeNameExpr(cg, m.Object, entry, dotted);
@@ -296,7 +296,7 @@ Value CheckMemberCall(const ref Compiler cg, Expr e, CallExpr call, MemberExpr m
             return CheckThreadUse(cg, instance, viaStart, "the 'thread' method '" + types.Name(st) + "." + m.Name + "' must be prefixed with 'start'",
                                   types.Name(st) + "." + m.Name, e.Loc);
         }
-        if (IsNamespace(cg, file, dotted))
+        if (IsNamespaceHere(cg, file, dotted))
         {
             var ncands = FreeCandidates(cg, file, dotted + "." + m.Name);
             IndexNamespace(cg, m.Object, dotted);

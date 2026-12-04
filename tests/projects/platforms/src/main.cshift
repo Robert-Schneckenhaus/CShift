@@ -1,5 +1,6 @@
 // "platforms" in cshift.json: entries that only apply to the platform the program is built for.
 using System;
+using System.Diagnostics;
 using Plat from "../native/platform.h";
 
 int Main()

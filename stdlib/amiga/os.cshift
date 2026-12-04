@@ -5,6 +5,7 @@
 namespace System;
 
 using System.Amiga;
+using System.IO;
 
 // 100 ns units from 1970-01-01 to 1978-01-01, where the DateStamps of AmigaDOS start
 const int64 _AmigaEpoch = 2524608000000000;

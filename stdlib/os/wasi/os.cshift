@@ -5,6 +5,8 @@
 
 namespace System;
 
+using System.IO;
+
 extern "C" int clock_gettime(void* clock, void* time); // clockid_t is a pointer to { uint32 id } (the WASI clock)
 extern "C" int stat(char* path, void* buffer);
 extern "C" int rename(char* from, char* to);

@@ -1,6 +1,7 @@
-namespace System;
+namespace System.IO;
 
 using System.Native;
+using System.Diagnostics;
 
 extern "C" void* opendir(char* path);
 extern "C" void* readdir(void* dir);

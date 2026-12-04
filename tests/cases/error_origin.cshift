@@ -12,7 +12,7 @@
 // expect-stderr: error: cannot open file '/nonexistent/z.json'
 // expect-stderr: error_origin.cshift:26:16 in ReadConfig
 
-using System;
+using System; using System.IO;
 
 Error<int> ParsePort(string text)
 {

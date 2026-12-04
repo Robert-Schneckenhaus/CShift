@@ -13,6 +13,7 @@
 using System;
 using System.Drawing;
 using System.Image;
+using System.IO;
 
 int Check(string name, bool ok)
 {

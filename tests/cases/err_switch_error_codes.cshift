@@ -2,6 +2,7 @@
 // expect-error: the switch over the error codes of 'Error<int32, IoError>' does not handle 'Denied', 'Busy'; add the cases or 'default:'
 
 using System;
+using System.IO;
 
 error IoError { NotFound, Denied, Busy }
 

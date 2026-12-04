@@ -5,6 +5,7 @@
 // expect-exit: 0
 
 using System;
+using System.IO;
 
 int _bit = 1;
 

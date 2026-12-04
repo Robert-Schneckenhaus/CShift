@@ -5,6 +5,9 @@
 
 namespace System;
 
+using System.Diagnostics;
+using System.IO;
+
 extern "C" int clock_gettime(int clock, void* time);
 extern "C" void* localtime_r(nint* time, void* tm);
 extern "C" int stat(char* path, void* buffer);

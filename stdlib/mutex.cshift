@@ -1,7 +1,7 @@
 // Mutex<T>: a value that several threads share, guarded by a lock (see docs/language/threading.md). The generic bodies
 // here are only compiled when Mutex<T> is used.
 
-namespace System;
+namespace System.Threading;
 
 using System.Native;
 

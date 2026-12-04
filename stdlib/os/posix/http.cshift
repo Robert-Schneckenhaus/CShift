@@ -7,6 +7,7 @@
 namespace System.Net;
 
 using System;
+using System.Diagnostics;
 
 extern "C" void* dlopen(char* file, int mode);
 extern "C" void* dlsym(void* handle, char* name);

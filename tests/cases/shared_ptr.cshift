@@ -8,6 +8,7 @@
 // expect-stdout: 1,2
 
 using System;
+using System.Threading;
 
 struct Point { int X; int Y; }
 

@@ -7,6 +7,9 @@
 // no window (or `cockpit frage`) is there, the call is refused.
 
 using System;
+using System.IO;
+using System.Json;
+using System.Threading;
 
 const string McpProtocolVersion = "2025-06-18";
 

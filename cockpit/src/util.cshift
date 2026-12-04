@@ -1,6 +1,7 @@
 // Small helpers: reading fields of JSON values without panics, times as text, tags.
 
 using System;
+using System.Json;
 
 // A string member of a JSON object, or null if it is missing or not a string.
 Optional<string> JsonStr(JsonValue v, string key)

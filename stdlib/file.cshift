@@ -1,6 +1,23 @@
-namespace System;
+//! Files and folders: [File] (whole files at once: text, lines and bytes), [Directory], [Path], and streams for files
+//! that are read or written piece by piece ([FileStream], [StreamReader], [StreamWriter]). The functions that can fail
+//! return `IoError<T>` ([IoError]).
+//!
+//! ```
+//! using System;
+//! using System.IO;
+//!
+//! Error<int> Main()
+//! {
+//!     var lines = try File.ReadAllLines("names.txt");
+//!     Console.WriteLine($"{lines.Length} names");
+//!     return 0;
+//! }
+//! ```
+
+namespace System.IO;
 
 using System.Native;
+using System.Text;
 
 /// Whole files: reading, writing, copying, moving and deleting them (static functions). The paths are passed to the C
 /// library as they are; text is UTF-8 unless an [Encoding] is given.
@@ -105,6 +122,42 @@ struct File
         if (decoded is not string text)
             return error(decoded.Message + " in '" + path + "'", IoError.InvalidText);
         return text;
+    }
+
+    /// The lines of a UTF-8 text file, without their line breaks (`\n` or `\r\n`), like [StreamReader.ReadLine]. A
+    /// line break at the end of the file does not start another, empty line; an empty file has no lines. A leading
+    /// byte order mark is removed.
+    /// @error IoError.CannotOpen the file does not exist or cannot be read.
+    /// @error IoError.InvalidText the file is not valid UTF-8.
+    static IoError<string[]> ReadAllLines(StringSlice path)
+    {
+        return ReadAllLines(path, Encoding.UTF8());
+    }
+
+    /// The lines of a text file in `encoding`, without their line breaks (see [File.ReadAllLines]).
+    /// @error IoError.CannotOpen the file does not exist or cannot be read.
+    /// @error IoError.InvalidText the file is not valid in the encoding.
+    static IoError<string[]> ReadAllLines(StringSlice path, Encoding encoding)
+    {
+        var text = try ReadAllText(path, encoding);
+        var lines = List<string>.Create();
+        int start = 0;
+        while (start < text.Length)
+        {
+            int end = text.IndexOf('\n', start);
+            int next = end + 1;
+            if (end < 0)
+            {
+                end = text.Length;
+                next = end;
+            }
+            int length = end - start;
+            if (length > 0 && text[end - 1] == '\r')
+                length -= 1;
+            lines.Add(text.Substring(start, length));
+            start = next;
+        }
+        return lines.ToArray();
     }
 
     /// Creates the file or replaces its contents with `bytes`.
@@ -223,5 +276,28 @@ struct File
     static IoError<void> WriteAllText(StringSlice path, StringSlice text, Encoding encoding)
     {
         return WriteAllBytes(path, encoding.GetBytes(text));
+    }
+
+    /// Creates the file or replaces its contents with `lines` (UTF-8), each followed by a line break (`\n`, on every
+    /// system); [File.ReadAllLines] gives them back.
+    /// @error IoError.CannotCreate the file cannot be created (a missing folder, no permission).
+    /// @error IoError.CannotWrite writing failed (the disk is full, ...).
+    static IoError<void> WriteAllLines(StringSlice path, ReadOnlySlice<string> lines)
+    {
+        return WriteAllLines(path, lines, Encoding.UTF8());
+    }
+
+    /// Creates the file or replaces its contents with `lines` in `encoding`, each followed by a line break (`\n`).
+    /// @error IoError.CannotCreate the file cannot be created (a missing folder, no permission).
+    /// @error IoError.CannotWrite writing failed (the disk is full, ...).
+    static IoError<void> WriteAllLines(StringSlice path, ReadOnlySlice<string> lines, Encoding encoding)
+    {
+        var text = StringBuilder.Create();
+        foreach (var line in lines)
+        {
+            text.Append(line);
+            text.Append('\n');
+        }
+        return WriteAllText(path, text.ToString(), encoding);
     }
 }

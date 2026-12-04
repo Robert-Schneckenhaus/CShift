@@ -4,6 +4,8 @@
 // expect-exit: 0
 
 using System;
+using System.Diagnostics;
+using System.IO;
 
 int Check(string name, bool ok)
 {

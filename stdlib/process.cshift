@@ -1,4 +1,6 @@
-namespace System;
+//! Processes ([Process]: run a program, wait for it, read its output) and measuring time ([Stopwatch]).
+
+namespace System.Diagnostics;
 
 extern "C" int system(char* command);
 extern "C" char* getenv(char* name);
@@ -6,6 +8,7 @@ extern "C" void* popen(char* command, char* mode);
 extern "C" int pclose(void* stream);
 
 using System.Native;
+using System.IO;
 
 /// Runs other programs and reads environment variables (static functions).
 ///

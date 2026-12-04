@@ -3,6 +3,7 @@
 // expect-exit: 0
 
 using System;
+using System.Text;
 
 int Check(string name, bool ok)
 {

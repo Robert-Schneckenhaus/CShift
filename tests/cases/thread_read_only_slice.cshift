@@ -10,6 +10,7 @@
 // expect-stdout: many 400000
 
 using System;
+using System.Threading;
 
 struct Person
 {

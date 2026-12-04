@@ -2,6 +2,7 @@
 // expect-error: Mutex<T> needs a value that can be copied between threads
 
 using System;
+using System.Threading;
 
 int Main()
 {

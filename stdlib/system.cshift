@@ -1,7 +1,7 @@
-//! The standard library: collections ([List], [Dictionary], [HashSet], [Stack], [Queue]), text ([StringBuilder],
-//! [Encoding], [Regex], [JsonValue]), files and folders ([File], [Directory], [Path], [FileStream],
-//! [StreamReader], [StreamWriter]), time ([DateTime], [TimeSpan], [Stopwatch]), processes, random numbers and
-//! threads ([Thread], [Mutex]).
+//! The standard library: collections ([List], [Dictionary], [HashSet], [Stack], [Queue]), [StringBuilder], time
+//! ([DateTime], [TimeSpan]), [Random] and the parse errors of numbers ([ParseError]). The rest has namespaces of its
+//! own: files and streams in [System.IO], text encodings and regular expressions in [System.Text], JSON in
+//! [System.Json], threads in [System.Threading], processes and [System.Diagnostics.Stopwatch] in [System.Diagnostics].
 //!
 //! ```
 //! using System;
@@ -15,7 +15,7 @@
 //! }
 //! ```
 //!
-//! Functions that can fail return typed results, e.g. `IoError<string>` from [File.ReadAllText]: the value or one of
-//! the codes of an error enum ([IoError], [ParseError], [EncodingError], [JsonError], [RegexError]).
+//! Functions that can fail return typed results, e.g. `ParseError<int>` from [String.ParseInt]: the value or one of the
+//! codes of an error enum.
 
 namespace System;

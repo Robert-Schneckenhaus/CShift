@@ -8,6 +8,9 @@
 // expect-stdout: captured: done
 
 using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
 
 thread string WaitForFlag(string flag)
 {

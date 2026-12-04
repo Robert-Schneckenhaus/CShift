@@ -1,7 +1,8 @@
 // A MutexGuard holds the lock; only the thread that locked the mutex may release it.
-// expect-error: not 'System.MutexGuard<int32>' (parameter 'guard')
+// expect-error: not 'System.Threading.MutexGuard<int32>' (parameter 'guard')
 
 using System;
+using System.Threading;
 
 thread void Release(MutexGuard<int> guard)
 {

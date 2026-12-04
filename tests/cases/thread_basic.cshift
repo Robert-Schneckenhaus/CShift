@@ -8,6 +8,7 @@
 // expect-stdout: done
 
 using System;
+using System.Threading;
 
 thread void SayIt(int x)
 {

@@ -1,6 +1,7 @@
-namespace System;
+namespace System.IO;
 
 using System.Native;
+using System.Text;
 
 /// Where [FileStream.Seek] counts from.
 enum SeekOrigin : int

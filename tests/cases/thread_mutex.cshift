@@ -8,6 +8,7 @@
 // expect-stdout: 0 0
 
 using System;
+using System.Threading;
 
 thread void Count(Mutex<int> counter, int times)
 {

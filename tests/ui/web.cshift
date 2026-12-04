@@ -8,6 +8,7 @@ using System;
 using System.Drawing;
 using System.Graphics;
 using System.Ui;
+using System.Diagnostics;
 
 int Main()
 {

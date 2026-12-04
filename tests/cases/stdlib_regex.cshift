@@ -23,6 +23,7 @@
 // expect-stdout: invalid regular expression '\1' at 2: backreferences (\1, ...) are not supported
 // expect-stdout: invalid regular expression '\q' at 2: unknown escape '\q'
 using System;
+using System.Text;
 
 int Main()
 {

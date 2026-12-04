@@ -10,6 +10,7 @@
 namespace System.Net;
 
 using System;
+using System.Diagnostics;
 
 extern "C" int socket(int domain, int type, int protocol);
 extern "C" int bind(int socket, void* address, uint32 length);

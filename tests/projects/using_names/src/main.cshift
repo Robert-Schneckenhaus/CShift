@@ -8,7 +8,7 @@ using Shapes;
 void Main()
 {
     JsonValue own = JsonValue { Text = "own" };                // App.Model.JsonValue
-    System.JsonValue system = System.JsonValue.Number(2);
+    System.Json.JsonValue system = System.Json.JsonValue.Number(2);
     Shapes.JsonValue shape = Shapes.JsonValue.Of(3);
     Shade shade = Shade.Dark;                                 // only Shapes has a Shade
     Console.WriteLine(own.Text + " " + system.ToString() + " " + shape.X.ToString() + " " + shade.ToString());

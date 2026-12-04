@@ -3,6 +3,7 @@
 
 using System;
 using System.Net;
+using System.Json;
 
 const string ClaudeUrl = "https://api.anthropic.com/v1/messages";
 const string ClaudeVersion = "2026-10-21";

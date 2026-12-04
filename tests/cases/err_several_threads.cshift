@@ -6,7 +6,7 @@
 // expect-error: err_several_threads.cshift:28:21: error: 'Thread.Cancelled' can only be used inside a 'thread' function
 // expect-error: err_several_threads.cshift:29:16: error: cannot implicitly convert 'int32' to 'string'
 
-using System;
+using System; using System.Threading;
 
 thread int Work(int x)
 {

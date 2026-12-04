@@ -5,6 +5,8 @@
 
 using System;
 using System.Native;
+using System.Diagnostics;
+using System.IO;
 
 extern "C" nuint strlen(char* text);
 

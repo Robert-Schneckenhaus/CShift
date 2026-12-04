@@ -372,6 +372,20 @@ else
     fi
     if [ -n "$problem" ]; then report_fail "cshiftc new game2d" "$problem"; else report_ok "cshiftc new game2d"; fi
 
+    # A program of before 0.46 with only 'using System;' still finds the types that moved out of System, with one
+    # warning per namespace that names the 'using' to add (tests/moved_types.cshift)
+    problem=""
+    if ! "$COMPILER" "$DIR/moved_types.cshift" $OPT "${CC_ARGS[@]}" -o "$TMP/moved_types" > /dev/null 2> "$TMP/moved.err"; then
+        problem="the build failed: $(grep -v 'warning:' "$TMP/moved.err" | head -n 3 | tr '\n' ' ')"
+    else
+        for ns in System.IO System.Text System.Json System.Diagnostics; do
+            count=$(grep -c "warning: '[A-Za-z]*' is in $ns now: add 'using $ns;'" "$TMP/moved.err")
+            [ -z "$problem" ] && [ "$count" != "1" ] && problem="$count warnings for $ns instead of 1: $(head -n 3 "$TMP/moved.err" | tr '\n' ' ')"
+        done
+        [ -z "$problem" ] && [ "$(grep -c 'warning:' "$TMP/moved.err")" != "4" ] && problem="other warnings: $(tr '\n' ' ' < "$TMP/moved.err")"
+    fi
+    if [ -n "$problem" ]; then report_fail "types moved out of System" "$problem"; else report_ok "types moved out of System"; fi
+
     # An AmigaOS executable contains only what it uses (needs no clang): hello world without printf's formatting code
     printf 'using System;\nint Main()\n{\n    Console.WriteLine("Hello " + 42.ToString());\n    return 0;\n}\n' > "$TMP/amiga_hello.cshift"
     if "$COMPILER" --target m68k-amigaos --stdlib "$DIR/../stdlib" "$TMP/amiga_hello.cshift" --emit-asm -o "$TMP/amiga_hello.s" 2> "$TMP/amiga.err" &&

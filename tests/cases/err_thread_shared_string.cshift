@@ -3,6 +3,7 @@
 // expect-error: ('string' is reference-counted without atomics and cannot be shared with another thread)
 
 using System;
+using System.Threading;
 
 thread int Length(SharedPtr<string> text)
 {

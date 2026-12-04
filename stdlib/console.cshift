@@ -2,6 +2,7 @@
 namespace ConsoleInput;
 
 using System;
+using System.Text;
 
 /// The next line of the standard input, without its line break (`\n` or `\r\n`); `null` at the end of the input.
 /// What the program wrote to the console before is shown first (`Console.Write("Name: ")` without a line break as a

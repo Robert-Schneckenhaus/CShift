@@ -1,0 +1,12 @@
+namespace System.Text;
+
+/// The errors of decoding bytes into text ([Encoding.GetString]).
+error EncodingError
+{
+    /// The byte range is outside of the array.
+    OutOfBounds = 1,
+    /// A byte above 127 in ASCII.
+    NotAscii = 2,
+    /// Malformed UTF-8: an invalid byte, a truncated or overlong sequence, or a surrogate.
+    InvalidUtf8 = 3
+}

@@ -2,6 +2,9 @@
 // saved at once (Store.Save), so nothing is lost when the program ends.
 
 using System;
+using System.Diagnostics;
+using System.IO;
+using System.Json;
 
 struct Note
 {

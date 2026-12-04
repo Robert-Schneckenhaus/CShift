@@ -1,3 +1,6 @@
+//! Threads ([Thread], [Thread.Sleep]), [Mutex] for data that threads share, and [SharedPtr] (see
+//! docs/language/threading.md).
+
 // Real OS threads: the 'thread' keyword and the built-in types Thread / Thread<T>.
 //
 //     thread int Square(int x) { return x * x; }
@@ -31,7 +34,7 @@
 // a raw pointer, exactly like CShift code calling them through '->' - when it spawns a thread and when it emits
 // 'Thread.Cancelled'.
 
-namespace System;
+namespace System.Threading;
 
 using System.Native;
 
