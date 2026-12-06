@@ -1,0 +1,18 @@
+// The value assigned to a binding of 'is not' in the 'if' branch cannot read the binding: it is not assigned yet.
+// expect-error: 'v' is not assigned here: 'x is not T v' assigns it only where the pattern matched (the 'else' branch, or after the 'if' when its branch returns, breaks, continues or assigns it directly)
+
+using System;
+
+Optional<int> Find(int i)
+{
+    if (i == 0)
+        return 1;
+    return null;
+}
+
+int Main(string[] args)
+{
+    if (Find(args.Length) is not int v)
+        v = v + 1;
+    return v;
+}

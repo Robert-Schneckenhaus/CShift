@@ -1,0 +1,66 @@
+// A binding of 'is not' ('if (x is not T v)') that the 'if' branch assigns ('v = value;' directly in the branch) is
+// assigned after the 'if' as well, also when the branch completes.
+// expect-exit: 0
+// expect-stdout: 1 2 2
+// expect-stdout: 3
+// expect-stdout: hi new
+// expect-stdout: 9
+
+using System;
+
+Optional<int> Find(Dictionary<string, int> map, string key)
+{
+    return map.TryGet(key);
+}
+
+int Index(Dictionary<string, int> map, string key)
+{
+    if (Find(map, key) is not int index)
+    {
+        if (map.Count() == 256)
+            return -1;
+        index = map.Count() + 1;
+        map.Add(key, index);
+    }
+    return index;
+}
+
+Optional<string> Name(int i)
+{
+    if (i == 0)
+        return "hi";
+    return null;
+}
+
+int Main()
+{
+    var map = Dictionary<string, int>.Create();
+    int a = Index(map, "a");
+    int b = Index(map, "b");
+    int c = Index(map, "b");
+    Console.WriteLine($"{a} {b} {c}");
+
+    // without braces
+    if (Find(map, "x") is not int x)
+        x = 3;
+    Console.WriteLine(x);
+
+    // an ARC binding: the assignment replaces the zero value
+    if (Name(0) is not string s1)
+        s1 = "none";
+    if (Name(1) is not string s2)
+    {
+        string fresh = "new";
+        s2 = fresh;
+    }
+    Console.WriteLine($"{s1} {s2}");
+
+    // after the assignment the branch can read it
+    if (Find(map, "y") is not int y)
+    {
+        y = 4;
+        y += 5;
+    }
+    Console.WriteLine(y);
+    return 0;
+}

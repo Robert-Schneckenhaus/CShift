@@ -12,7 +12,7 @@
 // expect-error: err_several_checks.cshift:63:29: error: parameter 't' of the lambda has type 'string', but 'Func<int32, int32>' needs 'int32'
 // expect-error: err_several_checks.cshift:64:5: error: cannot infer the type of 'any' from a lambda; declare it with its Action/Func type
 // expect-error: err_several_checks.cshift:66:32: error: cannot assign to 'count': a lambda gets a read-only copy of the variables it uses (return the new value instead)
-// expect-error: err_several_checks.cshift:69:12: error: 'v' is not assigned here: 'x is not T v' assigns it only where the pattern matched (the 'else' branch, or after the 'if' when its branch returns, breaks or continues)
+// expect-error: err_several_checks.cshift:69:12: error: 'v' is not assigned here: 'x is not T v' assigns it only where the pattern matched (the 'else' branch, or after the 'if' when its branch returns, breaks, continues or assigns it directly)
 
 using System;
 

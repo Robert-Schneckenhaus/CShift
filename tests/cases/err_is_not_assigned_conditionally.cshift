@@ -1,0 +1,21 @@
+// A binding of 'is not' assigned only in a nested 'if' of the 'if' branch is not assigned after the 'if'.
+// expect-error: 'v' is not assigned here: 'x is not T v' assigns it only where the pattern matched (the 'else' branch, or after the 'if' when its branch returns, breaks, continues or assigns it directly)
+
+using System;
+
+Optional<int> Find(int i)
+{
+    if (i == 0)
+        return 1;
+    return null;
+}
+
+int Main(string[] args)
+{
+    if (Find(args.Length) is not int v)
+    {
+        if (args.Length > 2)
+            v = 2;
+    }
+    return v;
+}
