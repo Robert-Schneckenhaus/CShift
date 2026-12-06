@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.51] - 2026-12-06
+
 ### Standard library
 - A program that names e.g. `File` with only `using System;` still compiles in this release, with the warning that
   names the `using` to add (`System.IO`, `System.Text`, ...). The `using` is required from 0.52 on, not from 0.51.
