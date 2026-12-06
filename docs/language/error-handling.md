@@ -91,6 +91,21 @@ int Port(string text)
 }
 ```
 
+The `if` branch can also assign the binding itself. After a statement `v = value;` directly in the branch (not inside
+a nested `if` or loop, and with a value that does not read `v`), `v` is assigned for the rest of the branch and after
+the `if`:
+
+```csharp
+if (colors.TryGet(color) is not uint8 index)
+{
+    if (colors.Count() == 256)
+        return error("more than 256 colors");
+    index = (uint8)colors.Count();
+    colors.Add(color, index);
+}
+pixels[i] = index;               // assigned on both paths
+```
+
 A binding under `is not` is only allowed as the whole condition of an `if`.
 
 ## `try`

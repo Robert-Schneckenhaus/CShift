@@ -252,6 +252,7 @@ void EmitBlock(const ref Compiler cg, Stmt block, bool newScope)
         cg.Fn[0].BlockStmts = b.Stmts; // for EmitVarDecl: the statements after a declaration
         cg.Fn[0].BlockAt = i;
         cg.Fn[0].BlockScoped = newScope;
+        RevealGuard(cg, block, b.Stmts[i]);
         EmitStmt(cg, b.Stmts[i]);
     }
     cg.Fn[0].BlockStmts = outerStmts;
@@ -430,7 +431,10 @@ void EmitIf(const ref Compiler cg, Stmt s)
     ir.CondBr(c.V, thenLabel, n.Else.IsNull() ? endLabel : elseLabel);
 
     ir.SetBlock(thenLabel);
+    var outerGuard = EnterGuardBranch(cg, guard ? bound : -1, n);
     EmitBranch(cg, n.Then);
+    bool thenAssigned = guard && IsVarVisible(cg, bound);
+    LeaveGuardBranch(cg, outerGuard);
     bool thenCompletes = ir.BlockOpen();
     ir.Br(endLabel);
 
@@ -444,7 +448,7 @@ void EmitIf(const ref Compiler cg, Stmt s)
     }
     ir.SetBlock(endLabel);
     if (guard)
-        SetVarVisible(cg, bound, !thenCompletes);
+        SetVarVisible(cg, bound, !thenCompletes || thenAssigned);
     else
         PopScope(cg, true);
 }
@@ -453,8 +457,61 @@ void EmitIf(const ref Compiler cg, Stmt s)
 void EmitBranch(const ref Compiler cg, Stmt s)
 {
     PushScope(cg);
+    RevealGuard(cg, s, s);
     EmitStmt(cg, s);
     PopScope(cg, true);
+}
+
+/// What `EnterGuardBranch` replaced, for `LeaveGuardBranch`.
+struct GuardState
+{
+    int Var;
+    string Name;
+    Stmt Branch;
+}
+
+// Starts the 'if' branch of 'if (x is not T v)' ('bound': the index of v, -1 for any other 'if'): there 'v = value;'
+// assigns v (see RevealGuard). The checker and code generation share it.
+GuardState EnterGuardBranch(const ref Compiler cg, int bound, IfStmt n)
+{
+    var outer = GuardState { Var = cg.Fn[0].GuardVar, Name = cg.Fn[0].GuardName, Branch = cg.Fn[0].GuardBranch };
+    cg.Fn[0].GuardVar = bound + 1;
+    cg.Fn[0].GuardName = bound >= 0 ? cg.Tree.GetIs(n.Cond).BindName : "";
+    cg.Fn[0].GuardBranch = n.Then;
+    return outer;
+}
+
+void LeaveGuardBranch(const ref Compiler cg, GuardState outer)
+{
+    cg.Fn[0].GuardVar = outer.Var;
+    cg.Fn[0].GuardName = outer.Name;
+    cg.Fn[0].GuardBranch = outer.Branch;
+}
+
+// Before statement 's' of 'block': in the 'if' branch of 'if (x is not T v)', a statement 'v = value;' directly in the
+// branch (not nested in a loop or another 'if') assigns v, so it is visible from there on, and after the 'if' as well.
+// The value must not read v (it is not assigned yet). The binding holds zero where the pattern did not match, so the
+// assignment releases nothing that is not there.
+void RevealGuard(const ref Compiler cg, Stmt block, Stmt s)
+{
+    int index = cg.Fn[0].GuardVar - 1;
+    var branch = cg.Fn[0].GuardBranch;
+    if (index < 0 || block.Kind != branch.Kind || block.Index != branch.Index || s.Kind != StmtKind.Expr)
+        return;
+    var e = cg.Tree.GetExprStmt(s).Expr;
+    if (e.Kind != ExprKind.Assign)
+        return;
+    var a = cg.Tree.GetAssign(e);
+    string name = cg.Fn[0].GuardName;
+    if (a.HasOp || a.Target.Kind != ExprKind.Name || cg.Tree.GetName(a.Target).Name != name ||
+        cg.Tree.GetName(a.Target).TypeArgs.Length > 0 || MentionsIn(cg, a.Value, name, 0, false) > 0)
+        return;
+    SetVarVisible(cg, index, true);
+}
+
+bool IsVarVisible(const ref Compiler cg, int index)
+{
+    return !cg.Fn[0].Vars.Get(index).Name.EndsWith(" (not assigned here)");
 }
 
 // Hides a variable from name lookup (it stays in its scope for the cleanup): a binding of 'is not' where it is not

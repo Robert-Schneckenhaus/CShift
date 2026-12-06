@@ -93,7 +93,10 @@ void CheckBlock(const ref Compiler cg, Stmt block, bool newScope)
     if (newScope)
         PushScope(cg);
     foreach (var s in b.Stmts)
+    {
+        RevealGuard(cg, block, s);
         CheckStmt(cg, s);
+    }
     if (newScope)
         PopScope(cg, false);
     if (b.IsUnsafe)
@@ -159,8 +162,8 @@ void CheckCondition(const ref Compiler cg, Expr e)
         CheckError(cg, e.Loc, why);
 }
 
-// 'if (x is not T v)' binds v in the enclosing scope, not visible in the 'if' branch (see EmitIf). After the 'if' it is
-// visible here in any case (code generation hides it where the 'if' branch can complete).
+// 'if (x is not T v)' binds v in the enclosing scope, not visible in the 'if' branch until 'v = value;' (see EmitIf and
+// RevealGuard). After the 'if' it is visible when the branch cannot complete or assigns it.
 void CheckIf(const ref Compiler cg, Stmt s)
 {
     var n = cg.Tree.GetIf(s);
@@ -174,7 +177,10 @@ void CheckIf(const ref Compiler cg, Stmt s)
     int bound = cg.Fn[0].Vars.Count() - 1;
     if (guard && bound >= 0)
         SetVarVisible(cg, bound, false);
+    var outerGuard = EnterGuardBranch(cg, guard ? bound : -1, n);
     CheckBranch(cg, n.Then);
+    bool thenAssigned = guard && bound >= 0 && IsVarVisible(cg, bound);
+    LeaveGuardBranch(cg, outerGuard);
     bool thenLive = cg.Fn[0].Live;
     if (guard && bound >= 0)
         SetVarVisible(cg, bound, true); // assigned in the 'else' branch
@@ -182,7 +188,7 @@ void CheckIf(const ref Compiler cg, Stmt s)
     if (!n.Else.IsNull())
         CheckBranch(cg, n.Else);
     if (guard && bound >= 0)
-        SetVarVisible(cg, bound, !thenLive); // after the 'if' only when its branch does not go on there
+        SetVarVisible(cg, bound, !thenLive || thenAssigned); // after the 'if' only when its branch does not go on there or assigns it
     cg.Fn[0].Live = thenLive || cg.Fn[0].Live;
     if (!guard)
         PopScope(cg, false);
@@ -191,6 +197,7 @@ void CheckIf(const ref Compiler cg, Stmt s)
 void CheckBranch(const ref Compiler cg, Stmt s)
 {
     PushScope(cg);
+    RevealGuard(cg, s, s);
     CheckStmt(cg, s);
     PopScope(cg, false);
 }
