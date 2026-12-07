@@ -160,6 +160,21 @@ int CompareType(const ref Compiler cg, BinOp op, Value l, Value r, ref string wh
         why = "type '" + types.Name(types.Kind(l.Type) == TypeKind.Null ? r.Type : l.Type) + "' cannot be compared with null";
         return 0;
     }
+    if (types.IsOptional(l.Type) || types.IsOptional(r.Type))
+    {
+        // an optional value with a value of its type or another optional value: their values (see EmitOptionalCompare)
+        if (!isEq)
+        {
+            why = "optional values can only be compared with '==' and '!='";
+            return 0;
+        }
+        Value li = types.IsOptional(l.Type) ? Rvalue(types.Elem(l.Type), "", false) : l;
+        Value ri = types.IsOptional(r.Type) ? Rvalue(types.Elem(r.Type), "", false) : r;
+        int inner = CompareType(cg, op, li, ri, ref why);
+        if (inner == 0)
+            why = "cannot compare '" + types.Name(l.Type) + "' with '" + types.Name(r.Type) + "'";
+        return inner;
+    }
     if ((types.IsStringSlice(l.Type) || types.IsStringSlice(r.Type)) &&
         (types.IsString(l.Type) || types.IsStringSlice(l.Type)) && (types.IsString(r.Type) || types.IsStringSlice(r.Type)))
     {

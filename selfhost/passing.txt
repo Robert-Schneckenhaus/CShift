@@ -136,6 +136,7 @@ err_number_format.cshift
 err_number_format_float.cshift
 err_number_format_string.cshift
 err_number_type.cshift
+err_optional_compare.cshift
 err_optional_condition.cshift
 err_optional_ternary.cshift
 err_private_field.cshift
@@ -217,6 +218,7 @@ misc_features.cshift
 native_int.cshift
 new_target_typed.cshift
 number_formats.cshift
+optional_compare_value.cshift
 panic_array_copy.cshift
 panic_bounds.cshift
 panic_custom_location.cshift
