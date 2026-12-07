@@ -1,0 +1,55 @@
+// An Optional<T> compares with a value of T ('opt == x': it has a value and that equals x) and with another
+// Optional<T> (equal values, or neither has one), with '==' and '!='.
+// expect-exit: 0
+// expect-stdout: green true false
+// expect-stdout: 3 true false true
+// expect-stdout: text true false
+// expect-stdout: pair true false true
+// expect-stdout: case green
+
+using System;
+
+enum Color : uint8 { Red, Green }
+
+Optional<Color> Find(int i)
+{
+    if (i == 0)
+        return Color.Green;
+    return null;
+}
+
+Optional<string> Text(bool has)
+{
+    if (has)
+        return "a" + "b";
+    return null;
+}
+
+int Main()
+{
+    Optional<Color> c = Find(0);
+    Optional<Color> none = Find(1);
+    if (c == Color.Green)
+        Console.Write("green ");
+    Console.WriteLine($"{Color.Green == c} {none == Color.Red}");
+
+    Optional<int> n = 3;
+    Optional<int> empty = null;
+    Console.WriteLine($"{n ?? 0} {n == 3} {empty == 0} {n != 4}");
+
+    // strings: a temporary optional and a missing one (its value is zero)
+    Console.WriteLine($"text {Text(true) == "ab"} {Text(false) == ""}");
+
+    // two optional values
+    Optional<int> three = 3;
+    Optional<int> empty2 = null;
+    Console.WriteLine($"pair {n == three} {n == empty} {empty == empty2}");
+
+    switch (c)
+    {
+    case Color.Red: Console.WriteLine("case red"); break;
+    case Color.Green: Console.WriteLine("case green"); break;
+    default: Console.WriteLine("case none"); break;
+    }
+    return 0;
+}

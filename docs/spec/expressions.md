@@ -112,6 +112,8 @@ operators never panic.
 `== != < > <= >=` compare numbers (also of mixed signedness, by value: `-1 < 1u` is `true`), `char`s and enums;
 `== !=` also `bool`, strings and string slices (by their bytes), function values, pointers, and `Optional<T>`,
 strings, arrays, slices, function values and pointers with `null`, and [tuples](types.md#tuples) value by value.
+An `Optional<T>` compares (`== !=`) with a value that `T` compares with, and with another optional value: equal when
+it has a value and that value is equal (two optional values: when both have equal values or neither has one).
 Other structs, arrays, unions and `Error<T>` cannot be compared with `==` (compare fields, or implement `Equals`). The
 result is `bool`.
 

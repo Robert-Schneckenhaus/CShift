@@ -744,6 +744,9 @@ Value EmitCompare(const ref Compiler cg, BinOp op, Value l0, Value r0, SourceLoc
         return MakeBool(cg, op == BinOp.Eq ? isNull : ir.Bin("xor", "i1", isNull, "true"));
     }
 
+    if (types.IsOptional(l.Type) || types.IsOptional(r.Type))
+        return EmitOptionalCompare(cg, op, l, r, loc);
+
     // A string slice compared with a string or another string slice: the bytes.
     if ((types.IsStringSlice(l.Type) || types.IsStringSlice(r.Type)) &&
         (types.IsString(l.Type) || types.IsStringSlice(l.Type)) && (types.IsString(r.Type) || types.IsStringSlice(r.Type)))
@@ -816,6 +819,33 @@ Value EmitCompare(const ref Compiler cg, BinOp op, Value l0, Value r0, SourceLoc
         return MakeBool(cg, ir.FCmp(pred, ty, lv.V, rv.V));
     }
     return MakeBool(cg, ir.ICmp(IntPredicate(op, types.IsSigned(t)), ty, lv.V, rv.V));
+}
+
+// opt == x and opt == other (see CompareType): equal if both have a value and the values are equal, or if neither has
+// one. A missing value is zero, so comparing it is harmless (the result does not depend on it).
+Value EmitOptionalCompare(const ref Compiler cg, BinOp op, Value l, Value r, SourceLoc loc)
+{
+    var ir = cg.Ir;
+    string lHas = "true";
+    string rHas = "true";
+    Value lv = OptionalPayload(cg, l, ref lHas);
+    Value rv = OptionalPayload(cg, r, ref rHas);
+    string same = EmitCompare(cg, BinOp.Eq, lv, rv, loc).V;
+    string both = ir.Bin("and", "i1", ir.Bin("and", "i1", lHas, rHas), same);
+    string neither = ir.Bin("and", "i1", ir.Bin("xor", "i1", lHas, "true"), ir.Bin("xor", "i1", rHas, "true"));
+    string eq = ir.Bin("or", "i1", both, neither);
+    return MakeBool(cg, op == BinOp.Eq ? eq : ir.Bin("xor", "i1", eq, "true"));
+}
+
+// The value of an Optional<T> (with 'has': whether there is one), or v itself if it is not optional.
+Value OptionalPayload(const ref Compiler cg, Value v, ref string has)
+{
+    if (!cg.Types.IsOptional(v.Type))
+        return v;
+    HoldTemp(cg, v);
+    string optional = LlvmType(cg, v.Type);
+    has = cg.Ir.ExtractValue(optional, v.V, "0");
+    return Rvalue(cg.Types.Elem(v.Type), cg.Ir.ExtractValue(optional, v.V, "1"), false);
 }
 
 string IntPredicate(BinOp op, bool isSigned)

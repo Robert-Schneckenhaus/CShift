@@ -184,6 +184,11 @@ if (found is User user)
 `Optional<T>` is not a condition either (`if (found)` and `!found` are compile errors): test it with `is T v` or
 compare it with `null` (`found == null`, `found != null`). `try` must not be used with `Optional<T>`.
 
+An `Optional<T>` also compares with a value of `T` and with another `Optional<T>`, with `==` and `!=`:
+`color == Color.Red` is `true` when `color` has a value and that value is `Color.Red`; two optional values are equal
+when their values are, or when neither has one. An `Error<T>` does not compare with values: a failure would be hidden
+in a plain `false`, so write `Parse(text) is int n && n == 3`.
+
 `??` gives the value or a fallback, which is only evaluated when there is no value; `??=` fills an empty `Optional<T>`:
 
 ```csharp

@@ -1,0 +1,13 @@
+// An Optional<T> compares with a value only with '==' and '!=', and only with a value its T compares with.
+// expect-error: optional values can only be compared with '==' and '!='
+// expect-error: cannot compare 'Optional<int32>' with 'string'
+
+using System;
+
+int Main()
+{
+    Optional<int> n = 3;
+    bool a = n < 4;
+    bool b = n == "x";
+    return 0;
+}

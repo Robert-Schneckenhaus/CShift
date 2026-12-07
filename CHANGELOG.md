@@ -6,6 +6,10 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Language
+- An `Optional<T>` compares with a value of `T` and with another `Optional<T>` (`==`, `!=`): `color == Color.Red` is
+  `true` when `color` has that value ([error-handling.md](docs/language/error-handling.md)).
+
 ## [0.51] - 2026-12-06
 
 ### Standard library
