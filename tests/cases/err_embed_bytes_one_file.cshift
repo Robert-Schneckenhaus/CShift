@@ -1,0 +1,9 @@
+// The bytes of several files come from a pattern: one file is a ReadOnlySlice<uint8>.
+// expect-error: embed("embed/data.bin") as 'ReadOnlySlice<ReadOnlySlice<uint8>>' reads the files that match a pattern with '*' or '?' (one file: 'ReadOnlySlice<uint8>')
+
+const ReadOnlySlice<ReadOnlySlice<uint8>> Files = embed("embed/data.bin");
+
+int Main()
+{
+    return 0;
+}
