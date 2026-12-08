@@ -634,7 +634,7 @@ void WarnMoved(const ref Compiler cg, int file, string name, string found)
         return;
     var f = cg.Files.Get(file);
     cg.Diag.WarnAt(SourceLoc { File = f.FileId, Line = 1, Col = 1 },
-                   "'" + name + "' is in " + moved + " now: add 'using " + moved + ";' (it is required from CShift 0.52 on)",
+                   "'" + name + "' is in " + moved + " now: add 'using " + moved + ";' (it is required from CShift 0.60 on)",
                    f.FileId.ToString() + " " + moved);
 }
 

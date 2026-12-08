@@ -6,16 +6,20 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.52] - 2026-12-08
+
 ### Language
+- An `Optional<T>` compares with a value of `T` and with another `Optional<T>` (`==`, `!=`): `color == Color.Red` is
+  `true` when `color` has that value ([error-handling.md](docs/language/error-handling.md)).
 - Constant slices can hold constant slices: `const ReadOnlySlice<ReadOnlySlice<uint32>> Palettes = [Dusk, Day, [0xff03040b]];`
   (also deeper). Indexing and `Length` work in constants as well. A slice used as an element of a slice of numbers
   says to spread it with `..` ([constants-and-globals.md](docs/language/constants-and-globals.md)).
 - `embed("dir/*.bin")` as `const ReadOnlySlice<ReadOnlySlice<uint8>>` gives the bytes of every matching file, sorted by
   name.
 
-### Language
-- An `Optional<T>` compares with a value of `T` and with another `Optional<T>` (`==`, `!=`): `color == Color.Red` is
-  `true` when `color` has that value ([error-handling.md](docs/language/error-handling.md)).
+### Standard library
+- A program that names e.g. `File` with only `using System;` still compiles in this release, with the warning that
+  names the `using` to add. The `using` is required from 0.60 on.
 
 ## [0.51] - 2026-12-06
 
