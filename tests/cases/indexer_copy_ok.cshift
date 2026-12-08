@@ -1,0 +1,24 @@
+// Methods that keep the element can be called on 'list[i]', and an array element is changed in place.
+// expect-exit: 0
+// expect-stdout: 3 4 5
+
+using System;
+
+struct P
+{
+    int X;
+    void Inc() { X += 1; }
+    int Get() { return X; }
+}
+
+int Main()
+{
+    List<P> list = [P { X = 3 }];
+    var e = list[0];
+    e.Inc();
+    P[] arr = [P { X = 4 }];
+    arr[0].Inc();
+    list.Add(e);
+    Console.WriteLine($"{list[0].Get()} {list[1].Get()} {arr[0].Get()}");
+    return 0;
+}

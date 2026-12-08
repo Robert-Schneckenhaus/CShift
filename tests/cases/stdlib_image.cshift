@@ -115,7 +115,7 @@ int Main()
     f += Check("load", Image.Load(path) is Image loaded && SamePixels(loaded, big));
     f += Check("save as bmp", big.Save(path, ImageFormat.Bmp) is not error);
     f += Check("load bmp", Image.Load(path) is Image loadedBmp && SamePixels(loadedBmp, big));
-    File.Delete(path);
+    _ = File.Delete(path);
     var ppm = big.Encode(ImageFormat.Ppm);
     Console.WriteLine("ppm " + string.FromBytes(ppm, 0, 2));
     f += Check("text ppm", Image.Decode("P3\n# c\n2 1\n100\n100 0 50  0 0 0\n".AsBytes()) is Image t &&
@@ -136,7 +136,7 @@ int Main()
     {
         var bad = png.Clone();
         bad[8 + random.Next(bad.Length - 8)] = (uint8)random.Next(256);
-        Image.Decode(bad[0..random.Next(bad.Length) + 1]);
+        _ = Image.Decode(bad[0..random.Next(bad.Length) + 1]);
     }
     return f;
 }

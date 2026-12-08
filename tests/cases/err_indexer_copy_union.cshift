@@ -1,0 +1,27 @@
+// The same for a union of a List: an interface method that changes the member is an error on 'list[i]'.
+// expect-error: 'Hit' changes the element it is called on
+
+using System;
+
+interface IEnemy
+{
+    void Hit();
+    int Hp();
+}
+
+struct Bat : IEnemy
+{
+    int Health;
+    void Hit() { Health -= 1; }
+    int Hp() { return Health; }
+}
+
+union Enemy : IEnemy { Bat }
+
+int Main()
+{
+    List<Enemy> enemies = [Bat { Health = 3 }];
+    int hp = enemies[0].Hp();
+    enemies[0].Hit();
+    return hp;
+}

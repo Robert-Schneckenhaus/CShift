@@ -201,8 +201,8 @@ void ServeAnswer(TcpConnection connection, string status, string type, string bo
                     "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
     if (connection.WriteText(header) is error)
         return;
-    if (!headOnly)
-        connection.WriteText(body);
+    if (!headOnly && connection.WriteText(body) is error)
+        return; // the browser went away: nothing to do
 }
 
 // The page of the last build (or its errors), with the script that reloads it after the next build
@@ -243,7 +243,7 @@ void ServeRebuild(ref ServeBuild build, string name, string command, string page
 {
     var clock = Stopwatch.StartNew();
     if (File.Exists(pagePath))
-        File.Delete(pagePath);
+        DeleteQuietly(pagePath);
     int code = Process.Run(command);
     string log = File.ReadAllText(logPath) is string text ? text : "";
     build.Number += 1;

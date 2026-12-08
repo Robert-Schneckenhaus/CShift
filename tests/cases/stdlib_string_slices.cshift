@@ -65,7 +65,7 @@ int Main()
     // ---- paths ----
     string line = "  cshift_slice_test.tmp  ";
     StringSlice path = line.Trim();
-    File.Delete(path);
+    _ = File.Delete(path);
     f += Check("File.Exists (missing)", !File.Exists(path));
     f += Check("File.WriteAllText", !(File.WriteAllText(path, text[0..10]) is error));
     f += Check("File.Exists", File.Exists(path));

@@ -1,0 +1,52 @@
+// An Error<T> that a statement (or the body of a lambda without a result) drops is a warning: the failure would go
+// unnoticed. 'try', 'is', an assignment or '_ = ...' (dropped on purpose) handle it; '_ = x' releases what x owns.
+// expect-warning: discarded_results.cshift:34:5: warning: the result of type 'Error<string>' is ignored, so a failure would go unnoticed
+// expect-warning: discarded_results.cshift:35:5: warning: the result of type 'Error<void>' is ignored
+// expect-warning: discarded_results.cshift:36:26: warning: the result of type 'Error<void>' is ignored
+// expect-exit: 0
+// expect-stdout: checked failed
+// expect-stdout: kept abc
+// expect-stdout: saved 4
+
+using System;
+
+int _saves = 0;
+
+Error<string> Load(bool ok)
+{
+    if (!ok)
+        return error("missing");
+    return "a" + "bc";
+}
+
+Error<void> Save()
+{
+    _saves += 1;
+    return;
+}
+
+Error<void> Run()
+{
+    try Save();                               // passed on
+    if (Load(false) is error)                 // checked
+        Console.WriteLine("checked failed");
+    var kept = Load(true);                    // kept
+    Load(true);                               // warning
+    Save();                                   // warning
+    Action later = () => Save();              // warning: the lambda drops it
+    later();
+    _ = Load(true);                           // dropped on purpose (the string is released)
+    _ = Save();
+    if (kept is string text)
+        Console.WriteLine($"kept {text}");
+    Func<Error<void>> passed = () => Save();  // a result: not dropped
+    _ = passed;
+    return;
+}
+
+int Main()
+{
+    try Run();
+    Console.WriteLine($"saved {_saves}");
+    return 0;
+}

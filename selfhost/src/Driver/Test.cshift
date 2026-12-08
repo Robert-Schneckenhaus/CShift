@@ -104,7 +104,7 @@ int RunTests(const ref Compiler cg, Diagnostics diag, string exePath, BuildOptio
         string errors = "";
         if (File.ReadAllText(errPath) is string errText)
             errors = errText.TrimEnd().ToString();
-        File.Delete(errPath);
+        DeleteQuietly(errPath);
         string trimmed = output.TrimEnd().ToString();
         if (trimmed.EndsWith(TestPassedMarker))
         {

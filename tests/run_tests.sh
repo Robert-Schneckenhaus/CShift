@@ -24,6 +24,7 @@
 #        // expect-stdout: <text>   stdout contains <text>   (may be repeated)
 #        // expect-stdout-64: <text>, expect-stdout-32: <text>   the same, only on targets with 64-bit / 32-bit pointers
 #        // expect-stderr: <text>   stderr contains <text>   (may be repeated)
+#        // expect-warning: <text>  the compiler's output contains <text> (may be repeated)
 #        // arc-ignore              skip the leak check
 #        // options:       <args>   extra compiler options (e.g. --unchecked)
 #        // stdin:         <text>   a line of the program's standard input (may be repeated; without it, stdin is empty)
@@ -172,6 +173,10 @@ for file in "$DIR"/cases/*.cshift; do
         [ -z "$text" ] && continue
         grep -qF -- "$text" "$TMP/case.run.err" || problem="stderr does not contain '$text'"
     done < <(directives "$file" expect-stderr)
+    while IFS= read -r text; do
+        [ -z "$text" ] && continue
+        grep -qF -- "$text" "$TMP/case.err" || problem="the compiler did not warn '$text'"
+    done < <(directives "$file" expect-warning)
     if ! grep -q "^// arc-ignore" "$file" && grep -q "\[arc\]" "$TMP/case.run.err"; then
         grep -q "live=0" "$TMP/case.run.err" || problem="heap blocks leaked: $(grep '\[arc\]' "$TMP/case.run.err" | tr -d '\r')"
     fi

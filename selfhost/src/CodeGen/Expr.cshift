@@ -99,7 +99,7 @@ Value EmitExprKind(const ref Compiler cg, Expr e)
         var n = cg.Tree.GetRefArg(e);
         Value o = EmitExpr(cg, n.Operand);
         if (!o.IsLValue)
-            Fail(cg, e.Loc, "'ref' can only be applied to a variable, field or element");
+            Fail(cg, e.Loc, RefArgError(cg, n.Operand));
         o.IsRefArg = true;
         return o;
     }
@@ -1235,6 +1235,13 @@ Value EmitAssign(const ref Compiler cg, Expr e)
 {
     var types = cg.Types;
     var a = cg.Tree.GetAssign(e);
+    if (IsDiscard(cg, a))
+    {
+        Value dropped = EmitRValue(cg, a.Value);
+        if (dropped.Owned)
+            HoldTemp(cg, dropped); // released at the end of the statement
+        return Rvalue(types.Void, "", false);
+    }
     Value target;
     if (a.Target.Kind == ExprKind.Index)
     {

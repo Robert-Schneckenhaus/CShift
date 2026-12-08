@@ -96,7 +96,7 @@ int Main()
         var bad = good.Clone();
         for (var k = 0; k < 3; k += 1)
             bad[2 + random.Next(bad.Length - 2)] = (uint8)random.Next(256);
-        Zlib.Decompress(bad);
+        _ = Zlib.Decompress(bad);
     }
     return f;
 }
