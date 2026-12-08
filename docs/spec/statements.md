@@ -90,7 +90,7 @@ foreach (var item in items)
 WhileStatement   = 'while' '(' Expression ')' Body ;
 DoStatement      = 'do' Body 'while' '(' Expression ')' ';' ;
 ForStatement     = 'for' '(' [ LocalDecl-or-Expression ] ';' [ Expression ] ';' [ Expression { ',' Expression } ] ')' Body ;
-ForeachStatement = 'foreach' '(' ( ( Type | 'var' ) Identifier | DeconstructParts ) 'in' Expression [ '..' Expression ] ')' Body ;
+ForeachStatement = 'foreach' '(' ( [ [ 'const' ] 'ref' ] ( Type | 'var' ) Identifier | DeconstructParts ) 'in' Expression [ '..' Expression ] ')' Body ;
 ```
 
 `while` tests the condition before every iteration, `do` after it (the body runs at least once). The conditions are
@@ -123,7 +123,15 @@ not change the iteration. A range exists only here (`foreach (var i in 0..n)`), 
 The collection expression is evaluated once, before the first iteration. The loop variable gets a **copy** of each
 element: assigning to it (or to its fields) does not change the collection. With an explicit type, the element must
 convert implicitly to it. With deconstruction parts (`foreach (var (name, age) in people)`), each element is taken apart
-like in a [deconstruction](#local-declarations) (the parts are new variables or `_`). A struct collection is read with `Get(0)` to `Get(Count() - 1)`, calling `Count()` before
+like in a [deconstruction](#local-declarations) (the parts are new variables or `_`).
+
+With `ref` (`foreach (ref var x in c)`), the loop variable is the element itself: assigning to it, to its fields or
+calling a method that changes it changes the collection, and nothing is copied. `const ref` gives the element
+read-only, also without a copy. This needs storage that cannot move while the loop runs: an array, a `Slice<T>` (for
+`const ref` also a `ReadOnlySlice<T>`) or a `Fixed<T, N>` that is a variable or a field of one. A `List<T>` and other
+structs are an error (their storage can move when they grow), and so are strings, ranges and deconstruction. The array
+or slice is held by the loop, so it stays alive even if the body assigns the variable it came from. A declared type
+must be the element type. A struct collection is read with `Get(0)` to `Get(Count() - 1)`, calling `Count()` before
 every iteration.
 
 ## `break` and `continue`

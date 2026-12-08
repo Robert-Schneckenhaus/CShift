@@ -7,6 +7,12 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 ## [Unreleased]
 
 ### Language
+- `foreach (ref var x in c)`: the loop variable is the element itself, so `x.Update(dt)` or `x.Hp -= 1` changes the
+  collection without a copy; `foreach (const ref var x in c)` reads without a copy. For arrays, `Slice<T>` and
+  `Fixed<T, N>` (`const ref` also for `ReadOnlySlice<T>`); a `List<T>` is an error, since its storage can move while
+  the loop runs ([statements.md](docs/spec/statements.md)).
+
+### Language
 - **An ignored `Error<T>` is a warning** (an error from 0.54 on): `Save();` or `list.ForEach(x => Save(x))` would let a
   failure go unnoticed. Pass it on with `try`, check it with `is`, or drop it on purpose with the new `_ = Save();`
   ([error-handling.md](docs/language/error-handling.md)). `Dictionary.Add` returns an error for a duplicate key;

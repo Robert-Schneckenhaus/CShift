@@ -192,11 +192,17 @@ foreach (var i in 0..10)                    // 0 to 9 (the end is excluded)
 for (var i = 0; i < 10; i += 1)
     Print(i);
 
-foreach (var item in items)     // arrays, strings, List<T>, Dictionary<K, V>, HashSet<T>, ... (see the spec)
+foreach (var item in items)     // arrays, strings, List<T>, Dictionary<K, V>, HashSet<T>, ... (see the spec): a copy
     Process(item);
 
 foreach (var (i, item) in items.Index())    // with the index: arrays, slices and List<T> (nothing is allocated)
     Console.WriteLine($"{i}: {item}");
+
+foreach (ref var enemy in enemies)          // the element itself, no copy: changes stay in the array
+    enemy.Update(dt);
+
+foreach (const ref var tile in tiles)       // read without a copy
+    Draw(tile);
 
 switch (color)
 {

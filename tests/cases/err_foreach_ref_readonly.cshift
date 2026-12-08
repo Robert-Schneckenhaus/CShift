@@ -1,0 +1,12 @@
+// A ReadOnlySlice can only be read: 'ref' is an error, 'const ref' works.
+// expect-error: 'ReadOnlySlice<int32>' is read-only: use 'const ref' (or 'var' for a copy)
+
+using System;
+
+int Main()
+{
+    ReadOnlySlice<int> a = [1, 2];
+    foreach (ref var x in a)
+        x += 1;
+    return 0;
+}

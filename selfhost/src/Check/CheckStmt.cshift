@@ -364,7 +364,8 @@ void CheckForeach(const ref Compiler cg, Stmt s)
 {
     var types = cg.Types;
     var n = cg.Tree.GetForeach(s);
-    Value it = SettleChecked(cg, CheckRValue(cg, n.Iterable));
+    Value place = n.Ref != RefKind.None ? CheckExpr(cg, n.Iterable) : CheckRValue(cg, n.Iterable);
+    Value it = SettleChecked(cg, place);
     int coll = it.Type;
     int elem = types.Unknown;
     if (!n.RangeEnd.IsNull())
@@ -406,6 +407,9 @@ void CheckForeach(const ref Compiler cg, Stmt s)
         else
             elem = SliceElemType(cg, coll);
     }
+    bool refLoop = n.Ref != RefKind.None;
+    if (refLoop && !IsUnknown(cg, it))
+        ReportIf(cg, n.Iterable.Loc, ForeachRefError(cg, n, coll, place.IsLValue && place.IsConst));
     PushScope(cg);
     int outerDepth = ScopeCount(cg);
     PushScope(cg);
@@ -413,11 +417,22 @@ void CheckForeach(const ref Compiler cg, Stmt s)
     if (!n.Type.IsNull())
     {
         varType = DeclTypeOf(cg, n.Type);
-        if (!types.IsUnknown(elem))
+        if (!types.IsUnknown(elem) && !refLoop)
             CheckConversion(cg, Lvalue(elem, "%e", true), varType, s.Loc);
     }
-    DeclareVar(cg, n.Name, varType, "%v");
-    NoteDeclared(cg, n.NameLoc, s.Loc, false, n.Type, RefKind.None);
+    if (refLoop)
+    {
+        // an alias of the element: read-only for 'const ref' (see EmitForeachRef)
+        DeclareVar(cg, n.Name, varType, "%v");
+        var vars = cg.Fn[0].Vars;
+        var last = vars.Get(vars.Count() - 1);
+        last.IsRef = true;
+        last.IsConst = n.Ref == RefKind.ConstRef;
+        vars.Set(vars.Count() - 1, last);
+    }
+    else
+        DeclareVar(cg, n.Name, varType, "%v");
+    NoteDeclared(cg, n.NameLoc, s.Loc, false, n.Type, n.Ref);
     bool reached = cg.Fn[0].Live;
     cg.Fn[0].Loops.Add(LoopCtx { BreakLabel = "break", ContinueLabel = "continue", ScopeDepth = outerDepth });
     CheckStmt(cg, n.Body);

@@ -231,7 +231,8 @@ e.Update(dt);
 enemies[i] = e;
 ```
 
-An array element is not a copy: `arr[i].Update(dt)` and `ref arr[i]` work on the element itself.
+An array element is not a copy: `arr[i].Update(dt)` and `ref arr[i]` work on the element itself. `foreach (ref var e in arr)`
+does the same for every element (also for slices and `Fixed<T, N>`; not for a `List<T>`).
 
 ## `Dictionary<TKey, TValue>`
 

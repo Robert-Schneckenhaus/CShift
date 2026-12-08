@@ -1363,8 +1363,19 @@ struct Parser
         SourceLoc loc = Advance().Loc;
         var s = ForeachStmt { };
         try Expect(TokenKind.LParen, "'(' after 'foreach'");
+        SourceLoc refLoc = Cur().Loc;
+        if (Check(TokenKind.KwConst) && PeekKind(1) == TokenKind.KwRef)
+        {
+            Advance();
+            Advance();
+            s.Ref = RefKind.ConstRef;
+        }
+        else if (Match(TokenKind.KwRef))
+            s.Ref = RefKind.Ref;
         if ((CheckIdent("var") && PeekKind(1) == TokenKind.LParen) || (Check(TokenKind.LParen) && ParenFollowedBy(TokenKind.KwIn)))
         {
+            if (s.Ref != RefKind.None)
+                return error("'foreach (ref ...)' cannot take the element apart: write 'ref var x' and use its parts", refLoc.Pack());
             // foreach (var (a, b) in pairs): the loop variable is a hidden tuple$N that the body takes apart first
             SourceLoc partsLoc = Cur().Loc;
             DeconstructPart[] parts = CheckIdent("var") ? try ParseVarDeconstructParts() : try ParseParenDeconstructParts(false);
