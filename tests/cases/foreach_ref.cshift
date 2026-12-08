@@ -1,0 +1,111 @@
+// 'foreach (ref var x in c)': x is the element itself (an array, a Slice<T>, a Fixed<T, N>), so changes stay in the
+// collection without a copy; 'const ref' reads it without a copy. The loop keeps an array alive even if the body
+// assigns the variable it came from.
+// expect-exit: 0
+// expect-stdout: 2 0 9
+// expect-stdout: union 2 1
+// expect-stdout: slice 1 20 30 4
+// expect-stdout: fixed 6
+// expect-stdout: names ann! bob!
+// expect-stdout: const 22 ann!
+// expect-stdout: kept 3 2
+
+using System;
+
+interface IEnemy
+{
+    void Hit();
+    int Hp();
+}
+
+struct Bat : IEnemy
+{
+    int Health;
+    void Hit() { Health -= 1; }
+    int Hp() { return Health; }
+}
+
+struct Goblin : IEnemy
+{
+    int Health;
+    string Name;
+    void Hit() { Health -= 2; }
+    int Hp() { return Health; }
+}
+
+union Enemy : IEnemy { Bat, Goblin }
+
+struct Point
+{
+    int X;
+    void Move(int dx) { X += dx; }
+}
+
+struct Board
+{
+    Fixed<int, 3> Cells;
+}
+
+int Total(const ref Board b)
+{
+    int sum = 0;
+    foreach (const ref var c in b.Cells)
+        sum += c;
+    return sum;
+}
+
+int Main()
+{
+    Point[] points = [Point { X = 1 }, Point { X = -1 }, Point { X = 8 }];
+    foreach (ref var p in points)
+        p.Move(1);
+    Console.WriteLine($"{points[0].X} {points[1].X} {points[2].X}");
+
+    Enemy[] enemies = [Bat { Health = 3 }, Goblin { Health = 3, Name = "g" }];
+    foreach (ref var e in enemies)
+        e.Hit();
+    Console.WriteLine($"union {enemies[0].Hp()} {enemies[1].Hp()}");
+
+    int[] numbers = [1, 2, 3, 4];
+    Slice<int> middle = numbers[1..3];
+    foreach (ref var x in middle)
+        x *= 10;
+    Console.WriteLine($"slice {numbers[0]} {numbers[1]} {numbers[2]} {numbers[3]}");
+
+    var board = Board { };
+    int k = 1;
+    foreach (ref var c in board.Cells)
+    {
+        c = k;
+        k += 1;
+    }
+    Console.WriteLine($"fixed {Total(board)}");
+
+    string[] names = ["ann", "bob"];
+    foreach (ref string name in names)
+        name += "!";                         // the string in the array is replaced (and the old one released)
+    Console.WriteLine($"names {names[0]} {names[1]}");
+
+    ReadOnlySlice<int> view = numbers;
+    int sum = 0;
+    foreach (const ref var v in view[..2])
+        sum += v + 0;
+    foreach (const ref var n in names)
+    {
+        if (n.Length > 3)
+            Console.WriteLine($"const {sum + 1} {n}");
+        break;
+    }
+
+    // the body replaces the array: the loop goes on over the old one, which it keeps alive
+    int[] items = [1, 2, 3];
+    int seen = 0;
+    foreach (ref var item in items)
+    {
+        items = [7];
+        seen += 1;
+        item += 1;
+    }
+    Console.WriteLine($"kept {seen} {items.Length + 1}");
+    return 0;
+}

@@ -89,6 +89,9 @@ err_fixed_size.cshift
 err_fixed_size_variable.cshift
 err_fixed_thread_string.cshift
 err_fixed_to_array.cshift
+err_foreach_const_ref_write.cshift
+err_foreach_ref_list.cshift
+err_foreach_ref_readonly.cshift
 err_foreach_struct.cshift
 err_function_call_args.cshift
 err_function_instance_method.cshift
@@ -204,6 +207,7 @@ error_void.cshift
 exit_code.cshift
 fixed_arrays.cshift
 fixed_thread.cshift
+foreach_ref.cshift
 function_pointers.cshift
 generics_checked_once.cshift
 generics_lambda_inference.cshift

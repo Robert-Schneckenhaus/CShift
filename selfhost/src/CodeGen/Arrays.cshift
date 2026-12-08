@@ -177,11 +177,65 @@ Value EmitIndexerSet(const ref Compiler cg, Value obj, Arg key, Value value, Sou
 // foreach over an array or a string
 // ---------------------------------------------------------------------------
 
+// 'foreach (ref var x in c)': x is the element itself, so the storage must not move or go away while the loop runs. That
+// holds for an array and a Slice<T> (the loop keeps them alive, they never grow) and for a Fixed<T, N> that is a
+// variable or a field of one; a List, a Dictionary or any other struct can grow or rehash during the loop. The loop
+// variable has the element type. "" if the loop is fine.
+string ForeachRefError(const ref Compiler cg, ForeachStmt n, int coll, bool readOnlyPlace)
+{
+    var types = cg.Types;
+    bool constRef = n.Ref == RefKind.ConstRef;
+    string kw = constRef ? "'const ref'" : "'ref'";
+    string what = kw + " in foreach only works with arrays, slices and Fixed<T, N>";
+    if (!n.RangeEnd.IsNull())
+        return what + ", not a range (its numbers are values: use 'var')";
+    if (types.IsUnknown(coll))
+        return "";
+    if (types.IsString(coll) || types.IsStringSlice(coll))
+        return what + ", not a string (its elements are bytes: use 'var')";
+    if (!constRef && types.IsReadOnlySlice(coll))
+        return "'" + types.Name(coll) + "' is read-only: use 'const ref' (or 'var' for a copy)";
+    if (!constRef && types.IsFixed(coll) && readOnlyPlace)
+        return "the Fixed<T, N> is read-only here (a 'const ref' parameter, a constant or a captured variable): use 'const ref' (or 'var' for a copy)";
+    if (types.IsStruct(coll))
+        return what + ", not '" + types.Name(coll) + "': its storage can move while the loop runs. Use a 'for' loop " +
+               "('var e = c[i]; ...; c[i] = e;') or keep the elements in an array";
+    if (!types.IsArray(coll) && !types.IsSlice(coll) && !types.IsFixed(coll))
+        return what + ", not '" + types.Name(coll) + "'";
+    if (types.IsFixed(coll) && !IsStablePlace(cg, n.Iterable))
+        return "'foreach (" + (constRef ? "const ref" : "ref") + " ...)' over a Fixed<T, N> needs a variable or a field of one, not an element of an " +
+               "indexer or the result of a call (which could go away during the loop)";
+    if (!n.Type.IsNull())
+    {
+        int declared = DeclTypeOf(cg, n.Type);
+        int elem = SliceElemType(cg, coll);
+        if (!types.IsUnknown(declared) && declared != elem)
+            return "the loop variable of 'foreach (" + (constRef ? "const ref" : "ref") + " ...)' is the element itself, so its type must be '" + types.Name(elem) +
+                   "', not '" + types.Name(declared) + "'";
+    }
+    return "";
+}
+
+// A variable, a parameter or a field of one ('cells', 'this.Cells', 'board.Row.Cells'): storage that stays where it is.
+bool IsStablePlace(const ref Compiler cg, Expr e)
+{
+    if (e.Kind == ExprKind.Name)
+        return true;
+    if (e.Kind == ExprKind.Member && !cg.Tree.GetMember(e).ViaArrow)
+        return IsStablePlace(cg, cg.Tree.GetMember(e).Object);
+    return false;
+}
+
 void EmitForeach(const ref Compiler cg, Stmt s)
 {
     var types = cg.Types;
     var ir = cg.Ir;
     var n = cg.Tree.GetForeach(s);
+    if (n.Ref != RefKind.None)
+    {
+        EmitForeachRef(cg, s);
+        return;
+    }
     if (!n.RangeEnd.IsNull())
     {
         EmitForeachRange(cg, s);
@@ -243,6 +297,85 @@ void EmitForeach(const ref Compiler cg, Stmt s)
     ir.SetBlock(incLabel);
     string next = ir.Bin("add", size, ir.Load(size, idxSlot), "1");
     ir.Store(size, next, idxSlot);
+    ir.Br(condLabel);
+
+    ir.SetBlock(endLabel);
+    PopScope(cg, true);
+}
+
+// foreach (ref var x in c) / (const ref var x in c): x is an alias of each element (see ForeachRefError). An array or a
+// slice is held in a slot of the loop, so it stays alive even if the body assigns the variable it came from; a Fixed is
+// used where it is.
+void EmitForeachRef(const ref Compiler cg, Stmt s)
+{
+    var types = cg.Types;
+    var ir = cg.Ir;
+    var n = cg.Tree.GetForeach(s);
+    if (!n.RangeEnd.IsNull())
+        Fail(cg, n.Iterable.Loc, ForeachRefError(cg, n, types.Unknown, false));
+    Value place = EmitExpr(cg, n.Iterable);
+    int collType = place.Type;
+    bool isFixed = types.IsFixed(collType);
+    string why = ForeachRefError(cg, n, collType, place.IsLValue && place.IsConst);
+    if (why.Length > 0)
+        Fail(cg, n.Iterable.Loc, why);
+    int elemType = SliceElemType(cg, collType);
+    bool readOnly = n.Ref == RefKind.ConstRef;
+
+    PushScope(cg);
+    string first = "";
+    string len;
+    string collIr = LlvmType(cg, collType);
+    string collSlot = "";
+    if (isFixed)
+    {
+        if (!place.IsLValue)
+            Fail(cg, n.Iterable.Loc, "'foreach (ref ...)' over a Fixed<T, N> needs a variable or a field of one");
+        first = place.V;
+        len = types.Count(collType).ToString();
+    }
+    else
+    {
+        Value it = SettleCollection(cg, ToRValue(cg, place));
+        collSlot = ir.Alloca(collIr, "foreach.coll");
+        ir.Store(collIr, Consume(cg, it), collSlot);
+        DeclareVar(cg, "$foreach", collType, collSlot);
+        len = PartsOf(cg, Rvalue(collType, ir.Load(collIr, collSlot), false)).Length;
+    }
+    FlushTemps(cg, 0, true);
+
+    string size = SizeIr(cg);
+    string idxSlot = ir.Alloca(size, "foreach.idx");
+    ir.Store(size, "0", idxSlot);
+    string condLabel = ir.NewLabel("foreach.cond");
+    string bodyLabel = ir.NewLabel("foreach.body");
+    string incLabel = ir.NewLabel("foreach.inc");
+    string endLabel = ir.NewLabel("foreach.end");
+    ir.Br(condLabel);
+
+    ir.SetBlock(condLabel);
+    string idx = ir.Load(size, idxSlot);
+    ir.CondBr(ir.ICmp("ult", size, idx, len), bodyLabel, endLabel);
+
+    ir.SetBlock(bodyLabel);
+    int outerDepth = ScopeCount(cg);
+    PushScope(cg);
+    string data = isFixed ? first : PartsOf(cg, Rvalue(collType, ir.Load(collIr, collSlot), false)).Data;
+    string addr = ir.Gep(LlvmType(cg, elemType), data, size + " " + idx);
+    string aliasSlot = ir.Alloca("ptr", n.Name);
+    ir.Store("ptr", addr, aliasSlot);
+    cg.Fn[0].Vars.Add(ScopeVar { Name = n.Name, Type = elemType, Slot = aliasSlot, IsRef = true, IsConst = readOnly });
+    if (ir.Debug)
+        DebugDeclare(cg, n.Name, elemType, aliasSlot, true, 0);
+
+    cg.Fn[0].Loops.Add(LoopCtx { BreakLabel = endLabel, ContinueLabel = incLabel, ScopeDepth = outerDepth });
+    EmitStmt(cg, n.Body);
+    cg.Fn[0].Loops.RemoveAt(cg.Fn[0].Loops.Count() - 1);
+    PopScope(cg, true);
+    ir.Br(incLabel);
+
+    ir.SetBlock(incLabel);
+    ir.Store(size, ir.Bin("add", size, ir.Load(size, idxSlot), "1"), idxSlot);
     ir.Br(condLabel);
 
     ir.SetBlock(endLabel);

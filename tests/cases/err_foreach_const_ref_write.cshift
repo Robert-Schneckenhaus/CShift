@@ -1,0 +1,12 @@
+// The loop variable of 'foreach (const ref ...)' is read-only.
+// expect-error: cannot assign to a read-only value
+
+using System;
+
+int Main()
+{
+    int[] a = [1, 2];
+    foreach (const ref var x in a)
+        x = 3;
+    return 0;
+}

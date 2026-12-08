@@ -374,6 +374,7 @@ struct ForeachStmt
     Expr Iterable;  // the collection, or the start of a range
     Expr RangeEnd;  // foreach (var i in start..end): the end (excluded); none for a collection
     Stmt Body;
+    RefKind Ref;    // foreach (ref var x in c) / (const ref var x in c): x is the element itself, not a copy
 }
 
 struct CaseLabel
