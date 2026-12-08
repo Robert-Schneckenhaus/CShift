@@ -6,11 +6,7 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
-### Language
-- `foreach (ref var x in c)`: the loop variable is the element itself, so `x.Update(dt)` or `x.Hp -= 1` changes the
-  collection without a copy; `foreach (const ref var x in c)` reads without a copy. For arrays, `Slice<T>` and
-  `Fixed<T, N>` (`const ref` also for `ReadOnlySlice<T>`); a `List<T>` is an error, since its storage can move while
-  the loop runs ([statements.md](docs/spec/statements.md)).
+## [0.53] - 2026-12-08
 
 ### Language
 - **An ignored `Error<T>` is a warning** (an error from 0.54 on): `Save();` or `list.ForEach(x => Save(x))` would let a
@@ -21,6 +17,10 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
   Dictionary or your own struct), is an error: the change was lost silently. `ref list[i]` explains the same.
   Read the element into a variable, change it, and store it back; array elements still change in place
   ([arrays-strings-collections.md](docs/language/arrays-strings-collections.md)).
+- `foreach (ref var x in c)`: the loop variable is the element itself, so `x.Update(dt)` or `x.Hp -= 1` changes the
+  collection without a copy; `foreach (const ref var x in c)` reads without a copy. For arrays, `Slice<T>` and
+  `Fixed<T, N>` (`const ref` also for `ReadOnlySlice<T>`); a `List<T>` is an error, since its storage can move while
+  the loop runs ([statements.md](docs/spec/statements.md)).
 
 ## [0.52] - 2026-12-08
 
