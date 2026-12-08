@@ -74,7 +74,7 @@ thread void Serve(TcpListener listener, int count)
         {
             answer = "hello " + first[0] + " " + path;
         }
-        client.WriteText($"HTTP/1.1 {status} X\r\nContent-Type: text/plain\r\nContent-Length: {answer.Length}\r\nConnection: close\r\n\r\n{answer}");
+        _ = client.WriteText($"HTTP/1.1 {status} X\r\nContent-Type: text/plain\r\nContent-Length: {answer.Length}\r\nConnection: close\r\n\r\n{answer}");
         client.Close();
     }
 }

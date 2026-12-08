@@ -9,6 +9,7 @@ const_eval.cshift
 const_slice_nested.cshift
 const_slices.cshift
 consts.cshift
+discarded_results.cshift
 embed_file.cshift
 embed_wildcard.cshift
 enum_meta.cshift
@@ -102,6 +103,8 @@ err_global_order_function.cshift
 err_global_order_self.cshift
 err_global_void.cshift
 err_increment.cshift
+err_indexer_copy_method.cshift
+err_indexer_copy_union.cshift
 err_interface_by_value.cshift
 err_interface_capture.cshift
 err_interface_list.cshift
@@ -145,6 +148,7 @@ err_private_field.cshift
 err_read_only_slice_convert.cshift
 err_read_only_slice_thread.cshift
 err_read_only_slice_write.cshift
+err_ref_list_element.cshift
 err_ref_missing.cshift
 err_several_collections.cshift
 err_several_constants.cshift
@@ -204,6 +208,7 @@ function_pointers.cshift
 generics_checked_once.cshift
 generics_lambda_inference.cshift
 globals.cshift
+indexer_copy_ok.cshift
 interface_params.cshift
 is_not.cshift
 is_not_assigned_in_branch.cshift

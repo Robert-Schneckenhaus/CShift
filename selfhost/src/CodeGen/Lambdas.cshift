@@ -218,6 +218,7 @@ Value EmitLambda(const ref Compiler cg, Expr e, int ft, SourceLoc loc)
     else if (types.IsVoid(ret))
     {
         Value v = EmitExpr(lcg, n.Body);
+        WarnIgnoredResult(lcg, n.Body, v.Type);
         if (!v.IsLValue && v.Owned)
             HoldTemp(lcg, v);
         FlushTemps(lcg, 0, true);

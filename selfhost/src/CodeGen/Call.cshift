@@ -658,10 +658,17 @@ Value EmitMemberCall(const ref Compiler cg, Expr e, CallExpr call, MemberExpr m,
         return EmitIndirectCall(cg, obj, args, e.Loc);
     if (types.Kind(obj.Type) == TypeKind.Interface)
         return EmitInterfaceCall(cg, obj, m.Name, args, e.Loc);
+    bool indexerCopy = IsIndexerCopy(cg, m.Object, obj);
     if (IsUnionType(cg, obj.Type))
+    {
+        string why = indexerCopy ? UnionChangeReason(cg, obj.Type, m.Name) : "";
+        if (why.Length > 0)
+            Fail(cg, e.Loc, IndexerCopyError(cg, m.Name, why));
         return EmitUnionCall(cg, obj, m.Name, args, e.Loc);
+    }
     if (!types.IsStruct(obj.Type))
         return EmitBuiltinMethod(cg, obj, m.Name, args, e.Loc);
+    cg.St[0].IndexerCopy = indexerCopy;
     return EmitMethodCallOn(cg, obj, m.Name, args, methodTypeArgs, e.Loc);
 }
 
@@ -670,6 +677,8 @@ Value EmitMemberCall(const ref Compiler cg, Expr e, CallExpr call, MemberExpr m,
 Value EmitMethodCallOn(const ref Compiler cg, Value obj, string name, Arg[] args, int[] methodTypeArgs, SourceLoc loc)
 {
     var types = cg.Types;
+    bool indexerCopy = cg.St[0].IndexerCopy; // set by the caller for this call only
+    cg.St[0].IndexerCopy = false;
     var cands = MethodCandidates(cg, obj.Type, name);
     if (cands.Length == 0)
         Fail(cg, loc, "struct '" + types.Name(obj.Type) + "' has no method '" + name + "'");
@@ -679,6 +688,8 @@ Value EmitMethodCallOn(const ref Compiler cg, Value obj, string name, Arg[] args
         Fail(cg, loc, "'" + name + "' is a static method, call it as '" + types.Name(fi.Owner) + "." + name + "(...)'");
     if (name.Length > 0 && name[0] == '_' && CurrentOwner(cg) != fi.Owner)
         Fail(cg, loc, "method '" + name + "' is private to '" + types.Name(fi.Owner) + "'");
+    if (indexerCopy && !MethodKeepsThis(cg, fi.Entry, fi.Owner))
+        Fail(cg, loc, IndexerCopyError(cg, name, MethodChangeReason(cg, fi.Entry, fi.Owner)));
     return CallMethodOn(cg, obj, instance, name, args, loc);
 }
 

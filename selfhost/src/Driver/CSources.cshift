@@ -98,7 +98,7 @@ Error<List<string>> CompileCSources(BuildOptions o, string ccPath, string target
             Console.WriteErrorLine(command);
         if (Process.Run(command) != 0)
         {
-            File.Delete(obj);
+            DeleteQuietly(obj);
             return error("compiling the C source '" + source + "' failed");
         }
         compiledCount += 1;

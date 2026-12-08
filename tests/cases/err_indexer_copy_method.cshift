@@ -1,0 +1,19 @@
+// A method that changes its struct, called on 'list[i]' (a copy of the element), would lose the change: an error.
+// expect-error: 'Inc' changes the element it is called on (it assigns 'X'), but an indexer ('x[i]' of a List, SlotMap or Dictionary) gives a copy, so the change would be lost
+
+using System;
+
+struct P
+{
+    int X;
+    void Inc() { X += 1; }
+    int Get() { return X; }
+}
+
+int Main()
+{
+    List<P> list = [P { X = 1 }];
+    int x = list[0].Get();   // reading is fine
+    list[0].Inc();
+    return x;
+}

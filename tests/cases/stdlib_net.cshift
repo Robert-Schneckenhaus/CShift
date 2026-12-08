@@ -40,12 +40,12 @@ int Main()
         return 5;
 
     var buffer = new uint8[64];
-    client.WriteText("hello");
+    _ = client.WriteText("hello");
     if (!server.WaitForData(1000))
         return 6;
     int got = server.Read(buffer, 0, buffer.Length) is int n ? n : -1;
     Console.WriteLine("server got: " + Text(buffer, got));
-    server.WriteText(Text(buffer, got).ToUpper());
+    _ = server.WriteText(Text(buffer, got).ToUpper());
     got = client.Read(buffer, 0, buffer.Length) is int m ? m : -1;
     Console.WriteLine("client got: " + Text(buffer, got));
     Console.WriteLine("no data yet: " + client.WaitForData(50).ToString());

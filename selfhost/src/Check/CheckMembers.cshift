@@ -366,6 +366,12 @@ Value CheckMemberCall(const ref Compiler cg, Expr e, CallExpr call, MemberExpr m
                     if (why.Length > 0)
                         CheckError(cg, e.Loc, ReadOnlyError(cg, m.Name, t, why));
                 }
+                else if (IsIndexerCopy(cg, m.Object, obj))
+                {
+                    string why = UnionChangeReason(cg, t, m.Name);
+                    if (why.Length > 0)
+                        CheckError(cg, e.Loc, IndexerCopyError(cg, m.Name, why));
+                }
                 return CheckInterfaceCall(cg, iface, m.Name, args, known, e.Loc, m.NameLoc);
             }
         }
@@ -379,6 +385,7 @@ Value CheckMemberCall(const ref Compiler cg, Expr e, CallExpr call, MemberExpr m
         IndexBuiltinCall(cg, m.NameLoc, types.Name(t), m.Name, args, r, false, before);
         return r;
     }
+    cg.St[0].IndexerCopy = IsIndexerCopy(cg, m.Object, obj);
     return CheckMethodCallOnAt(cg, obj, m.Name, args, known, ResolveTypeArgs(cg, m.TypeArgs), e.Loc, m.NameLoc);
 }
 
@@ -426,6 +433,8 @@ Value CheckMethodCallOn(const ref Compiler cg, Value obj, string name, Arg[] arg
 Value CheckMethodCallOnAt(const ref Compiler cg, Value obj, string name, Arg[] args, bool known, int[] typeArgs, SourceLoc loc, SourceLoc nameLoc)
 {
     var types = cg.Types;
+    bool indexerCopy = cg.St[0].IndexerCopy; // set by the caller for this call only
+    cg.St[0].IndexerCopy = false;
     var cands = MethodCandidates(cg, obj.Type, name);
     if (cands.Length == 0)
     {
@@ -458,6 +467,8 @@ Value CheckMethodCallOnAt(const ref Compiler cg, Value obj, string name, Arg[] a
     }
     if (obj.IsLValue && obj.IsConst && !MethodKeepsThis(cg, fi.Entry, fi.Owner))
         CheckError(cg, loc, ReadOnlyChangeError(cg, name, fi.Entry, fi.Owner));
+    else if (indexerCopy && !MethodKeepsThis(cg, fi.Entry, fi.Owner))
+        CheckError(cg, loc, IndexerCopyError(cg, name, MethodChangeReason(cg, fi.Entry, fi.Owner)));
     return Rvalue(fi.Ret, "", false);
 }
 

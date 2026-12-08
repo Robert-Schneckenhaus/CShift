@@ -253,6 +253,7 @@ struct CgState
     bool InstantiatingMethods;
     int LambdaCount;
     int GuardIs;          // the 'x is not T v' that is the whole condition of the current 'if' (-1: none)
+    bool IndexerCopy;     // the method call being resolved is on a copy from an indexer (IsIndexerCopy)
 }
 
 // ---------------------------------------------------------------------------

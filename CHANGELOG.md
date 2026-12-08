@@ -6,6 +6,16 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Language
+- **An ignored `Error<T>` is a warning** (an error from 0.54 on): `Save();` or `list.ForEach(x => Save(x))` would let a
+  failure go unnoticed. Pass it on with `try`, check it with `is`, or drop it on purpose with the new `_ = Save();`
+  ([error-handling.md](docs/language/error-handling.md)). `Dictionary.Add` returns an error for a duplicate key;
+  `dict[key] = value` sets it either way.
+- **Breaking:** a method that changes the element, called on `list[i]` (a copy from an indexer of a List, SlotMap,
+  Dictionary or your own struct), is an error: the change was lost silently. `ref list[i]` explains the same.
+  Read the element into a variable, change it, and store it back; array elements still change in place
+  ([arrays-strings-collections.md](docs/language/arrays-strings-collections.md)).
+
 ## [0.52] - 2026-12-08
 
 ### Language

@@ -75,7 +75,7 @@ int Publish(BuildOptions o)
     if (built == 0)
         built = WritePublishedPage(title, wasmFile, assets, page, o.Page);
     if (File.Exists(wasmFile))
-        File.Delete(wasmFile);
+        DeleteQuietly(wasmFile);
     return built;
 }
 

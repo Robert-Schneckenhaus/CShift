@@ -56,6 +56,6 @@ int Main()
     }
     if (File.ReadAllText(path) is string text)
         Console.WriteLine("written " + text);
-    File.Delete(path);
+    _ = File.Delete(path);
     return 0;
 }

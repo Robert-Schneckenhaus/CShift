@@ -20,7 +20,7 @@ int Index(Dictionary<string, int> map, string key)
         if (map.Count() == 256)
             return -1;
         index = map.Count() + 1;
-        map.Add(key, index);
+        map[key] = index;
     }
     return index;
 }

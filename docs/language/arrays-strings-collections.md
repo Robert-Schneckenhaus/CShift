@@ -220,6 +220,19 @@ var longNames = names.Where(n => n.Length > 3);
 **Indexers:** `x[k]` calls `x.Get(k)` and `x[k] = v` calls `x.Set(k, v)` (also `x[k] += v`), for `List<T>`,
 `Dictionary<K, V>` and any struct of your own with such methods.
 
+`x[k]` of an indexer is a **copy** of the element: the storage of a list moves when it grows, so no reference into it
+is handed out. Reading is free of surprises (`enemies[i].Hp()`), but a change has to be stored back, and the compiler
+says so instead of losing it: `enemies[i].X = 1`, `enemies[i].Update(dt)` (a method that changes the element) and
+`ref enemies[i]` are errors.
+
+```csharp
+var e = enemies[i];      // read, change, store back
+e.Update(dt);
+enemies[i] = e;
+```
+
+An array element is not a copy: `arr[i].Update(dt)` and `ref arr[i]` work on the element itself.
+
 ## `Dictionary<TKey, TValue>`
 
 A hash table; keys need `IEquatable`/`IHashable` (numbers, `bool`, `char`, enums and `string` already have them —

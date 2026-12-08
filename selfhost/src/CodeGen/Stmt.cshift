@@ -300,9 +300,30 @@ void EmitExprStmt(const ref Compiler cg, Stmt s)
 {
     var n = cg.Tree.GetExprStmt(s);
     Value v = EmitExpr(cg, n.Expr);
+    WarnIgnoredResult(cg, n.Expr, v.Type);
     if (!v.IsLValue && v.Owned)
         HoldTemp(cg, v);
     FlushTemps(cg, 0, true);
+}
+
+// A statement (or the body of a lambda without a result) that drops an Error<T> loses a failure without a trace: the
+// result is passed on ('try'), checked ('is'), or dropped on purpose ('_ = ...'). An assignment keeps it. A warning
+// for now (the checker and code generation both report it; the same text is shown once), an error later.
+void WarnIgnoredResult(const ref Compiler cg, Expr e, int t)
+{
+    var types = cg.Types;
+    if (e.Kind == ExprKind.Assign || !types.IsError(t) || cg.St[0].Muted)
+        return;
+    cg.Diag.WarnAt(cg.Tree.StartOf(e), "the result of type '" + types.Name(t) + "' is ignored, so a failure would go unnoticed: pass it " +
+                          "on with 'try', check it with 'is', or drop it on purpose with '_ = ...' (an error from CShift " +
+                          "0.54 on)", "");
+}
+
+// '_ = value;': the value is computed and dropped on purpose (an Error<T> that must not be ignored silently).
+bool IsDiscard(const ref Compiler cg, AssignExpr a)
+{
+    return !a.HasOp && a.Target.Kind == ExprKind.Name && cg.Tree.GetName(a.Target).Name == "_" &&
+           cg.Tree.GetName(a.Target).TypeArgs.Length == 0;
 }
 
 // Whether 'var x = init;' can make x an alias of init instead of a copy: init is a part of a read-only value (a

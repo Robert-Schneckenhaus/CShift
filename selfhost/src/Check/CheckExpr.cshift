@@ -74,7 +74,7 @@ Value CheckExpr(const ref Compiler cg, Expr e)
             return o;
         if (!o.IsLValue)
         {
-            CheckError(cg, e.Loc, "'ref' can only be applied to a variable, field or element");
+            CheckError(cg, e.Loc, RefArgError(cg, tree.GetRefArg(e).Operand));
             return UnknownValue(cg);
         }
         o.IsRefArg = true;
@@ -536,7 +536,9 @@ Value CheckExprAs(const ref Compiler cg, Expr e, int target)
             CheckLambdaBody(cg, e, new int[0]);
             return UnknownValue(cg);
         }
-        CheckLambdaBody(cg, e, cg.Types.Params(target));
+        int body = CheckLambdaBody(cg, e, cg.Types.Params(target));
+        if (cg.Types.IsVoid(cg.Types.Elem(target)) && !cg.Tree.GetLambda(e).Body.IsNull())
+            WarnIgnoredResult(cg, cg.Tree.GetLambda(e).Body, body);
         return Rvalue(target, "", false);
     }
     int frame = ArithmeticFrame(cg, target);
@@ -722,6 +724,11 @@ Value CheckAssign(const ref Compiler cg, Expr e)
 {
     var types = cg.Types;
     var a = cg.Tree.GetAssign(e);
+    if (IsDiscard(cg, a))
+    {
+        CheckRValue(cg, a.Value);
+        return Rvalue(types.Void, "", false);
+    }
     Value target;
     if (a.Target.Kind == ExprKind.Index)
     {
@@ -987,7 +994,8 @@ Value CheckIs(const ref Compiler cg, Expr e)
 // The body of a lambda, in a scope of its own: its parameters (with the unknown type unless they are written), and the
 // variables of the enclosing function, which a lambda reads. Its 'return' belongs to the lambda, whose result type is
 // not known here, and 'break'/'continue' cannot leave it.
-void CheckLambdaBody(const ref Compiler cg, Expr e, int[] paramTypes)
+// Checks the body of a lambda; the result is the type of an expression body (void for a block).
+int CheckLambdaBody(const ref Compiler cg, Expr e, int[] paramTypes)
 {
     var l = cg.Tree.GetLambda(e);
     int savedRet = cg.Fn[0].RetType;
@@ -1010,16 +1018,18 @@ void CheckLambdaBody(const ref Compiler cg, Expr e, int[] paramTypes)
         NoteDeclared(cg, p.NameLoc, p.Loc, true, p.Type, p.Ref);
         NoteTypeParamVar(cg, p.Name, p.Type);
     }
+    int body = cg.Types.Void;
     if (!l.Block.IsNull())
         CheckBlock(cg, l.Block, true);
     else
-        CheckExpr(cg, l.Body);
+        body = CheckExpr(cg, l.Body).Type;
     PopScope(cg, false);
     cg.Fn[0].RetType = savedRet;
     cg.Fn[0].Loops = savedLoops;
     cg.Fn[0].Live = savedLive;
     cg.Fn[0].CollectReturns = savedCollect;
     cg.Fn[0].LambdaVars = savedLambdaVars;
+    return body;
 }
 
 // True if the local variable 'name' belongs to a function or lambda around the lambda whose body is checked.

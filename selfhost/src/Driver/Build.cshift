@@ -577,7 +577,7 @@ string BundledClang(bool windows)
     if (Host.CopyFilePart(self, offset, size, archive) == 0)
         return "";
     Process.Run(TarCommand(windows) + " xzf \"" + NativePath(archive, windows) + "\" -C \"" + NativePath(cacheDir, windows) + "\"");
-    File.Delete(archive);
+    DeleteQuietly(archive);
     return File.Exists(cached) ? cached : "";
 }
 
@@ -666,6 +666,13 @@ void EnsureParentDirectory(string file)
     string dir = Path.GetDirectory(file);
     if (dir.Length > 0 && !Directory.Exists(dir))
         Directory.Create(dir);
+}
+
+// Removes a file the build no longer needs; one that is already gone (or cannot be removed) does not matter.
+void DeleteQuietly(string path)
+{
+    if (File.Delete(path) is error)
+        return;
 }
 
 string NativePath(string path, bool windows)
@@ -1032,11 +1039,11 @@ int Build(BuildOptions o)
         Console.WriteErrorLine(command.ToString());
     int code = Process.Run(command.ToString());
     if (!o.Verbose)
-        File.Delete(llFile);
+        DeleteQuietly(llFile);
     if (!o.ObjectOnly)
     {
         foreach (var shimObject in shimObjects)
-            File.Delete(shimObject);
+            DeleteQuietly(shimObject);
     }
     else
     {
@@ -1353,7 +1360,7 @@ int LinkM68kLinux(BuildOptions o, uint8[] elf, string exePath)
     if (o.Verbose)
         Console.WriteErrorLine(command.ToString());
     int code = Process.Run(command.ToString());
-    File.Delete(objPath);
+    DeleteQuietly(objPath);
     if (code != 0)
     {
         Console.WriteErrorLine("error: linking with '" + cc + "' failed (exit code " + code.ToString() + ")");

@@ -27,13 +27,13 @@ thread string WaitForFlag(string flag)
 int Main()
 {
     string flag = Path.Combine(Directory.GetCurrentDirectory(), "capture-thread.flag");
-    File.Delete(flag);
+    _ = File.Delete(flag);
     var t = start WaitForFlag(flag);
     Thread.Sleep(300);                   // the thread waits in its read now
     var line = Console.ReadLine() ?? "";
-    File.WriteAllText(flag, "x");
+    _ = File.WriteAllText(flag, "x");
     Console.WriteLine("read: " + line);
     Console.WriteLine("captured: " + t.Join());
-    File.Delete(flag);
+    _ = File.Delete(flag);
     return 0;
 }

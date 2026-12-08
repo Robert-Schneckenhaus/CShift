@@ -1,0 +1,13 @@
+// 'ref list[i]' cannot pass a List element: it is a copy (the list's storage can move).
+// expect-error: 'ref' needs a variable, field or array element; 'x[i]' of a List, SlotMap or Dictionary gives a copy
+
+using System;
+
+void Inc(ref int x) { x += 1; }
+
+int Main()
+{
+    List<int> list = [1];
+    Inc(ref list[0]);
+    return 0;
+}

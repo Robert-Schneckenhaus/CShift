@@ -15,10 +15,13 @@ void CheckStmt(const ref Compiler cg, Stmt s)
     case StmtKind.Block: CheckBlock(cg, s, true); break;
     case StmtKind.VarDecl: CheckVarDecl(cg, s); break;
     case StmtKind.Expr:
-        CheckExpr(cg, cg.Tree.GetExprStmt(s).Expr);
+    {
+        Value v = CheckExpr(cg, cg.Tree.GetExprStmt(s).Expr);
+        WarnIgnoredResult(cg, cg.Tree.GetExprStmt(s).Expr, v.Type);
         if (EndsProgram(cg, cg.Tree.GetExprStmt(s).Expr))
             cg.Fn[0].Live = false;
         break;
+    }
     case StmtKind.If: CheckIf(cg, s); break;
     case StmtKind.While:
     {

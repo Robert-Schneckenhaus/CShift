@@ -129,6 +129,20 @@ just checks whether it succeeded.
 In `int Main()`, an unhandled `try` failure prints `error: <message>` to stderr and exits with code 1 — which is why
 short command-line programs can often write their whole body as a chain of `try` calls.
 
+### An error is not ignored silently
+
+A call whose `Error<T>` result is simply dropped (`Save();`) would let a failure go unnoticed. The compiler warns about
+it (from 0.54 on it is an error), also for the body of a lambda without a result (`list.ForEach(x => Save(x))`).
+Pass the error on with `try`, check it with `is`, keep the result in a variable, or drop it on purpose with `_ =`:
+
+```csharp
+try Save();                  // pass it on
+if (Save() is error e) ...   // check it
+_ = File.Delete(tempFile);   // dropped on purpose: a file that is already gone does not matter
+```
+
+`Dictionary.Add` returns an error for a key that is already there; `dict[key] = value` sets it either way.
+
 ### Where an error comes from
 
 Exceptions carry a stack trace; errors as values would lose where they started. So every error remembers it:

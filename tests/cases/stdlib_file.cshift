@@ -30,7 +30,7 @@ int Main()
     int f = 0;
     string path = "cshift_stdlib_test.tmp";
 
-    File.Delete(path); // result ignored: the file usually does not exist
+    _ = File.Delete(path); // the file usually does not exist
     f += Check("Exists (missing)", !File.Exists(path));
 
     // ---- text ----

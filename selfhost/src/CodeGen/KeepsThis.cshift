@@ -68,6 +68,30 @@ string ReadOnlyChangeError(const ref Compiler cg, string name, int entry, int ow
     return ReadOnlyError(cg, name, owner, MethodChangeReason(cg, entry, owner));
 }
 
+// 'list[i].M()' where an indexer of a struct (List, SlotMap, Dictionary, ...) gives a copy of the element and M changes
+// it: the change would be lost without a trace ('list[i].X = 1' is an error for the same reason). Arrays and slices
+// give the element itself.
+bool IsIndexerCopy(const ref Compiler cg, Expr receiver, Value obj)
+{
+    return receiver.Kind == ExprKind.Index && !obj.IsLValue;
+}
+
+string IndexerCopyError(const ref Compiler cg, string name, string why)
+{
+    return "'" + name + "' changes the element it is called on (it " + why + "), but an indexer ('x[i]' of a List, " +
+           "SlotMap or Dictionary) gives a copy, so the change would be lost: read the element into a variable, call '" +
+           name + "' on it, and store it back ('var e = x[i]; e." + name + "(...); x[i] = e;')";
+}
+
+// 'ref x' needs a place: a List element is a copy (its storage moves when the list grows), an array element works.
+string RefArgError(const ref Compiler cg, Expr operand)
+{
+    if (operand.Kind == ExprKind.Index)
+        return "'ref' needs a variable, field or array element; 'x[i]' of a List, SlotMap or Dictionary gives a copy (the " +
+               "storage can move): read it into a variable, pass that with 'ref', and store it back";
+    return "'ref' can only be applied to a variable, field or element";
+}
+
 string ReadOnlyError(const ref Compiler cg, string name, int type, string why)
 {
     return "'" + name + "' changes the read-only '" + cg.Types.Name(type) + "' it is called on (a 'const ref' parameter or " +
