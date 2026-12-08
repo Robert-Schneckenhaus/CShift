@@ -6,6 +6,7 @@ collection_results.cshift
 console_stderr.cshift
 const_default.cshift
 const_eval.cshift
+const_slice_nested.cshift
 const_slices.cshift
 consts.cshift
 embed_file.cshift
@@ -50,6 +51,7 @@ err_constructor.cshift
 err_deref_safe.cshift
 err_dictionary_key.cshift
 err_duplicate_function.cshift
+err_embed_bytes_one_file.cshift
 err_embed_expression.cshift
 err_embed_filenames_missing.cshift
 err_embed_filenames_type.cshift

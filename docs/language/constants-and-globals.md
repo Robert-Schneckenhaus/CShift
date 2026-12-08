@@ -49,6 +49,18 @@ const int Count = Primes[1..].Length;          // 3
 const int Letters = "hello".Length;            // (also for constant strings)
 ```
 
+A constant slice can also hold other constant slices, as a `ReadOnlySlice<ReadOnlySlice<T>>` (or deeper). Each inner
+slice is a block of its own; the outer one holds views of them, so the inner slices may differ in length:
+
+```csharp
+const ReadOnlySlice<uint32> Dusk = [0xff1b1f45, 0xff2e2756, 0xff4a2f63];
+const ReadOnlySlice<uint32> Night = [0xff03040b, 0xff050814];
+const ReadOnlySlice<ReadOnlySlice<uint32>> Daytime = [Dusk, Night, [0xff2a5d9e]];
+
+uint32 color = Daytime[time][i];               // a view, no copy
+const int NightCount = Daytime[1].Length;      // 2
+```
+
 * **Arrays and `Slice<T>` cannot be constants**, because their elements can be changed; the error suggests
   `ReadOnlySlice<T>`. A constant slice cannot be changed at all (it is [read-only](arrays-strings-collections.md#slices)),
   `ToArray()` gives a normal copy.
@@ -124,8 +136,10 @@ var logo = try Image.Decode(Logo);      // decoded at run time, from the program
 ```
 
 The bytes are written into the program as one block (no copy, no allocation at run time), like a string literal. The
-constant is an ordinary constant slice: `Logo.Length`, `Logo[0]` and `Logo[..8]` are constants too. It reads one file:
-a wildcard is an error, since a constant slice cannot contain slices.
+constant is an ordinary constant slice: `Logo.Length`, `Logo[0]` and `Logo[..8]` are constants too. It reads one file.
+The bytes of several files, sorted by file name like `embed("dir/*.txt")`, are a
+`const ReadOnlySlice<ReadOnlySlice<uint8>>`: `const ReadOnlySlice<ReadOnlySlice<uint8>> Tiles = embed("tiles/*.bin");`
+(`embed_filenames` with the same pattern gives their names).
 
 `embed_lines` reads one file and gives its lines as a constant `ReadOnlySlice<string>` - word lists, maps of a level,
 the rows of a sprite:

@@ -1,5 +1,5 @@
-// The bytes of files come one file per constant: a constant slice cannot contain slices.
-// expect-error: embed("embed/*.txt") as 'ReadOnlySlice<uint8>' reads one file, without '*' or '?' (a constant slice cannot contain slices)
+// The bytes of several files are a slice of byte slices, not one ReadOnlySlice<uint8>.
+// expect-error: embed("embed/*.txt") as 'ReadOnlySlice<uint8>' reads one file, without '*' or '?' (for several: 'ReadOnlySlice<ReadOnlySlice<uint8>>')
 
 const ReadOnlySlice<uint8> Files = embed("embed/*.txt");
 

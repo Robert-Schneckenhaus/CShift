@@ -1,0 +1,67 @@
+// A constant slice can hold other constant slices (ReadOnlySlice<ReadOnlySlice<T>>, also deeper): each inner slice is
+// a static block of its own, the outer one holds views of them. Indexing, Length and '..' work in constants too.
+// expect-exit: 0
+// expect-stdout: 4 3 ff4273b2 2
+// expect-stdout: dusk 2 day 3 none 0 night 1
+// expect-stdout: const 3 ff2e2756 5
+// expect-stdout: words b-x 2 0
+// expect-stdout: deep 2 4 6
+// expect-stdout: files 3 a 9 7
+
+using System;
+
+const ReadOnlySlice<uint32> Dusk = [ 0xff1b1f45, 0xff2e2756 ];
+const ReadOnlySlice<uint32> Day = [ 0xff2a5d9e, 0xff3567a8, 0xff4273b2 ];
+const ReadOnlySlice<uint32> Night = [ 0xff03040b ];
+const ReadOnlySlice<ReadOnlySlice<uint32>> Daytime = [Dusk, Day, [], Night];
+const ReadOnlySlice<string> TimeNames = ["dusk", "day", "none", "night"];
+
+// computed from other constants
+const int DayCount = Daytime[1].Length;
+const uint32 SecondDusk = Daytime[0][^1];
+const ReadOnlySlice<ReadOnlySlice<uint32>> More = [..Daytime, [1, 2], Daytime[1][..1]];
+
+const ReadOnlySlice<ReadOnlySlice<string>> Words = [["a"], ["b", "x"], []];
+const ReadOnlySlice<ReadOnlySlice<ReadOnlySlice<int>>> Deep = [[[1, 2], [3]], [[4, 5, 6]]];
+
+// the bytes of several files, sorted by name
+const ReadOnlySlice<ReadOnlySlice<uint8>> Files = embed("embed/texts/*.txt");
+
+struct Palette
+{
+    const ReadOnlySlice<ReadOnlySlice<int>> Rows = [[7, 8], [9]];
+}
+
+int Sum(ReadOnlySlice<ReadOnlySlice<uint32>> table)
+{
+    int n = 0;
+    foreach (var row in table)
+        n += row.Length;
+    return n;
+}
+
+int Main()
+{
+    int t = 1;
+    Console.WriteLine($"{Daytime.Length} {Daytime[t].Length} {Daytime[t][2]:x} {Daytime[t - 1].Length}");
+
+    var sb = StringBuilder.Create();
+    for (var i = 0; i < Daytime.Length; i += 1)
+    {
+        ReadOnlySlice<uint32> colors = Daytime[i];
+        sb.Append($"{TimeNames[i]} {colors.Length} ");
+    }
+    Console.WriteLine(sb.ToString().TrimEnd());
+
+    Console.WriteLine($"const {DayCount} {SecondDusk:x} {More.Length - Daytime.Length + More[5].Length + More[4][1]}");
+
+    string w = Words[t][0] + "-" + Words[t][1];
+    Console.WriteLine($"words {w} {Words[1].Length} {Words[2].Length}");
+
+    var inner = Deep[1][0];
+    Console.WriteLine($"deep {Deep.Length} {Deep[0][0][1] + Deep[0][1][0] - 3 + Deep[0].Length} {inner[2]}");
+
+    Console.WriteLine($"files {Files.Length} {(char)Files[0][0]} {Files[1].Length} {Sum(Daytime) + Sum(More[4..5]) - 2 + Palette.Rows[1].Length}");
+
+    return 0;
+}

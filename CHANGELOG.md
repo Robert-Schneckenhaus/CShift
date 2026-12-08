@@ -7,6 +7,13 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 ## [Unreleased]
 
 ### Language
+- Constant slices can hold constant slices: `const ReadOnlySlice<ReadOnlySlice<uint32>> Palettes = [Dusk, Day, [0xff03040b]];`
+  (also deeper). Indexing and `Length` work in constants as well. A slice used as an element of a slice of numbers
+  says to spread it with `..` ([constants-and-globals.md](docs/language/constants-and-globals.md)).
+- `embed("dir/*.bin")` as `const ReadOnlySlice<ReadOnlySlice<uint8>>` gives the bytes of every matching file, sorted by
+  name.
+
+### Language
 - An `Optional<T>` compares with a value of `T` and with another `Optional<T>` (`==`, `!=`): `color == Color.Red` is
   `true` when `color` has that value ([error-handling.md](docs/language/error-handling.md)).
 

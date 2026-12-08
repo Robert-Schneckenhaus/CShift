@@ -1,5 +1,5 @@
-// A constant slice holds plain constants, not other slices.
-// expect-error: a constant slice cannot contain slices
+// A constant slice of numbers cannot hold a slice as an element: the slice's elements are spread with '..'.
+// expect-error: cannot implicitly convert 'ReadOnlySlice<int32>' to 'int32' (spread its elements with '..')
 
 const ReadOnlySlice<int> A = [1];
 const ReadOnlySlice<int> B = [A, 2];

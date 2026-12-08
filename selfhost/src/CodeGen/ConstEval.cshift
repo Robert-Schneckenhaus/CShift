@@ -428,25 +428,43 @@ Value ConstSliceValue(const ref Compiler cg, ConstVal v)
     var ir = cg.Ir;
     if (!types.IsReadOnlySlice(v.Type))
         Fail(cg, SourceLoc { }, "internal error: a constant slice without a type");
-    int elem = types.Elem(v.Type);
-    string elemIr = LlvmType(cg, elem);
-    string block = "";
-    int length = v.Bytes.Length;
-    if (length > 0)
-        block = ir.ConstByteBlock(v.Bytes);
-    else
-    {
-        var items = new string[v.Items.Length];
-        for (var i = 0; i < items.Length; i += 1)
-            items[i] = elemIr + " " + ConstToValue(cg, v.Items[i]).V;
-        block = ir.ConstArrayBlock(elemIr, items);
-        length = items.Length;
-    }
+    int length = 0;
+    string block = ConstSliceBlock(cg, v, ref length);
     string ty = LlvmType(cg, v.Type);
     string agg = ir.InsertValue(ty, "zeroinitializer", "ptr", block, "0");
     agg = ir.InsertValue(ty, agg, "ptr", DataPtr(cg, block), "1");
     agg = ir.InsertValue(ty, agg, SizeIr(cg), length.ToString(), "2");
     return Rvalue(v.Type, agg, false);
+}
+
+// The static block of a constant slice, with its number of elements. The elements are IR constants: a slice of slices
+// holds { block, data, length } of each inner slice (ConstSliceConstant), whose blocks are written first.
+string ConstSliceBlock(const ref Compiler cg, ConstVal v, ref int length)
+{
+    var ir = cg.Ir;
+    length = v.Bytes.Length;
+    if (length > 0)
+        return ir.ConstByteBlock(v.Bytes);
+    int elem = cg.Types.Elem(v.Type);
+    string elemIr = LlvmType(cg, elem);
+    var items = new string[v.Items.Length];
+    for (var i = 0; i < items.Length; i += 1)
+    {
+        var item = v.Items[i];
+        items[i] = elemIr + " " + (item.Kind == ConstKind.Slice ? ConstSliceConstant(cg, item) : ConstToValue(cg, item).V);
+    }
+    length = items.Length;
+    return ir.ConstArrayBlock(elemIr, items);
+}
+
+// A constant slice as an IR constant (an element of a slice of slices), laid out like ConstSliceValue's.
+string ConstSliceConstant(const ref Compiler cg, ConstVal v)
+{
+    int length = 0;
+    string block = ConstSliceBlock(cg, v, ref length);
+    string size = SizeIr(cg);
+    return "{ ptr " + block + ", ptr getelementptr (i8, ptr " + block + ", " + size + " " + HeaderSize(cg) + "), " + size + " " +
+           length.ToString() + " }";
 }
 
 // ---------------------------------------------------------------------------
@@ -687,7 +705,7 @@ bool IsConstantType(const ref Compiler cg, int t)
     if (types.IsUnknown(t))
         return true; // reported where the type is written
     if (types.IsReadOnlySlice(t))
-        return IsConstantElementType(cg, types.Elem(t));
+        return IsConstantType(cg, types.Elem(t)); // also a slice of constant slices
     return IsConstantElementType(cg, t);
 }
 
@@ -704,7 +722,7 @@ int RecoverConstantType(const ref Compiler cg, SourceLoc loc, int t)
     if ((types.IsArray(t) || types.Kind(t) == TypeKind.Slice) && IsConstantElementType(cg, types.Elem(t)))
         return RecoverType(cg, loc, "a constant cannot be '" + types.Name(t) + "' (its elements could be changed); use 'const ReadOnlySlice<" +
                       types.Name(types.Elem(t)) + ">'");
-    return RecoverType(cg, loc, "constants can only be numbers, bool, char, string, enum values or a ReadOnlySlice<T> of them");
+    return RecoverType(cg, loc, "constants can only be numbers, bool, char, string, enum values or a ReadOnlySlice<T> of them (or of such slices)");
 }
 
 ConstVal ConstNotConstant(const ref Compiler cg, ConstScope sc)
@@ -841,9 +859,7 @@ ConstVal ConstEval(const ref Compiler cg, Expr e, ConstScope sc)
                 return item;
             if (!n.Spread[i])
             {
-                if (item.Kind == ConstKind.Slice)
-                    return ConstError(cg, n.Items[i].Loc, "a constant slice cannot contain slices");
-                items.Add(item);
+                items.Add(item); // a slice too: an element of a slice of slices (ConstConvertSlice)
                 continue;
             }
             if (item.Kind != ConstKind.Slice)
@@ -1104,6 +1120,8 @@ ConstVal ConstConvertSlice(const ref Compiler cg, ConstVal v, int to, SourceLoc 
     if (!types.IsReadOnlySlice(to) || (v.Type != types.Collection && types.Elem(v.Type) != types.Elem(to)))
     {
         string hint = types.IsArray(to) || types.Kind(to) == TypeKind.Slice ? " (a constant slice is read-only; copy it with .ToArray())" : "";
+        if (hint.Length == 0 && v.Type != types.Collection && types.Elem(v.Type) == to)
+            hint = " (spread its elements with '..')";
         return ConstError(cg, loc, "cannot implicitly convert '" + types.Name(v.Type) + "' to '" + types.Name(to) + "'" + hint);
     }
     int elem = types.Elem(to);
@@ -1349,10 +1367,23 @@ ConstVal ConstEmbed(const ref Compiler cg, Expr init, int t)
     if (init.Kind == ExprKind.EmbedLines)
         return ConstEmbedLines(cg, init, t, pattern);
     int byteSlice = types.ReadOnlySliceOf(types.U8);
+    int bytesSlices = types.ReadOnlySliceOf(byteSlice);
+    if (!wantNames && t == bytesSlices)
+    {
+        // the bytes of each matching file, sorted by name
+        if (!HasWildcard(pattern))
+            return ConstError(cg, init.Loc, "embed(\"" + pattern + "\") as 'ReadOnlySlice<ReadOnlySlice<uint8>>' reads the files that match a pattern with '*' or '?' (one file: 'ReadOnlySlice<uint8>')");
+        string dir = "";
+        var files = EmbedMatches(cg, word, pattern, init.Loc, ref dir);
+        var blobs = new ConstVal[files.Count()];
+        for (var i = 0; i < blobs.Length; i += 1)
+            blobs[i] = ConstVal { Kind = ConstKind.Slice, Type = byteSlice, Bytes = EmbedReadBytes(cg, Path.Combine(dir, files.Get(i)), init.Loc) };
+        return ConstVal { Kind = ConstKind.Slice, Type = bytesSlices, Items = blobs };
+    }
     if (!wantNames && t == byteSlice)
     {
         if (HasWildcard(pattern))
-            return ConstError(cg, init.Loc, "embed(\"" + pattern + "\") as 'ReadOnlySlice<uint8>' reads one file, without '*' or '?' (a constant slice cannot contain slices)");
+            return ConstError(cg, init.Loc, "embed(\"" + pattern + "\") as 'ReadOnlySlice<uint8>' reads one file, without '*' or '?' (for several: 'ReadOnlySlice<ReadOnlySlice<uint8>>')");
         return ConstVal { Kind = ConstKind.Slice, Type = byteSlice, Bytes = EmbedReadBytes(cg, EmbedPath(cg, word, pattern, init.Loc), init.Loc) };
     }
     if (!HasWildcard(pattern))

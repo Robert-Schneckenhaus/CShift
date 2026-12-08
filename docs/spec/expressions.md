@@ -302,7 +302,9 @@ without format and alignment is a constant expression if its holes are.
 `embed("file")` is the content of a file as a `string` constant, read when the program is compiled;
 `embed("*.txt")` (with `*` or `?` in the file name) the contents of the matching files as a `ReadOnlySlice<string>`,
 sorted by name, and `embed_filenames(...)` their names; `embed_lines("file")` the lines of one file as a
-`ReadOnlySlice<string>`, without their line ends. It is only allowed as the whole initializer of a constant, with
+`ReadOnlySlice<string>`, without their line ends. For a constant of type `ReadOnlySlice<uint8>`, `embed("file")` is
+the bytes of the file; for `ReadOnlySlice<ReadOnlySlice<uint8>>`, `embed("*.bin")` the bytes of each matching file,
+sorted by name. It is only allowed as the whole initializer of a constant, with
 a string literal; the rules for finding the file are in [constants](../language/constants-and-globals.md#embedded-files-embed-embed_filenames-and-embed_lines).
 
 ## Constant expressions
