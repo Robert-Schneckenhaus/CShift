@@ -18,13 +18,14 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 directives() { sed -n "s|^// $2:[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*\$|\1|p" "$1" | tr -d '\r'; }
+directive() { directives "$1" "$2" | sed -n 1p; }   # the first value; 'head -n 1' would break the pipe of tr
 
 pass=(); unsupported=(); fail=()
 for file in "$ROOT"/tests/cases/*.cshift; do
     name="$(basename "$file")"
-    want_error="$(directives "$file" expect-error | head -n 1)"
+    want_error="$(directive "$file" expect-error)"
     # the case's own compiler options (// options: --unchecked), like tests/run_tests.sh
-    read -r -a opts <<< "$(directives "$file" options | head -n 1)"
+    read -r -a opts <<< "$(directive "$file" options)"
     exe="$TMP/case.exe"
     rm -f "$exe"
     if "$CSHC" -O0 --arc-stats "${CC_ARGS[@]}" ${opts[@]+"${opts[@]}"} "$file" -o "$exe" > "$TMP/c.out" 2> "$TMP/c.err"; then compiled=1; else compiled=0; fi
@@ -43,7 +44,7 @@ for file in "$ROOT"/tests/cases/*.cshift; do
     fi
     directives "$file" stdin > "$TMP/r.in"
     ( cd "$TMP" && "$exe" < "$TMP/r.in" > "$TMP/r.out" 2> "$TMP/r.err" ); code=$?
-    want_exit="$(directives "$file" expect-exit | head -n 1)"; want_exit="${want_exit:-0}"
+    want_exit="$(directive "$file" expect-exit)"; want_exit="${want_exit:-0}"
     ok=1
     [ "$code" -ne "$want_exit" ] && ok=0
     # cshc builds for the host (64-bit pointers)

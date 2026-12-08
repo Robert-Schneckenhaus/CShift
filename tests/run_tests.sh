@@ -94,6 +94,12 @@ directives() {
     sed -n "s|^// $2:[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*\$|\1|p" "$1" | tr -d '\r'
 }
 
+# The first value of a directive. 'sed -n 1p' reads everything: 'head -n 1' would quit early, and with a lot of values
+# tr would write into the closed pipe ("tr: write error: Broken pipe" where SIGPIPE is ignored, as on CI).
+directive() {
+    directives "$1" "$2" | sed -n 1p
+}
+
 # --- 1. main test program ----------------------------------------------------
 echo "== test.cshift ($OPT)"
 if ! "$COMPILER" $OPT "${CC_ARGS[@]}" --arc-stats "$DIR/test.cshift" "$DIR/mathlib.cshift" -o "$TMP/test.exe" 2> "$TMP/compile.err"; then
@@ -126,8 +132,8 @@ fi
 echo "== cases/"
 for file in "$DIR"/cases/*.cshift; do
     name="$(basename "$file")"
-    expected_error="$(directives "$file" expect-error | head -n 1)"
-    options="$(directives "$file" options | head -n 1)"
+    expected_error="$(directive "$file" expect-error)"
+    options="$(directive "$file" options)"
     skip=""
     while IFS= read -r prefix; do
         prefix="${prefix%% *}" # the target prefix, then the reason
@@ -161,7 +167,7 @@ for file in "$DIR"/cases/*.cshift; do
     directives "$file" stdin > "$TMP/case.in"
     ( cd "$TMP" && "${RUNNER[@]}" "$TMP/case.exe" < "$TMP/case.in" > "$TMP/case.out" 2> "$TMP/case.run.err" )
     code=$?
-    want_exit="$(directives "$file" expect-exit | head -n 1)"
+    want_exit="$(directive "$file" expect-exit)"
     want_exit="${want_exit:-0}"
     problem=""
     [ "$code" -ne "$want_exit" ] && problem="exit code $code, expected $want_exit"
