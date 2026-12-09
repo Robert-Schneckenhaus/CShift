@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.57] - 2026-12-09
+
 ### Language
 - `is ref` and `is const ref` also work on an `Optional<T>`: `if (Anim is ref TileAnimation a) a.Update(seconds);`
   changes the value inside the field instead of a copy (on an `Optional` of a union, `is ref M m` binds the member)
