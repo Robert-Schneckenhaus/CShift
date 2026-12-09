@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.58] - 2026-12-09
+
 ### Compiler
 - A warning for `is ref` on a local variable that is a copy of an array element, a field or another variable
   (`var tile = _tiles[i]; if (tile is ref TileAnimation a) ...`): the change would go to the copy. It names the place
