@@ -60,7 +60,7 @@ ExpressionStatement = Expression ';' ;
 
 Any expression can be a statement; its value is discarded. Typically it is a call or an
 [assignment](expressions.md#assignment). A statement that discards an `Error<T>` result is a warning (an error from
-0.54 on), and so is the expression body of a lambda without a result that gives one: use `try`, check it, or discard it
+0.60 on), and so is the expression body of a lambda without a result that gives one: use `try`, check it, or discard it
 explicitly with `_ = expression;`, which computes the expression and drops its value.
 
 ## `if`

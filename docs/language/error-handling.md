@@ -144,7 +144,7 @@ short command-line programs can often write their whole body as a chain of `try`
 ### An error is not ignored silently
 
 A call whose `Error<T>` result is simply dropped (`Save();`) would let a failure go unnoticed. The compiler warns about
-it (from 0.54 on it is an error), also for the body of a lambda without a result (`list.ForEach(x => Save(x))`).
+it (from 0.60 on it is an error), also for the body of a lambda without a result (`list.ForEach(x => Save(x))`).
 Pass the error on with `try`, check it with `is`, keep the result in a variable, or drop it on purpose with `_ =`:
 
 ```csharp
