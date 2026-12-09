@@ -355,8 +355,9 @@ function writeReference(api) {
         if (!groups.has(key)) groups.set(key, { title, ns, items: [], order });
         return groups.get(key);
     };
+    // the order in the sidebar and on the overview: the built-in types, the global namespace, then the namespaces by name
     group("builtin", "Built-in types", { name: "", doc: null }, 1);
-    api.namespaces.forEach((n, i) => group(nsSlug(n.name), n.name === "" ? "Global namespace" : n.name, n, n.name === "System" ? 2 : 10 + i));
+    api.namespaces.forEach((n) => group(nsSlug(n.name), n.name === "" ? "Global namespace" : n.name, n, n.name === "" ? 2 : 10));
     for (const item of api.items) groups.get(itemGroup(item))?.items.push(item);
     // the built-in types: the //! comment of the builtin files is the second paragraph of the global namespace's
     const builtins = groups.get("builtin");
@@ -376,8 +377,9 @@ function writeReference(api) {
         // the order of the groups in the sidebar: a directory's label and order come from its index page
         groups.get(key).written = true;
     }
-    const list = [...groups.entries()].filter(([, g]) => g.written).sort((a, b) => a[1].order - b[1].order || a[1].title.localeCompare(b[1].title));
-    const index = [frontMatter("Reference", "The standard library and the built-in types of CShift", ["sidebar:", "  label: Overview", "  order: 0"]),
+    const list = [...groups.entries()].filter(([, g]) => g.written)
+        .sort((a, b) => a[1].order - b[1].order || a[1].title.localeCompare(b[1].title, "en", { sensitivity: "base" }));
+    const index = [frontMatter("Stdlib reference", "The standard library and the built-in types of CShift", ["sidebar:", "  label: Overview", "  order: 0"]),
         `The reference of CShift ${api.version}: the built-in types and every public declaration of the standard library, made from their doc comments by \`cshiftc doc\`.`,
         "| Namespace | Description |\n|---|---|\n" + list.map(([key, g]) => `| [${g.title}](${base}/reference/${key}/) | ${summary(g.ns.doc, targets)} |`).join("\n")];
     fs.writeFileSync(path.join(dir, "index.md"), index.join("\n\n") + "\n");

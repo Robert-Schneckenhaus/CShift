@@ -39,7 +39,7 @@ export default defineConfig({
                 { label: "Language reference", items: [{ autogenerate: { directory: "spec" } }] },
                 { label: "Topics", items: [{ autogenerate: { directory: "docs" } }] },
                 {
-                    label: "Reference",
+                    label: "Stdlib reference",
                     items: [
                         { label: "Overview", link: "/reference/" },
                         ...groups.map((g) => ({ label: g.label, collapsed: true, items: [{ autogenerate: { directory: "reference/" + g.key } }] })),
