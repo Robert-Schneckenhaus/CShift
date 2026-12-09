@@ -98,8 +98,43 @@ Action bump = () => { count = count + 1; };   // error: a lambda gets a read-onl
 ```
 
 In a method, a lambda can use the fields and methods of the struct; it works on a copy of the struct taken when the
-lambda is created. Captured values are released with the last copy of the function value (closures are reference
-counted like strings).
+lambda is created, and that copy is read-only like the captured variables: assigning a field or calling a method that
+changes the struct is an error, because the change would be lost. Captured values are released with the last copy of
+the function value (closures are reference counted like strings).
+
+### Parameters by reference
+
+To change a struct later, for example in a timed action, give the function type a `ref` parameter. The lambda gets
+the real struct each time it is called, and only while the call runs:
+
+```csharp
+struct Player
+{
+    bool _visible;
+    Optional<Action<ref Player>> _later;
+
+    void Hide()
+    {
+        Action<ref Player> hide = p => p._visible = false;   // 'p' is the caller's Player
+        _later = hide;
+    }
+
+    void Update()
+    {
+        if (_later is Action<ref Player> action)
+        {
+            _later = null;
+            action(ref this);
+        }
+    }
+}
+```
+
+A parameter is `ref T` (changeable, passed with `ref x`) or `const ref T` (read-only, no copy). A lambda can leave the
+`ref` out (`p => ...`) or write it with the type (`(ref Player p) => ...`); a function or `static` method with the same
+`ref` parameters converts too (`Action<ref int> add = AddTen;`). As with the parameters of a function, a function value
+cannot keep the reference after the call: a reference to a struct is only safe while the call runs, because the struct
+can be copied, moved or freed afterwards. That is also why a lambda does not capture `this` itself.
 
 * `var f = x => x + 1;` is an error — a lambda needs its `Action`/`Func` type.
 * A lambda that captures nothing is a plain function and can be passed to C; passing one that captures variables

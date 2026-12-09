@@ -64,7 +64,7 @@ Value CheckExpr(const ref Compiler cg, Expr e)
             CheckError(cg, e.Loc, "'this' is not available in a static context");
             return UnknownValue(cg);
         }
-        return Lvalue(CurrentOwner(cg), "%this", false);
+        return Lvalue(CurrentOwner(cg), "%this", ThisIsLambdaCopy(cg));
     case ExprKind.Unchecked:
         return CheckExpr(cg, tree.GetUnchecked(e).Operand);
     case ExprKind.RefArg:
@@ -84,7 +84,7 @@ Value CheckExpr(const ref Compiler cg, Expr e)
     case ExprKind.Is: return CheckIs(cg, e);
     case ExprKind.Collection: return CheckCollectionExpr(cg, e);
     case ExprKind.Lambda:
-        CheckLambdaBody(cg, e, new int[0]);
+        CheckLambdaBody(cg, e, new int[0], new int[0]);
         return UnknownValue(cg); // its type comes from the Action/Func it is converted to (code generation for now)
     case ExprKind.Embed:
     case ExprKind.EmbedFilenames:
@@ -133,7 +133,7 @@ Value CheckName(const ref Compiler cg, Expr e)
             CheckError(cg, e.Loc, "'this' is not available in a static context");
             return UnknownValue(cg);
         }
-        return CheckField(cg, Lvalue(owner, "%this", false), n.Name, e.Loc);
+        return CheckField(cg, Lvalue(owner, "%this", ThisIsLambdaCopy(cg)), n.Name, e.Loc);
     }
     // a constant of the struct (in its methods)
     int own = StructConst(cg, CurrentOwnerStruct(cg), n.Name);
@@ -274,12 +274,16 @@ Value CheckIndirectCall(const ref Compiler cg, int ft, Expr[] args, SourceLoc lo
             CheckExpr(cg, a);
         return UnknownValue(cg);
     }
+    var prefs = types.ParamRefs(ft);
     for (var i = 0; i < args.Length; i += 1)
     {
         Value v = CheckExprAs(cg, args[i], ptypes[i]);
-        if (v.IsRefArg)
-            CheckError(cg, args[i].Loc, "function values (Action/Func) have no 'ref' parameters");
-        else
+        if (IsUnknown(cg, v))
+            continue;
+        string why = FunctionValueArgError(cg, ft, i, v);
+        if (why.Length > 0)
+            CheckError(cg, args[i].Loc, why);
+        else if (prefs[i] == 0 || (prefs[i] == 2 && !(v.IsLValue && v.Type == ptypes[i])))
             CheckConversion(cg, v, ptypes[i], cg.Tree.StartOf(args[i]));
     }
     return Rvalue(types.Elem(ft), "", false);
@@ -357,6 +361,8 @@ Value CheckNameCall(const ref Compiler cg, Expr e, CallExpr call, NameExpr n, bo
         CheckError(cg, e.Loc, "cannot call the instance method '" + n.Name + "' from a static context");
         return UnknownValue(cg);
     }
+    if (fi.HasThis && ThisIsLambdaCopy(cg) && !MethodKeepsThis(cg, fi.Entry, fi.Owner))
+        CheckError(cg, e.Loc, LambdaThisError(cg, "call '" + n.Name + "', which " + MethodChangeReason(cg, fi.Entry, fi.Owner)));
     return Rvalue(fi.Ret, "", false);
 }
 
@@ -536,10 +542,10 @@ Value CheckExprAs(const ref Compiler cg, Expr e, int target)
         if (wrong.Length > 0)
         {
             CheckError(cg, where, wrong);
-            CheckLambdaBody(cg, e, new int[0]);
+            CheckLambdaBody(cg, e, new int[0], new int[0]);
             return UnknownValue(cg);
         }
-        int body = CheckLambdaBody(cg, e, cg.Types.Params(target));
+        int body = CheckLambdaBody(cg, e, cg.Types.Params(target), cg.Types.ParamRefs(target));
         if (cg.Types.IsVoid(cg.Types.Elem(target)) && !cg.Tree.GetLambda(e).Body.IsNull())
             WarnIgnoredResult(cg, cg.Tree.GetLambda(e).Body, body);
         return Rvalue(target, "", false);
@@ -791,6 +797,8 @@ Value CheckAssign(const ref Compiler cg, Expr e)
             IsOuterName(cg, cg.Tree.GetName(a.Target).Name))
             CheckError(cg, e.Loc, "cannot assign to '" + cg.Tree.GetName(a.Target).Name + "': a lambda gets a read-only copy of " +
                                   "the variables it uses (return the new value instead)");
+        else if (ThisIsLambdaCopy(cg) && ThisFieldOf(cg, a.Target).Length > 0)
+            CheckError(cg, e.Loc, LambdaThisError(cg, "assign to '" + ThisFieldOf(cg, a.Target) + "'"));
         else
             CheckError(cg, e.Loc, "cannot assign to a read-only value (a constant or a 'const ref' parameter)");
         CheckExpr(cg, a.Value);
@@ -1021,11 +1029,12 @@ Value CheckIs(const ref Compiler cg, Expr e)
     return boolean;
 }
 
-// The body of a lambda, in a scope of its own: its parameters (with the unknown type unless they are written), and the
+// The body of a lambda, in a scope of its own: its parameters (with the unknown type unless they are written; 'ref' and
+// 'const ref' ones are aliases, from 'paramRefs' or as written), and the
 // variables of the enclosing function, which a lambda reads. Its 'return' belongs to the lambda, whose result type is
 // not known here, and 'break'/'continue' cannot leave it.
 // Checks the body of a lambda; the result is the type of an expression body (void for a block).
-int CheckLambdaBody(const ref Compiler cg, Expr e, int[] paramTypes)
+int CheckLambdaBody(const ref Compiler cg, Expr e, int[] paramTypes, int[] paramRefs)
 {
     var l = cg.Tree.GetLambda(e);
     int savedRet = cg.Fn[0].RetType;
@@ -1045,6 +1054,15 @@ int CheckLambdaBody(const ref Compiler cg, Expr e, int[] paramTypes)
         int pt = !p.Type.IsNull() ? DeclTypeOf(cg, p.Type) : i < paramTypes.Length ? paramTypes[i] : cg.Types.Unknown;
         CheckNotDeclared(cg, p.NameLoc.Line > 0 ? p.NameLoc : p.Loc, p.Name);
         DeclareVar(cg, p.Name, pt, "%p");
+        int refKind = p.Ref != RefKind.None ? (int)p.Ref : i < paramRefs.Length ? paramRefs[i] : 0;
+        if (refKind != 0)
+        {
+            var vars = cg.Fn[0].Vars;
+            var last = vars.Get(vars.Count() - 1);
+            last.IsRef = true;
+            last.IsConst = refKind == 2;
+            vars.Set(vars.Count() - 1, last);
+        }
         NoteDeclared(cg, p.NameLoc, p.Loc, true, p.Type, p.Ref);
         NoteTypeParamVar(cg, p.Name, p.Type);
     }

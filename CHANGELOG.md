@@ -6,6 +6,16 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Language
+- Function types can have `ref` and `const ref` parameters: `Action<ref Player>`, `Func<const ref Player, int>`. The
+  function gets the caller's variable while it runs (`action(ref this)`), so a timed action can change the struct that
+  runs it: `Action<ref Player> hide = p => p._visible = false;`. A lambda writes the parameter as `p` or
+  `(ref Player p)`; functions with the same `ref` parameters convert too
+  ([functions-and-delegates.md](docs/language/functions-and-delegates.md#parameters-by-reference)).
+- In a method, a lambda's copy of `this` is read-only, as the docs always said: assigning a field (`_visible = false`)
+  or calling a method that changes the struct is now an error instead of a change that is silently lost. The message
+  points to a `ref` parameter.
+
 ## [0.58] - 2026-12-09
 
 ### Compiler
