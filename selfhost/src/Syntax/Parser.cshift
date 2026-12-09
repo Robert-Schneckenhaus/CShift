@@ -1747,9 +1747,6 @@ struct Parser
                 }
                 else if (Match(TokenKind.KwRef))
                     isNode.Ref = RefKind.Ref;
-                if (isNode.Ref != RefKind.None && negated)
-                    return error("'is not' cannot bind by 'ref' (the name has no member to refer to where it does not match): " +
-                                 "write 'is ref T name'", refLoc.Pack());
                 isNode.Type = try ParseType();
                 isNode.BindName = "";
                 if (Check(TokenKind.Ident))

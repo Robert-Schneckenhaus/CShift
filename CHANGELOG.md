@@ -6,6 +6,12 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Language
+- `is ref` and `is const ref` also work on an `Optional<T>`: `if (Anim is ref TileAnimation a) a.Update(seconds);`
+  changes the value inside the field instead of a copy (on an `Optional` of a union, `is ref M m` binds the member)
+  ([types.md](docs/spec/types.md#optional)).
+- `is not ref` binds like `is not`: `if (tiles[i] is not ref TileAnimation a) continue; a.Update(seconds);`.
+
 ### Standard library
 - `Canvas.CutRect`, `Canvas.CutCircle` and `Canvas.CutOutsideCircle` cut shapes out of an image: the pixels become
   transparent (a circle with a smooth edge). A dark layer with a hole drawn over the scene gives the light of a torch;

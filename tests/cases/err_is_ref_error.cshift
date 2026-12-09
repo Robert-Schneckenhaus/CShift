@@ -1,0 +1,15 @@
+// 'is ref' needs a union or an Optional<T> that is stored somewhere, not an Error<T>.
+// expect-error: 'is ref' only works with a union or an Optional<T>
+
+Error<int> Parse()
+{
+    return 3;
+}
+
+int Main()
+{
+    var r = Parse();
+    if (r is ref int v)
+        return v;
+    return 0;
+}

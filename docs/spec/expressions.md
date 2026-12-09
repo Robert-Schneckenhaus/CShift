@@ -209,6 +209,7 @@ IsExpression = Expression 'is' [ 'not' ] ( Type [ Identifier ] | 'null' | 'error
 | `x is T` / `x is error` | the same without a binding |
 | `x is null`, `x is not null` | `x == null`, `x != null` |
 | `x is not P` | the pattern `P` does not match |
+| `x is ref T v`, `x is const ref T v` | like `x is T v` for a union or an `Optional<T>` stored in a variable, field or array element, but `v` refers to the value inside it instead of a copy ([unions](declarations.md#unions)) |
 
 `is` is only defined for these kinds of values (`3 is int` is a compile error), and a pattern that would always match
 (`r is Error<T> x`) is one too. The value of an `is` is a `bool`; the binding of a pattern is a new variable that is

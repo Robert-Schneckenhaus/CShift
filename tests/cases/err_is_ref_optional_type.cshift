@@ -1,0 +1,10 @@
+// 'is ref' on an Optional<T> binds its T (or a member of a union T), nothing else.
+// expect-error: pattern type 'string' does not match the payload type 'int32' of 'Optional<int32>'
+
+int Main()
+{
+    Optional<int> o = 3;
+    if (o is ref string s)
+        return 1;
+    return 0;
+}
