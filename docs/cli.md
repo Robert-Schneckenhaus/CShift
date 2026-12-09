@@ -200,6 +200,7 @@ can ask about text that is not saved yet. The [VS Code extension](../vscode-exte
 | `--emit-asm` | m68k backend: write the assembly (`.s`) instead of a program |
 | `--unchecked` | integer overflow wraps around instead of ending the program with a panic |
 | `--checked` | integer overflow panics (the default; overrides `"unchecked": true` in `cshift.json`) |
+| `--no-stack-trace` | a panic shows only where it happened, not the calls that led to it (like `"stackTrace": false`) |
 | `--gui` | Windows: a program of the GUI subsystem, without a console window (like `"gui": true`) |
 | `--page <file>` | `publish`, `serve`: the page template instead of the built-in page (like `"page"`) |
 | `-l<name>`, `-L<dir>` | a library to link, a search path of the linker; `file.a`, `file.o` are linked as they are |

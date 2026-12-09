@@ -1,0 +1,33 @@
+// skip-target: wasm32 (WebAssembly has no threads)
+// skip-target: m68k (the 68000 backend has no atomic operations: AmigaOS has no threads)
+// expect-exit: 101
+// expect-stderr: panic: worker 2 failed
+// expect-stderr: panic_stack_trace_thread.cshift:16:26 in Check
+// expect-stderr: panic_stack_trace_thread.cshift:21:10 in Work
+// arc-ignore
+// Every thread has a stack trace of its own: the panic in the worker shows its calls, not those of Main, which waits
+// in Join.
+using System;
+using System.Threading;
+
+void Check(int id)
+{
+    if (id == 2)
+        Environment.Panic("worker " + id.ToString() + " failed");
+}
+
+thread void Work(int id)
+{
+    Check(id);
+}
+
+void Wait(Thread worker)
+{
+    worker.Join();
+}
+
+void Main()
+{
+    Thread worker = start Work(2);
+    Wait(worker);
+}

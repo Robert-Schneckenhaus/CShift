@@ -146,6 +146,8 @@ void EmitFunctionBody(const ref Compiler cg, int instance)
     if (ir.Debug)
         ir.DebugFunction(fi.Name, DebugFileOf(cg, fi.File), DebugUnitOf(cg), d.Loc.Line);
     ir.BeginFunction("define " + (d.IsExtern ? "" : "internal ") + AbiReturn(cg, fi.Ret) + " " + bodyName + "(" + sb.ToString() + ")");
+    if (!InLibrary(cg) && !cg.St[0].NoStackTrace)
+        ir.BeginFrame(FrameInfo(cg, ShownFunctionName(cg))); // for the stack trace of a panic
     SetLoc(cg, d.Loc);
     if (ir.Debug)
         ir.SetDebugLocArtificial();

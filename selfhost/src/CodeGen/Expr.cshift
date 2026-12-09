@@ -284,25 +284,50 @@ string WhereText(const ref Compiler cg, SourceLoc loc)
 {
     string where = "";
     if (loc.Line > 0 && loc.File >= 0 && loc.File < cg.Diag.Files.Count())
-    {
-        string path = cg.Diag.Files.Get(loc.File);
-        string project = cg.St[0].ProjectDir;
-        if (project.Length > 0 && project != "." && path.Length > project.Length + 1 && path.StartsWith(project) &&
-            (path[project.Length] == '/' || path[project.Length] == '\\'))
-            path = path.Substring(project.Length + 1);
-        where = path + ":" + loc.Line.ToString() + ":" + loc.Col.ToString();
-    }
-    int fn = cg.Fn.Length > 0 ? cg.Fn[0].Func : -1;
-    if (fn >= 0 && fn < cg.Instances.Count())
-    {
-        var fi = cg.Instances.Get(fn);
-        string name = fi.Name;
-        string testName = fi.Entry >= 0 ? cg.Funcs.Get(fi.Entry).Decl.TestName : null;
-        if (testName != null)
-            name = "test \"" + testName + "\""; // a test "name" { ... } (its function's name is made up)
+        where = ShownPath(cg, loc.File) + ":" + loc.Line.ToString() + ":" + loc.Col.ToString();
+    string name = ShownFunctionName(cg);
+    if (name.Length > 0)
         where += (where.Length > 0 ? " in " : "in ") + name;
-    }
     return where.Length > 0 ? where : "unknown location";
+}
+
+// The path of a source file (a SourceLoc.File) as messages of the program show it: the one the compiler was given; in a
+// project it is relative to the project folder.
+string ShownPath(const ref Compiler cg, int file)
+{
+    if (file < 0 || file >= cg.Diag.Files.Count())
+        return "?";
+    string path = cg.Diag.Files.Get(file);
+    string project = cg.St[0].ProjectDir;
+    if (project.Length > 0 && project != "." && path.Length > project.Length + 1 && path.StartsWith(project) &&
+        (path[project.Length] == '/' || path[project.Length] == '\\'))
+        path = path.Substring(project.Length + 1);
+    return path;
+}
+
+// The name of the current function as messages of the program show it ("" if there is none).
+string ShownFunctionName(const ref Compiler cg)
+{
+    int fn = cg.Fn.Length > 0 ? cg.Fn[0].Func : -1;
+    if (fn < 0 || fn >= cg.Instances.Count())
+        return "";
+    var fi = cg.Instances.Get(fn);
+    string testName = fi.Entry >= 0 ? cg.Funcs.Get(fi.Entry).Decl.TestName : null;
+    if (testName != null)
+        return "test \"" + testName + "\""; // a test "name" { ... } (its function's name is made up)
+    return fi.Name;
+}
+
+// The constant { ptr file, ptr name } that the frame of the current function points to (IrWriter.BeginFrame): what the
+// stack trace of a panic shows for it.
+string FrameInfo(const ref Compiler cg, string function)
+{
+    var ir = cg.Ir;
+    string file = ir.CString(ShownPath(cg, SourceFileId(cg, cg.Fn[0].File)));
+    string name = ir.CString(function);
+    string g = ir.NewGlobal("cs.frame");
+    ir.Globals.Append(g + " = private unnamed_addr constant { ptr, ptr } { ptr " + file + ", ptr " + name + " }\n");
+    return g;
 }
 
 // True while a function of the standard library is written.
@@ -330,6 +355,13 @@ string CallerEntryName(string llvmName)
     return llvmName + ".at";
 }
 
+// The last arguments of the panic functions of the runtime: where it happens, the call site this function was given
+// (or null), and the frame information of the function for the stack trace (IrWriter.BeginFrame; null without one).
+string PanicArgs(const ref Compiler cg)
+{
+    return "ptr " + PanicWhere(cg) + ", ptr " + CallerOperand(cg) + ", ptr " + cg.Ir.FrameOperand();
+}
+
 // The call site this function was given (a C string), or null.
 string CallerOperand(const ref Compiler cg)
 {
@@ -346,7 +378,7 @@ void EmitPanicIf(const ref Compiler cg, string cond, string message)
     string okLabel = ir.NewLabel("cont");
     ir.CondBr(cond, failLabel, okLabel);
     ir.SetBlock(failLabel);
-    ir.Call("void", "@__cs_panic_at", "ptr " + ir.CString(message) + ", ptr " + PanicWhere(cg) + ", ptr " + CallerOperand(cg));
+    ir.Call("void", "@__cs_panic_at", "ptr " + ir.CString(message) + ", " + PanicArgs(cg));
     ir.Unreachable();
     ir.SetBlock(okLabel);
 }
@@ -362,8 +394,7 @@ void EmitIndexPanicIf(const ref Compiler cg, string cond, string message, string
     // the message prints both as int64 (%lld)
     index = SizeToI64(cg, index, true);
     length = SizeToI64(cg, length, true);
-    ir.Call("void", "@__cs_panic_index", "ptr " + ir.CString(message) + ", i64 " + index + ", i64 " + length + ", ptr " + PanicWhere(cg) +
-                                          ", ptr " + CallerOperand(cg));
+    ir.Call("void", "@__cs_panic_index", "ptr " + ir.CString(message) + ", i64 " + index + ", i64 " + length + ", " + PanicArgs(cg));
     ir.Unreachable();
     ir.SetBlock(okLabel);
 }

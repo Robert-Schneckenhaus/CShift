@@ -3,7 +3,7 @@
 //   { "name": "demo", "version": "0.1.0", "type": "executable", "sources": ["src"], "output": "bin/demo",
 //     "optimize": 2, "links": [], "includePaths": [], "libraryPaths": [], "defines": [], "ffiApi": [], "target": "",
 //     "unchecked": false, "debug": false, "dependencies": ["../mylib"], "assets": ["data"], "cSources": ["c"],
-//     "cFlags": [], "usings": ["System", "System.IO"] }
+//     "cFlags": [], "usings": ["System", "System.IO"], "stackTrace": true }
 //
 // Only "name" is required. Paths are relative to the project file. A dependency is a project with "type": "library";
 // its sources, libraries, include paths, defines, ffiApi entries and C sources become a part of the project that uses
@@ -33,6 +33,7 @@ struct Project
     string Target;               // target triple, "" = host
     bool Unchecked;              // integer overflow wraps instead of a panic
     bool Debug;                  // debug information (-g)
+    bool StackTrace;             // a panic shows the calls that led to it (false: --no-stack-trace)
     string Backend;              // "llvm", "m68k", "wasm" or "" (the target's default)
     string Ndk;                  // the AmigaOS NDK (a path relative to the project)
     List<string> Assets;         // files and folders that "cshiftc publish" puts into the page (relative to the project)
@@ -293,7 +294,7 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
 
     string[] known = new string[] { "$schema", "name", "version", "type", "sources", "output", "optimize", "links", "target",
                                     "includePaths", "libraryPaths", "defines", "ffiApi", "platforms", "unchecked", "backend", "ndk", "debug",
-                                    "dependencies", "assets", "cSources", "cFlags", "gui", "page", "usings" };
+                                    "dependencies", "assets", "cSources", "cFlags", "gui", "page", "usings", "stackTrace" };
     var keys = json.Nodes.Get(root).Keys;
     for (var i = 0; i < keys.Count(); i += 1)
     {
@@ -339,6 +340,15 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
         if (json.KindOf(uncheckedNode) != JsonKind.Bool)
             return error(file + ": 'unchecked' must be true or false");
         p.Unchecked = json.Nodes.Get(uncheckedNode).Flag;
+    }
+
+    p.StackTrace = true;
+    int stackTraceNode = json.Get(root, "stackTrace");
+    if (stackTraceNode >= 0)
+    {
+        if (json.KindOf(stackTraceNode) != JsonKind.Bool)
+            return error(file + ": 'stackTrace' must be true or false");
+        p.StackTrace = json.Nodes.Get(stackTraceNode).Flag;
     }
 
     int guiNode = json.Get(root, "gui");

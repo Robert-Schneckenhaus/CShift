@@ -32,8 +32,12 @@ void SetLoc(const ref Compiler cg, SourceLoc loc)
 {
     cg.St[0].Loc = loc;
     // a location in another file (an expression from a declaration elsewhere) would get the wrong file
-    if (cg.Ir.Debug && loc.File == SourceFileId(cg, cg.Fn[0].File))
+    bool here = cg.Fn.Length > 0 && loc.File == SourceFileId(cg, cg.Fn[0].File);
+    if (cg.Ir.Debug && here)
         cg.Ir.SetDebugLoc(loc.Line, loc.Col);
+    // the call site that the stack trace shows for the next call ((line << 12) | column)
+    if (cg.Ir.S[0].Frame.Length > 0 && here && loc.Line > 0)
+        cg.Ir.S[0].Site = (loc.Line << 12) | (loc.Col < 4095 ? loc.Col : 4095);
 }
 
 // The number of a source file in the locations (SourceLoc.File) for its index in cg.Files (the File of functions,

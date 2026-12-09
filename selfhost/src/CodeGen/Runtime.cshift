@@ -34,6 +34,11 @@ string RuntimeGlobals(bool windows, bool arcStats, IrWriter ir)
         "@.cs.panic.index = private constant [9 x i8] c\" (index \\00\"\n" +
         "@.cs.panic.length = private constant [10 x i8] c\", length \\00\"\n" +
         "@.cs.panic.end = private constant [3 x i8] c\")\\0A\\00\"\n" +
+        "@.cs.panic.colon = private constant [2 x i8] c\":\\00\"\n" +
+        "@.cs.panic.in = private constant [5 x i8] c\" in \\00\"\n" +
+        "@.cs.panic.more = private constant [7 x i8] c\"  ...\\0A\\00\"\n" +
+        // the frames of the program's functions (stack traces, IrWriter.BeginFrame): one list per thread
+        (ir.Target.Wasm ? "@__cs_frames = internal global ptr null\n" : "@__cs_frames = internal thread_local global ptr null\n") +
         "@.cs.error = private constant [8 x i8] c\"error: \\00\"\n" +
         "@.cs.nl = private constant [2 x i8] c\"\\0A\\00\"\n" +
         "@.cs.empty = private constant [1 x i8] zeroinitializer\n" +
@@ -151,18 +156,52 @@ string RuntimeFunctions(bool windows, string triple, bool arcStats, IrWriter ir)
 
     // A failed check in the program: "panic: <message>", the line "  at <file:line:column in Function>" and, for a check
     // inside a library function that reports its caller, "  called from <call site>" (null: none).
-    text += "define internal void @__cs_panic_where(ptr %where, ptr %caller) {\nentry:\n" +
+    // Then the stack trace: the frames of the program's functions that led there (IrWriter.BeginFrame), each with the
+    // call it made. 'self' is the frame information of the function that panics (null in the library): if the newest
+    // frame is its own, "at" already shows its place; otherwise the newest frame is the caller - unless "called from"
+    // already showed that call.
+    text += "define internal void @__cs_panic_where(ptr %where, ptr %caller, ptr %self) {\nentry:\n" +
             "  call void @__cs_report(ptr @.cs.panic.at, ptr %where)\n" +
             "  %known = icmp ne ptr %caller, null\n" +
-            "  br i1 %known, label %called, label %done\n" +
-            "called:\n  call void @__cs_report(ptr @.cs.panic.from, ptr %caller)\n  br label %done\n" +
+            "  br i1 %known, label %called, label %frames\n" +
+            "called:\n  call void @__cs_report(ptr @.cs.panic.from, ptr %caller)\n  br label %frames\n" +
+            "frames:\n  %top = load ptr, ptr @__cs_frames\n  %has = icmp ne ptr %top, null\n" +
+            "  br i1 %has, label %walk, label %done\n" +
+            "walk:\n  %prev = load ptr, ptr %top\n  %topinfop = getelementptr { ptr, ptr, i32 }, ptr %top, i32 0, i32 1\n" +
+            "  %topinfo = load ptr, ptr %topinfop\n  %own = icmp eq ptr %topinfo, %self\n  %skip = or i1 %own, %known\n" +
+            "  %start = select i1 %skip, ptr %prev, ptr %top\n  call void @__cs_trace(ptr %start)\n  br label %done\n" +
             "done:\n  ret void\n}\n\n";
-    text += "define internal void @__cs_panic_at(ptr %msg, ptr %where, ptr %caller) noinline noreturn {\nentry:\n" +
+    // "  called from <file>:<line>:<column> in <function>" for every frame from 'f' on (at most 64)
+    text += "define internal void @__cs_trace(ptr %f) {\nentry:\n" +
+            "  %buf = alloca [24 x i8]\n  %end = getelementptr i8, ptr %buf, i32 23\n  store i8 0, ptr %end\n" + StderrLoad(windows) +
+            "  br label %loop\n" +
+            "loop:\n  %cur = phi ptr [ %f, %entry ], [ %next, %named ]\n  %n = phi i32 [ 0, %entry ], [ %n1, %named ]\n" +
+            "  %done = icmp eq ptr %cur, null\n  br i1 %done, label %exit, label %check\n" +
+            "check:\n  %many = icmp uge i32 %n, 64\n  br i1 %many, label %more, label %body\n" +
+            "body:\n  %infop = getelementptr { ptr, ptr, i32 }, ptr %cur, i32 0, i32 1\n  %info = load ptr, ptr %infop\n" +
+            "  %sitep = getelementptr { ptr, ptr, i32 }, ptr %cur, i32 0, i32 2\n  %site = load i32, ptr %sitep\n" +
+            "  %file = load ptr, ptr %info\n  %namep = getelementptr { ptr, ptr }, ptr %info, i32 0, i32 1\n" +
+            "  %name = load ptr, ptr %namep\n" +
+            "  call void @__cs_puts(ptr %err, ptr @.cs.panic.from)\n  call void @__cs_puts(ptr %err, ptr %file)\n" +
+            "  %known = icmp ne i32 %site, 0\n  br i1 %known, label %pos, label %named\n" +
+            "pos:\n  %line = lshr i32 %site, 12\n  %col = and i32 %site, 4095\n" +
+            "  %line64 = zext i32 %line to i64\n  %col64 = zext i32 %col to i64\n" +
+            "  call void @__cs_puts(ptr %err, ptr @.cs.panic.colon)\n" +
+            "  %ls = call ptr @__cs_digits(i64 %line64, i1 false, ptr %end)\n  call void @__cs_puts(ptr %err, ptr %ls)\n" +
+            "  call void @__cs_puts(ptr %err, ptr @.cs.panic.colon)\n" +
+            "  %cs = call ptr @__cs_digits(i64 %col64, i1 false, ptr %end)\n  call void @__cs_puts(ptr %err, ptr %cs)\n" +
+            "  br label %named\n" +
+            "named:\n  call void @__cs_puts(ptr %err, ptr @.cs.panic.in)\n  call void @__cs_puts(ptr %err, ptr %name)\n" +
+            "  call void @__cs_puts(ptr %err, ptr @.cs.nl)\n" +
+            "  %next = load ptr, ptr %cur\n  %n1 = add i32 %n, 1\n  br label %loop\n" +
+            "more:\n  call void @__cs_puts(ptr %err, ptr @.cs.panic.more)\n  br label %exit\n" +
+            "exit:\n  ret void\n}\n\n";
+    text += "define internal void @__cs_panic_at(ptr %msg, ptr %where, ptr %caller, ptr %self) noinline noreturn {\nentry:\n" +
             "  call void @__cs_report(ptr @.cs.panic, ptr %msg)\n" +
-            "  call void @__cs_panic_where(ptr %where, ptr %caller)\n" +
+            "  call void @__cs_panic_where(ptr %where, ptr %caller, ptr %self)\n" +
             "  call void @exit(i32 101)\n  unreachable\n}\n\n";
     // ... and for an index: "panic: <message> (index i, length n)"
-    text += "define internal void @__cs_panic_index(ptr %msg, i64 %index, i64 %length, ptr %where, ptr %caller) noinline noreturn {\nentry:\n" +
+    text += "define internal void @__cs_panic_index(ptr %msg, i64 %index, i64 %length, ptr %where, ptr %caller, ptr %self) noinline noreturn {\nentry:\n" +
             "  %buf = alloca [24 x i8]\n  %end = getelementptr i8, ptr %buf, i32 23\n  store i8 0, ptr %end\n" + StderrLoad(windows) +
             "  call void @__cs_puts(ptr %err, ptr @.cs.panic)\n  call void @__cs_puts(ptr %err, ptr %msg)\n" +
             "  call void @__cs_puts(ptr %err, ptr @.cs.panic.index)\n" +
@@ -170,7 +209,7 @@ string RuntimeFunctions(bool windows, string triple, bool arcStats, IrWriter ir)
             "  call void @__cs_puts(ptr %err, ptr @.cs.panic.length)\n" +
             "  %n = call ptr @__cs_digits(i64 %length, i1 true, ptr %end)\n  call void @__cs_puts(ptr %err, ptr %n)\n" +
             "  call void @__cs_puts(ptr %err, ptr @.cs.panic.end)\n" +
-            "  call void @__cs_panic_where(ptr %where, ptr %caller)\n" +
+            "  call void @__cs_panic_where(ptr %where, ptr %caller, ptr %self)\n" +
             "  call void @exit(i32 101)\n  unreachable\n}\n\n";
 
     // alloc(payload size, length): a zeroed block with reference count 1
