@@ -8,7 +8,7 @@ published on GitHub Pages by [.github/workflows/pages.yml](../.github/workflows/
 |---|---|
 | Home page | `src/content/docs/index.mdx` |
 | Language guide, topics | `docs/**/*.md`, copied by `scripts/prepare.mjs` (title from the first heading, links rewritten to the site; links to other files go to GitHub) |
-| Reference | the JSON of `cshiftc doc` for the standard library and the built-in types (`stdlib/builtin`), host and `m68k-amigaos`, turned into pages by `scripts/prepare.mjs` |
+| Stdlib reference | the JSON of `cshiftc doc` for the standard library and the built-in types (`stdlib/builtin`), host and `m68k-amigaos`, turned into pages by `scripts/prepare.mjs` |
 | Search | Pagefind (built into Starlight), indexed when the site is built |
 | Syntax highlighting | the TextMate grammar of the VS Code extension (`vscode-extension/syntaxes`) |
 | Playground | `src/components/Playground.astro`: the compiler as WebAssembly (`public/playground/cshc.wasm`, built by `scripts/playground.sh`), run in the browser with an in-memory file system ([@bjorn3/browser_wasi_shim](https://github.com/bjorn3/browser_wasi_shim)) |
