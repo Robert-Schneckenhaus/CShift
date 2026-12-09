@@ -1,8 +1,6 @@
 // The sound of the game: System.Audio (the standard library) plays samples that the program makes, on Windows, Linux
 // and in the browser. Sound makes a square wave for a beep and refills the output once a frame.
 
-using System.Audio;
-
 /// Beeps through [AudioOutput]. Without a sound device everything is silent and nothing fails.
 struct Sound
 {

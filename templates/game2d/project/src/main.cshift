@@ -7,11 +7,8 @@
 //   Space                a beep
 //#endif
 //   Esc                  quit
-
-using System;
-using System.Drawing;
-using System.Graphics;
-using System.Image;
+//
+// The namespaces of the standard library that the files use are in "usings" of cshift.json.
 
 const int Width = {{WIDTH}};
 const int Height = {{HEIGHT}};

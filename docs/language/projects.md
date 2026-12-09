@@ -19,13 +19,21 @@ cshiftc serve             # the page on http://localhost:8080/, rebuilt and relo
 	"sources": ["src"],
 	"output": "bin/demo",
 	"optimize": 2,
-	"links": []
+	"links": [],
+	"usings": ["System"]
 }
 ```
 
 `sources` lists files and folders (folders are searched recursively for `.cshift` files); every file in the project is
 compiled together as one program, so types and functions are visible everywhere without any `using`/header. `links`
 pulls in libraries, and `includePaths`/`defines`/`libraryPaths`/`ffiApi` configure [C header imports](ffi-and-interop.md).
+
+`usings` lists namespaces that every file of the project uses, as if each began with `using System;` and so on: the
+namespaces of the standard library that a program needs everywhere go there once instead of into each file
+(`"usings": ["System", "System.Drawing", "System.Graphics"]`). A file can still have `using` lines of its own, also for
+a namespace of the list. A namespace that does not exist is an error. `cshiftc new` writes `"usings": ["System"]`,
+`cshiftc new game2d` the namespaces of a game (`System.Drawing`, `System.Graphics`, `System.Image`, `System.Audio`
+with sound).
 
 `cshiftc publish` builds the program for the browser (WebAssembly): one HTML file that opens with a double click and
 can be put on any web server. The files the program reads at run time are listed in `assets` (`"assets": ["data"]`);
@@ -58,7 +66,8 @@ the libraries it uses in `dependencies`:
 The sources of a library become a part of the program, together with its `links`, `includePaths`, `libraryPaths`,
 `defines`, `ffiApi`, `cSources` and `cFlags` (with the entries of `platforms` for the platform the program is built
 for, so a library can bring prebuilt C libraries for each platform, or the C sources that clang compiles with the
-program). A library can have dependencies of its own; one that is reached twice
+program). Its `usings` are its own: they apply to its files, not to those of the program (each project lists the
+namespaces its own files use). A library can have dependencies of its own; one that is reached twice
 is used once, and a cycle is an error. A library is not compiled into a library file: CShift compiles a whole program
 at once (generics are made for the types they are used with), so a library is shared as source code. Give it a
 namespace of its own (`namespace Geometry;`) so its names do not collide with those of the programs that use it.

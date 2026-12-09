@@ -1,0 +1,4 @@
+{
+	"name": "err_usings_invalid",
+	"usings": ["System..IO"]
+}

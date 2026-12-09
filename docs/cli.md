@@ -69,6 +69,7 @@ project has no dependencies and nothing to install:
 
 | | |
 |---|---|
+| `cshift.json` | the project; its `usings` name the namespaces of the standard library that the files use (`System`, `System.Drawing`, `System.Graphics`, `System.Image`, with sound `System.Audio`), so the files need no `using` lines |
 | `src/main.cshift` | the game loop: `Window`, `Input`, a `Canvas` that draws the picture, `ShowScaled` shows it with sharp pixels at 60 frames a second |
 | `src/Sound.cshift` | with System.Audio: beeps made by the program, refilled once a frame |
 | `.github/workflows/build.yml` | builds the program for Windows and Linux and the page for the browser on GitHub, as artifacts of the run |
