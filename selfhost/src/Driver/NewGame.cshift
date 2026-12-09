@@ -251,8 +251,10 @@ string FillTemplate(string text, GameSettings s, int scale)
     if (filled.EndsWith("\n\n") && !text.EndsWith("\n\n"))
         filled = filled.Substring(0, filled.Length - 1);
     string soundRow = audio ? "| `src/Sound.cshift` | the sound: beeps through `System.Audio` of the standard library |\n" : "";
+    // the namespaces that the files of the game use, for "usings" in cshift.json
+    string usings = "\"System\", " + (audio ? "\"System.Audio\", " : "") + "\"System.Drawing\", \"System.Graphics\", \"System.Image\"";
     return filled.Replace("{{NAME}}", s.Name).Replace("{{WIDTH}}", s.Width.ToString()).Replace("{{HEIGHT}}", s.Height.ToString())
-                 .Replace("{{SCALE}}", scale.ToString()).Replace("{{SOUND_ROW}}", soundRow);
+                 .Replace("{{SCALE}}", scale.ToString()).Replace("{{SOUND_ROW}}", soundRow).Replace("{{USINGS}}", usings);
 }
 
 Error<void> WriteTemplateFile(string folder, string relative, string text)

@@ -6,6 +6,12 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Tools
+- `"usings"` in `cshift.json`: namespaces that every file of the project uses, as if each began with `using <name>;`
+  (`"usings": ["System", "System.Drawing", "System.Graphics"]`). A library's `usings` apply to its own files only.
+  `cshiftc new` writes `"usings": ["System"]`, `cshiftc new game2d` the namespaces of the game (its files have no
+  `using` lines any more) ([projects.md](docs/language/projects.md)).
+
 ## [0.54] - 2026-12-09
 
 ### Language

@@ -40,7 +40,8 @@ actually uses gets compiled (generics are instantiated per type). Examples are i
 Since 0.50 files, text, JSON, threads and processes have namespaces of their own (`System.IO`, `System.Text`,
 `System.Json`, `System.Threading`, `System.Diagnostics`); the collections, `StringBuilder`, `DateTime` and `Random` stay
 in `System`. A program that names e.g. `File` with only `using System;` still compiles up to 0.59, with a warning that
-names the `using` to add; from 0.60 on that `using` is required.
+names the `using` to add; from 0.60 on that `using` is required. In a project, the namespaces can also be listed once
+in `"usings"` of `cshift.json` ([projects](language/projects.md)).
 
 **`List<T>`** — a growable array. Create it with `List<int>.Create()` or a collection expression (`List<int> xs = [];`).
 `Add`, `AddRange(T[])`, `Insert(i, v)`, `RemoveAt(i)`, `Remove(v)`, `Clear()`, `Get(i)` / `list[i]`, `Set(i, v)` /

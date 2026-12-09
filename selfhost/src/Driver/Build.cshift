@@ -56,6 +56,7 @@ struct BuildOptions
     List<string> ApiPaths;      // --ffi-api=<text>
     List<string> CSources;      // "cSources" of the project: C files that clang compiles and links with the program
     List<string> CFlags;        // "cFlags" of the project: options of clang for them
+    List<UsingScope> Usings;    // "usings" of the project and its libraries, each for its own sources
     bool FromProject;
     string ProjectName;
     string Mode;                // "" (build), "check" or "query": the front end only
@@ -90,6 +91,7 @@ struct BuildOptions
         o.ApiPaths = List<string>.Create();
         o.CSources = List<string>.Create();
         o.CFlags = List<string>.Create();
+        o.Usings = List<UsingScope>.Create();
         return o;
     }
 }
@@ -328,6 +330,7 @@ int Cshc(string[] args)
                 o.FromProject = true;
                 o.ProjectDir = p.Dir;
                 o.Inputs = p.Sources;
+                o.Usings = p.Usings;
                 if (o.Target.Length == 0)
                     o.Target = p.Target;
                 if (o.Backend.Length == 0)
@@ -363,6 +366,7 @@ int Cshc(string[] args)
                 o.FromProject = true;
                 o.ProjectDir = p.Dir;
                 o.Inputs = p.Sources;
+                o.Usings = p.Usings;
                 o.Unchecked = o.Unchecked || (p.Unchecked && !o.Checked);
                 if (o.Target.Length == 0)
                     o.Target = p.Target;
@@ -445,6 +449,7 @@ void ApplyProject(ref BuildOptions o, Project project)
     o.ProjectName = project.Name;
     o.ProjectDir = project.Dir;
     o.Inputs = project.Sources;
+    o.Usings = project.Usings;
     o.Unchecked = o.Unchecked || (project.Unchecked && !o.Checked);
     o.Debug = o.Debug || project.Debug;
     o.Gui = o.Gui || project.Gui;
@@ -803,13 +808,17 @@ int Build(BuildOptions o)
             if (text is string overlayText)
             {
                 AddSourceText(cg, diag, tree, path, overlayText, false, o.Imports);
+                AddProjectUsings(cg, o.Usings, path);
                 continue;
             }
             return 1;
         }
         if (!AddSource(cg, diag, tree, path, false, o.Imports))
             return 1;
+        AddProjectUsings(cg, o.Usings, path);
     }
+    if (!CheckProjectUsings(cg, o.Usings))
+        return 1;
     if (o.Test && cg.St[0].SyntaxErrors == 0)
     {
         if (cg.Tests.Count() == 0)
@@ -1129,6 +1138,41 @@ void AddSourceText(const ref Compiler cg, Diagnostics diag, Ast tree, string pat
     foreach (var imp in unit.Imports)
         imports.Add(FfiImport { Name = imp.Name, Header = imp.Header, SourcePath = path, Loc = imp.Loc });
     AddUnit(cg, unit);
+}
+
+// The "usings" of the project for the file that was added last ('path'): as if it began with them. A 'using' that the
+// file has itself is not added twice.
+void AddProjectUsings(const ref Compiler cg, List<UsingScope> scopes, string path)
+{
+    var names = UsingsFor(scopes, path);
+    if (names.Count() == 0)
+        return;
+    int last = cg.Files.Count() - 1;
+    var f = cg.Files.Get(last);
+    foreach (var name in names)
+    {
+        if (!f.Usings.Contains(name))
+            f.Usings.Add(name);
+    }
+    cg.Files.Set(last, f);
+}
+
+// Every namespace in "usings" must exist (they are known once all files are added). Returns false after printing an
+// error.
+bool CheckProjectUsings(const ref Compiler cg, List<UsingScope> scopes)
+{
+    foreach (var scope in scopes)
+    {
+        foreach (var name in scope.Names)
+        {
+            if (!cg.Namespaces.Contains(name))
+            {
+                Console.WriteErrorLine(scope.File + ": error: unknown namespace '" + name + "' in \"usings\"");
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------

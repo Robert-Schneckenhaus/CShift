@@ -1,0 +1,5 @@
+{
+	"name": "usings",
+	"usings": ["System", "System.Drawing"],
+	"dependencies": ["libs/geo"]
+}
