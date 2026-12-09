@@ -69,6 +69,7 @@ Value CheckExpr(const ref Compiler cg, Expr e)
         return CheckExpr(cg, tree.GetUnchecked(e).Operand);
     case ExprKind.RefArg:
     {
+        ReportIf(cg, tree.GetRefArg(e).Operand.Loc, BorrowedPlaceError(cg, tree.GetRefArg(e).Operand));
         Value o = CheckExpr(cg, tree.GetRefArg(e).Operand);
         if (IsUnknown(cg, o))
             return o;
@@ -731,6 +732,7 @@ Value CheckAssign(const ref Compiler cg, Expr e)
         CheckRValue(cg, a.Value);
         return Rvalue(types.Void, "", false);
     }
+    ReportIf(cg, a.Target.Loc, BorrowedPlaceError(cg, a.Target));
     Value target;
     if (a.Target.Kind == ExprKind.Index)
     {
@@ -933,7 +935,10 @@ Value CheckIs(const ref Compiler cg, Expr e)
     string why = IsNotBindingError(cg, e);
     if (why.Length > 0)
         CheckError(cg, e.Loc, why);
-    Value subj = CheckRValue(cg, n.Operand);
+    // 'is ref' refers into the union where it is (EmitUnionIsRef)
+    Value subj = n.Ref != RefKind.None ? CheckExpr(cg, n.Operand) : CheckRValue(cg, n.Operand);
+    if (n.Ref != RefKind.None)
+        ReportIf(cg, n.Operand.Loc, IsRefError(cg, n, subj));
     int bound = types.Unknown;
     int t = subj.Type;
     if (!types.IsUnknown(t) && types.Kind(t) != TypeKind.Interface && !IsUnionType(cg, t))
@@ -987,6 +992,16 @@ Value CheckIs(const ref Compiler cg, Expr e)
     {
         CheckNotDeclared(cg, e.Loc, n.BindName);
         DeclareVar(cg, n.BindName, bound, "%v");
+        if (n.Ref != RefKind.None)
+        {
+            var vars = cg.Fn[0].Vars;
+            var last = vars.Get(vars.Count() - 1);
+            last.IsRef = true;
+            last.IsConst = n.Ref == RefKind.ConstRef || (subj.IsLValue && subj.IsConst);
+            last.Borrows = PlaceRoot(cg, n.Operand);
+            last.RefText = n.Ref == RefKind.Ref ? "ref " : "const ref ";
+            vars.Set(vars.Count() - 1, last);
+        }
         NoteVar(cg, e.Loc, false);
     }
     return boolean;

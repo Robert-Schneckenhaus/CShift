@@ -204,6 +204,135 @@ Value EmitUnionIs(const ref Compiler cg, Value subj, int pattern, string bindNam
     return MakeBool(cg, flag);
 }
 
+// 'u is ref M m' / 'u is const ref M m': m is the member inside the union, so changing m changes u. Where the union does
+// not hold an M, m refers to a zero value of its own (released at the end of its scope). An array (or slice) that holds
+// the union is kept alive while m exists; the variable the union is in cannot be assigned meanwhile
+// (BorrowedPlaceError), since an assignment could put another member there.
+Value EmitUnionIsRef(const ref Compiler cg, Expr e)
+{
+    var types = cg.Types;
+    var ir = cg.Ir;
+    var n = cg.Tree.GetIs(e);
+    Value place = EmitRefPlace(cg, n.Operand);
+    string why = IsRefError(cg, n, place);
+    if (why.Length > 0)
+        Fail(cg, n.Operand.Loc, why);
+    int pattern = DeclTypeOf(cg, n.Type);
+    int index = UnionMemberIndex(cg, place.Type, pattern);
+    if (index < 0)
+        Fail(cg, cg.Tree.GetType(n.Type).Loc, "'" + types.Name(pattern) + "' is not a member of union '" + types.Name(place.Type) + "'");
+    string flag = ir.ICmp("eq", "i32", UnionTag(cg, place.Type, place.V), (index + 1).ToString());
+
+    string ty = LlvmType(cg, pattern);
+    string spare = ir.Alloca(ty, n.BindName + ".none");
+    ir.Allocas.Append("  store " + ty + " " + ZeroValue(cg, pattern) + ", ptr " + spare + "\n");
+    DeclareVar(cg, "$isref.none", pattern, spare);
+    MarkResetOnCleanup(cg);
+    string aliasSlot = ir.Alloca("ptr", n.BindName);
+    ir.Allocas.Append("  store ptr " + spare + ", ptr " + aliasSlot + "\n");
+    ir.Store("ptr", ir.Select(flag, "ptr", UnionPayload(cg, place.Type, place.V), spare), aliasSlot);
+    cg.Fn[0].Vars.Add(ScopeVar { Name = n.BindName, Type = pattern, Slot = aliasSlot, IsRef = true,
+                                 IsConst = n.Ref == RefKind.ConstRef || place.IsConst, Borrows = PlaceRoot(cg, n.Operand) });
+    if (ir.Debug)
+        DebugDeclare(cg, n.BindName, pattern, aliasSlot, true, 0);
+    return MakeBool(cg, flag);
+}
+
+// The union of 'is ref' as a place. For an element of an array or a slice, the array is held in a slot of its own until
+// the end of the scope, so the element stays where it is even if the variable it came from is assigned.
+Value EmitRefPlace(const ref Compiler cg, Expr operand)
+{
+    var types = cg.Types;
+    var ir = cg.Ir;
+    if (operand.Kind != ExprKind.Index)
+        return EmitExpr(cg, operand);
+    var ix = cg.Tree.GetIndex(operand);
+    Value obj = SettleCollection(cg, EmitExpr(cg, ix.Object));
+    if (types.IsStruct(obj.Type))
+        return EmitIndexerGet(cg, obj, ix.Index, operand.Loc); // a copy (IsRefError reports it)
+    if (types.IsArray(obj.Type) || types.IsSlice(obj.Type))
+    {
+        string ty = LlvmType(cg, obj.Type);
+        string holder = ir.Alloca(ty, "isref.array");
+        ir.Allocas.Append("  store " + ty + " " + ZeroValue(cg, obj.Type) + ", ptr " + holder + "\n");
+        StoreSlot(cg, obj.Type, holder, Consume(cg, obj), true);
+        DeclareVar(cg, "$isref.array", obj.Type, holder);
+        MarkResetOnCleanup(cg);
+        obj = Rvalue(obj.Type, ir.Load(ty, holder), false);
+    }
+    return EmitElement(cg, obj, ix.Index, ix.FromEnd, operand.Loc);
+}
+
+// The last declared variable is zeroed after its release at the end of its scope (it may be released again: a loop).
+void MarkResetOnCleanup(const ref Compiler cg)
+{
+    var vars = cg.Fn[0].Vars;
+    var last = vars.Get(vars.Count() - 1);
+    last.ResetOnCleanup = true;
+    vars.Set(vars.Count() - 1, last);
+}
+
+// Why 'is ref' / 'is const ref' cannot refer into 'place' (the checked or emitted subject), "" if it can.
+string IsRefError(const ref Compiler cg, IsExpr n, Value place)
+{
+    var types = cg.Types;
+    string kw = n.Ref == RefKind.ConstRef ? "'is const ref'" : "'is ref'";
+    if (types.IsUnknown(place.Type))
+        return "";
+    if (!IsUnionType(cg, place.Type))
+        return kw + " only works with a union (the name refers to the member inside it), not '" + types.Name(place.Type) +
+               "': write 'is T name' for a copy";
+    if (!place.IsLValue)
+        return kw + " needs a variable, a field or an array element that holds the union, not a computed value (a call or " +
+               "the indexer of a List return copies): write 'is T name' for a copy";
+    if (n.Ref == RefKind.Ref && place.IsConst)
+        return "the union is read-only here (a 'const ref' parameter, a constant or a captured variable): use 'is const ref' " +
+               "(or 'is T name' for a copy)";
+    return "";
+}
+
+// The variable at the bottom of a place: 'tiles' for tiles[i], this.tiles[i] and tiles[i].Next; "" if there is none.
+string PlaceRoot(const ref Compiler cg, Expr e)
+{
+    var tree = cg.Tree;
+    if (e.Kind == ExprKind.Name)
+        return tree.GetName(e).Name;
+    if (e.Kind == ExprKind.Member)
+    {
+        var m = tree.GetMember(e);
+        if (m.Object.Kind == ExprKind.This)
+            return m.Name;
+        return PlaceRoot(cg, m.Object);
+    }
+    if (e.Kind == ExprKind.Index)
+        return PlaceRoot(cg, tree.GetIndex(e).Object);
+    if (e.Kind == ExprKind.This)
+        return "this";
+    return "";
+}
+
+// The error for assigning 'target' (or passing it with 'ref') while a binding of 'is ref' refers into the same variable:
+// the assignment could put another member into the union, and the binding would then see that member's bytes as its own.
+// "" if no such binding exists.
+string BorrowedPlaceError(const ref Compiler cg, Expr target)
+{
+    string root = PlaceRoot(cg, target);
+    if (root.Length == 0)
+        return "";
+    var vars = cg.Fn[0].Vars;
+    for (int k = vars.Count() - 1; k >= 0; k -= 1)
+    {
+        var v = vars.Get(k);
+        if (v.IsRef && v.Borrows == root)
+        {
+            string name = v.Name.Contains(" (") ? v.Name.Substring(0, v.Name.IndexOf(" (")) : v.Name;
+            return "'" + root + "' cannot be changed while '" + name + "' refers into it ('is ref'): an assignment could put " +
+                   "another member into the union. Change it after the scope of '" + name + "', or bind a copy ('is T " + name + "')";
+        }
+    }
+    return "";
+}
+
 // Declares 'name' and, if 'flag' is true, copies the member into it.
 void BindUnionMember(const ref Compiler cg, int union, string slot, int member, string flag, string name)
 {

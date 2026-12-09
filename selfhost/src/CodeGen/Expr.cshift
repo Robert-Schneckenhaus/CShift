@@ -97,6 +97,9 @@ Value EmitExprKind(const ref Compiler cg, Expr e)
     {
         // 'ref x': the address of x is passed
         var n = cg.Tree.GetRefArg(e);
+        string busy = BorrowedPlaceError(cg, n.Operand);
+        if (busy.Length > 0)
+            Fail(cg, n.Operand.Loc, busy);
         Value o = EmitExpr(cg, n.Operand);
         if (!o.IsLValue)
             Fail(cg, e.Loc, RefArgError(cg, n.Operand));
@@ -1275,6 +1278,9 @@ Value EmitAssign(const ref Compiler cg, Expr e)
             HoldTemp(cg, dropped); // released at the end of the statement
         return Rvalue(types.Void, "", false);
     }
+    string busy = BorrowedPlaceError(cg, a.Target);
+    if (busy.Length > 0)
+        Fail(cg, a.Target.Loc, busy);
     Value target;
     if (a.Target.Kind == ExprKind.Index)
     {

@@ -1,0 +1,21 @@
+// Passing the variable with 'ref' while a binding of 'is ref' refers into it is an error too: the callee could put
+// another member into the union.
+// expect-error: 'u' cannot be changed while 'a' refers into it ('is ref')
+
+union Tile { int, string }
+
+void Reset(ref Tile t)
+{
+    t = "none";
+}
+
+int Main()
+{
+    Tile u = 1;
+    if (u is ref int a)
+    {
+        Reset(ref u);
+        return a;
+    }
+    return 0;
+}

@@ -81,6 +81,8 @@ foreach (var shape in shapes)
     Console.WriteLine(shape.Area());     // IShape's methods are dispatched on the tag
 
 if (s is Circle c) ...                   // the member again (a copy)
+if (s is ref Circle rc)                  // the member inside the union: no copy
+    rc.R *= 2;                           // changes s
 
 switch (s)
 {
@@ -96,6 +98,11 @@ switch (s)
 * A `switch` over a union without `default:` must handle every member (compile error otherwise), so adding a
   member shows every switch that has to handle it. A switch expression is the short form when every case gives a
   value: `double area = s switch { Circle c => Math.PI * c.R * c.R, Rect r => r.W * r.H };`
+* `is ref` changes a member where it is, for example in an array of unions:
+  `if (tiles[i] is ref TileAnimation anim) anim.Update(seconds);` (with `is TileAnimation anim` the update would go to
+  a copy). It needs the place of the union (a variable, a field, an element of an array; not the indexer of a `List`,
+  which gives a copy), and the array cannot be assigned while `anim` exists. `is const ref` reads without a copy
+  ([declarations](../spec/declarations.md#unions)).
 * The members can be any value types (`union Token { int, string, bool }`), each once. A union's size is the size of
   its largest member plus the tag.
 * A union that lists interfaces (`: IShape`) requires every member to implement them, and can call their methods

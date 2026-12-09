@@ -1704,7 +1704,8 @@ struct Parser
                 // 'x is not P' negates a pattern ('not' is contextual: it counts only when a pattern follows)
                 bool negated = false;
                 if (Check(TokenKind.Ident) && Cur().Text == "not" &&
-                    (PeekKind(1) == TokenKind.Ident || PeekKind(1) == TokenKind.KwNull))
+                    (PeekKind(1) == TokenKind.Ident || PeekKind(1) == TokenKind.KwNull || PeekKind(1) == TokenKind.KwRef ||
+                     PeekKind(1) == TokenKind.KwConst))
                 {
                     Advance();
                     negated = true;
@@ -1737,10 +1738,25 @@ struct Parser
                 }
                 var isNode = IsExpr { Operand = lhs };
                 isNode.Negated = negated;
+                SourceLoc refLoc = Cur().Loc;
+                if (Check(TokenKind.KwConst) && PeekKind(1) == TokenKind.KwRef)
+                {
+                    Advance();
+                    Advance();
+                    isNode.Ref = RefKind.ConstRef;
+                }
+                else if (Match(TokenKind.KwRef))
+                    isNode.Ref = RefKind.Ref;
+                if (isNode.Ref != RefKind.None && negated)
+                    return error("'is not' cannot bind by 'ref' (the name has no member to refer to where it does not match): " +
+                                 "write 'is ref T name'", refLoc.Pack());
                 isNode.Type = try ParseType();
                 isNode.BindName = "";
                 if (Check(TokenKind.Ident))
                     isNode.BindName = Advance().Text;
+                if (isNode.Ref != RefKind.None && isNode.BindName.Length == 0)
+                    return error("'is " + (isNode.Ref == RefKind.ConstRef ? "const ref" : "ref") + " T' needs a name after the type " +
+                                 "(without one, write 'is T')", refLoc.Pack());
                 lhs = Tree.AddIs(loc, isNode);
                 continue;
             }

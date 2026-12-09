@@ -1,0 +1,17 @@
+// While a binding of 'is ref' refers into a union, the variable that holds it cannot be assigned: the assignment could
+// put another member there.
+// expect-error: 'tiles' cannot be changed while 'a' refers into it ('is ref')
+
+union Tile { int, string }
+
+int Main()
+{
+    var tiles = new Tile[2];
+    tiles[0] = 1;
+    if (tiles[0] is ref int a)
+    {
+        tiles[1] = "two";
+        a += 1;
+    }
+    return 0;
+}
