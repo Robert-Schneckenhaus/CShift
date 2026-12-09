@@ -179,6 +179,8 @@ Value CheckName(const ref Compiler cg, Expr e)
         CheckError(cg, e.Loc, "'" + n.Name + "' is not assigned here: 'x is not T " + n.Name + "' assigns it only where the pattern " +
                               "matched (the 'else' branch, or after the 'if' when its branch returns, breaks, continues " +
                               "or assigns it directly)");
+    else if (FindLocal(cg, n.Name + OperandOnly) >= 0)
+        CheckError(cg, e.Loc, OperandOnlyError(n.Name));
     else
         CheckError(cg, e.Loc, "undefined name '" + n.Name + "'");
     return UnknownValue(cg);
@@ -928,10 +930,9 @@ Value CheckIs(const ref Compiler cg, Expr e)
     var types = cg.Types;
     var n = cg.Tree.GetIs(e);
     Value boolean = Rvalue(types.Bool, "", false);
-    if (n.Negated && n.BindName.Length > 0 && cg.St[0].GuardIs != e.Index)
-        CheckError(cg, e.Loc, "'is not' can only bind '" + n.BindName + "' as the whole condition of an 'if' (then '" + n.BindName +
-                              "' is usable in the 'else' branch, and after the 'if' if its branch returns, breaks or continues)");
-    cg.St[0].GuardIs = -1;
+    string why = IsNotBindingError(cg, e);
+    if (why.Length > 0)
+        CheckError(cg, e.Loc, why);
     Value subj = CheckRValue(cg, n.Operand);
     int bound = types.Unknown;
     int t = subj.Type;

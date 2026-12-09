@@ -106,7 +106,19 @@ if (colors.TryGet(color) is not uint8 index)
 pixels[i] = index;               // assigned on both paths
 ```
 
-A binding under `is not` is only allowed as the whole condition of an `if`.
+The pattern can also start a chain of `||`: the operands after it only run when it matched, so they can use the
+binding, and so can the `else` branch and the code after an `if` whose branch cannot complete:
+
+```csharp
+if (level.GetTile(x, y - 17) is not TileInfo upper || upper.GetType() != TileType.Platform)
+    return;                      // no tile, or not a platform: 'upper' is not assigned here
+Stand(upper);                    // a platform
+```
+
+Any operand of the `||` chain can be such a pattern (`a is not int n || b is not string s || s.Length > n`). The
+variable of a plain `is` in an operand (`... || c is int k && k > 0`) is only usable in that operand.
+
+A binding under `is not` is only allowed in the condition of an `if`, alone or as an operand of `||`.
 
 ## `try`
 

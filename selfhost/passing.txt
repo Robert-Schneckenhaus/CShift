@@ -118,9 +118,12 @@ err_interface_variable.cshift
 err_interp_brace.cshift
 err_interp_empty.cshift
 err_interp_struct.cshift
+err_is_not_and.cshift
 err_is_not_assigned_conditionally.cshift
 err_is_not_assigned_reads_itself.cshift
 err_is_not_binding.cshift
+err_is_not_or_other.cshift
+err_is_not_or_then.cshift
 err_is_not_unassigned.cshift
 err_lambda_assign_capture.cshift
 err_lambda_inference.cshift
@@ -216,6 +219,7 @@ indexer_copy_ok.cshift
 interface_params.cshift
 is_not.cshift
 is_not_assigned_in_branch.cshift
+is_not_or.cshift
 lambdas.cshift
 lang_additions.cshift
 link_extern.cshift

@@ -165,33 +165,35 @@ void CheckCondition(const ref Compiler cg, Expr e)
         CheckError(cg, e.Loc, why);
 }
 
-// 'if (x is not T v)' binds v in the enclosing scope, not visible in the 'if' branch until 'v = value;' (see EmitIf and
-// RevealGuard). After the 'if' it is visible when the branch cannot complete or assigns it.
+// 'if (x is not T v)' and 'if (x is not T v || ...)' bind v in the enclosing scope, not visible in the 'if' branch until
+// 'v = value;' (see GuardPatterns, EmitIf and RevealGuard). After the 'if' it is visible when the branch cannot complete
+// or assigns it.
 void CheckIf(const ref Compiler cg, Stmt s)
 {
     var n = cg.Tree.GetIf(s);
-    bool guard = n.Cond.Kind == ExprKind.Is && cg.Tree.GetIs(n.Cond).Negated && cg.Tree.GetIs(n.Cond).BindName.Length > 0;
+    Expr[] guards = GuardPatterns(cg, n.Cond);
+    bool guard = guards.Length > 0;
+    int declared = cg.Fn[0].Vars.Count();
+    var outerIs = cg.St[0].GuardIs;
     if (guard)
-        cg.St[0].GuardIs = n.Cond.Index;
+        cg.St[0].GuardIs = GuardIndices(guards);
     else
         PushScope(cg);
     CheckCondition(cg, n.Cond);
+    cg.St[0].GuardIs = outerIs;
     bool reached = cg.Fn[0].Live;
-    int bound = cg.Fn[0].Vars.Count() - 1;
-    if (guard && bound >= 0)
-        SetVarVisible(cg, bound, false);
-    var outerGuard = EnterGuardBranch(cg, guard ? bound : -1, n);
+    int[] bound = GuardBindings(cg, guards, declared);
+    SetGuardsVisible(cg, bound, false);
+    var outerGuard = EnterGuardBranch(cg, bound, guards, n);
     CheckBranch(cg, n.Then);
-    bool thenAssigned = guard && bound >= 0 && IsVarVisible(cg, bound);
+    bool[] thenAssigned = GuardsVisible(cg, bound);
     LeaveGuardBranch(cg, outerGuard);
     bool thenLive = cg.Fn[0].Live;
-    if (guard && bound >= 0)
-        SetVarVisible(cg, bound, true); // assigned in the 'else' branch
+    SetGuardsVisible(cg, bound, true); // assigned in the 'else' branch
     cg.Fn[0].Live = reached;
     if (!n.Else.IsNull())
         CheckBranch(cg, n.Else);
-    if (guard && bound >= 0)
-        SetVarVisible(cg, bound, !thenLive || thenAssigned); // after the 'if' only when its branch does not go on there or assigns it
+    RevealAfterIf(cg, bound, thenAssigned, thenLive); // after the 'if' only when its branch does not go on there or assigns it
     cg.Fn[0].Live = thenLive || cg.Fn[0].Live;
     if (!guard)
         PopScope(cg, false);
