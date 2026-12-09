@@ -34,7 +34,18 @@ if [ ! -x "$compiler" ]; then
     echo "downloading stage 0: $archive (v$VERSION from $REPO)" >&2
     gh release download "v$VERSION" --repo "$REPO" --pattern "$archive" --dir "$OUT" --clobber >&2
     case "$archive" in
-        *.zip)    (cd "$OUT" && unzip -q -o "$archive") ;;
+        *.zip)
+            # unzip is not always installed (MSYS2 on GitHub's runners): bsdtar and the tar.exe of Windows read zip too
+            if command -v unzip > /dev/null 2>&1; then
+                (cd "$OUT" && unzip -q -o "$archive")
+            elif command -v bsdtar > /dev/null 2>&1; then
+                (cd "$OUT" && bsdtar -xf "$archive")
+            elif [ -x /c/Windows/System32/tar.exe ]; then
+                (cd "$OUT" && /c/Windows/System32/tar.exe -xf "$archive")
+            else
+                echo "error: cannot unpack $archive: install unzip" >&2
+                exit 1
+            fi ;;
         *.tar.xz) tar -xJf "$OUT/$archive" -C "$OUT" ;;
     esac
     rm -f "$OUT/$archive"
