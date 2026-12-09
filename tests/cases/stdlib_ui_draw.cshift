@@ -77,6 +77,14 @@ int Main()
     canvas.CutOutsideCircle(20.0, 15.0, 6.0);
     edge = (int)image.GetPixel(24, 19).A;
     Check(image.GetPixel(20, 15).Equals(white) && image.GetPixel(0, 0).A == 0 && image.GetPixel(39, 29).A == 0 && edge > 0 && edge < 255, "cut outside circle " + edge.ToString());
+    // with a background color (the screen itself), cutting paints it: at the edge of a circle mixed, still opaque
+    canvas.Clear(white);
+    canvas.Background = Color.Black();
+    canvas.CutRect(Rect.Create(0, 0, 4, 4));
+    canvas.CutCircle(20.0, 15.0, 6.0);
+    var mixed = image.GetPixel(24, 19);
+    Check(image.GetPixel(1, 1).Equals(Color.Black()) && image.GetPixel(20, 15).Equals(Color.Black()) && image.GetPixel(30, 5).Equals(white) && mixed.A == 255 && mixed.R > 0 && mixed.R < 255, "cut to the background " + mixed.ToString());
+    canvas.Background = Color.Transparent();
     // the hole of a layer drawn over a red image shows the red
     var under = Image.Create(40, 30, red);
     var layer = Image.Create(40, 30, Color.FromArgb(255, 0, 0, 0));

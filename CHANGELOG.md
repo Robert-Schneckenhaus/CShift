@@ -10,6 +10,9 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 - Drawing with `Canvas` on a transparent image (a layer that is drawn over something else later) keeps smooth edges
   smooth: a circle's rim becomes partly transparent in its own color instead of dark and opaque, and a half
   transparent color over a transparent pixel stays half transparent.
+- `Canvas.Background`: what `CutRect`, `CutCircle` and `CutOutsideCircle` leave where they cut. Transparent by default
+  (holes in a layer); on the screen itself, where transparency shows nothing, `canvas.Background = Color.Black()` makes
+  them paint black (with a smooth edge).
 
 ## [0.57] - 2026-12-09
 

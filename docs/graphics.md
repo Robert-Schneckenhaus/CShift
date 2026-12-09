@@ -132,7 +132,7 @@ there.
 | `FillRect(rect, color)`, `StrokeRect(rect, width, color)` | rectangles |
 | `FillRoundRect`, `StrokeRoundRect` | rounded rectangles (smooth edges) |
 | `FillCircle(cx, cy, r, color)`, `StrokeCircle(cx, cy, r, width, color)`, `Line(x0, y0, x1, y1, width, color)` | smooth circles, outlines of circles (inside the radius) and lines; the coordinates may lie between pixels |
-| `CutRect(rect)`, `CutCircle(cx, cy, r)`, `CutOutsideCircle(cx, cy, r)` | make pixels transparent (a circle with a smooth edge): holes in a layer drawn over the scene with `DrawImage` (darkness with the light of a torch), or a round picture |
+| `CutRect(rect)`, `CutCircle(cx, cy, r)`, `CutOutsideCircle(cx, cy, r)` | make pixels transparent (a circle with a smooth edge): holes in a layer drawn over the scene with `DrawImage` (darkness with the light of a torch), or a round picture; with `canvas.Background = Color.Black()` they paint that color instead (on the screen itself, where transparency shows nothing) |
 | `Plot(x, y, color)`, `PixelLine`, `PixelCircle`, `FillPixelCircle` | exact pixels without smooth edges, for pixel art |
 | `Text(font, x, y, text, color)` | text (returns its width) |
 | `DrawImage(image, x, y)` | a whole image, blended by the alpha of its pixels |
