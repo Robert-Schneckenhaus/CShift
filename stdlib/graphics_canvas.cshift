@@ -202,6 +202,34 @@ struct Canvas
         }
     }
 
+    /// Draws the outline of a circle `width` pixels thick (smooth edges), inside the radius: the same circle filled
+    /// with [Canvas.FillCircle] gets a border. The center may lie between pixels.
+    void StrokeCircle(double cx, double cy, double radius, double width, Color color)
+    {
+        if (width >= radius)
+        {
+            FillCircle(cx, cy, radius, color);
+            return;
+        }
+        if (width <= 0 || radius <= 0)
+            return;
+        double inner = radius - width;
+        var area = Rect.FromEdges((int)Math.Floor(cx - radius), (int)Math.Floor(cy - radius),
+            (int)Math.Ceiling(cx + radius) + 1, (int)Math.Ceiling(cy + radius) + 1).Intersect(Clip);
+        for (var y = area.Y; y < area.Y + area.Height; y += 1)
+        {
+            for (var x = area.X; x < area.X + area.Width; x += 1)
+            {
+                double px = (double)x + 0.5 - cx;
+                double py = (double)y + 0.5 - cy;
+                double d = Math.Sqrt(px * px + py * py);
+                double cover = Math.Clamp(radius - d + 0.5, 0.0, 1.0) - Math.Clamp(inner - d + 0.5, 0.0, 1.0);
+                if (cover > 0)
+                    Blend(x, y, color, (int)(cover * 255.0 + 0.5));
+            }
+        }
+    }
+
     /// Draws a line `width` pixels thick with round ends (smooth edges); coordinates may lie between pixels.
     void Line(double x0, double y0, double x1, double y1, double width, Color color)
     {

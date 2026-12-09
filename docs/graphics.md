@@ -131,7 +131,7 @@ there.
 | `Clear(color)` | the whole image (ignores the clip) |
 | `FillRect(rect, color)`, `StrokeRect(rect, width, color)` | rectangles |
 | `FillRoundRect`, `StrokeRoundRect` | rounded rectangles (smooth edges) |
-| `FillCircle(cx, cy, r, color)`, `Line(x0, y0, x1, y1, width, color)` | smooth circles and lines; the coordinates may lie between pixels |
+| `FillCircle(cx, cy, r, color)`, `StrokeCircle(cx, cy, r, width, color)`, `Line(x0, y0, x1, y1, width, color)` | smooth circles, outlines of circles (inside the radius) and lines; the coordinates may lie between pixels |
 | `Plot(x, y, color)`, `PixelLine`, `PixelCircle`, `FillPixelCircle` | exact pixels without smooth edges, for pixel art |
 | `Text(font, x, y, text, color)` | text (returns its width) |
 | `DrawImage(image, x, y)` | a whole image, blended by the alpha of its pixels |
