@@ -6,6 +6,11 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Standard library
+- Drawing with `Canvas` on a transparent image (a layer that is drawn over something else later) keeps smooth edges
+  smooth: a circle's rim becomes partly transparent in its own color instead of dark and opaque, and a half
+  transparent color over a transparent pixel stays half transparent.
+
 ## [0.57] - 2026-12-09
 
 ### Language

@@ -85,6 +85,16 @@ int Main()
     var underCanvas = Canvas.Create(under);
     underCanvas.DrawImage(layer, 0, 0);
     Check(under.GetPixel(20, 15).Equals(red) && under.GetPixel(2, 2).Equals(Color.FromRgb(0, 0, 0)), "layer with a hole");
+    // drawing on a transparent image: a smooth edge keeps the color and becomes partly transparent (not dark)
+    var clear = Image.Create(40, 30);
+    var clearCanvas = Canvas.Create(clear);
+    clearCanvas.FillCircle(20.0, 15.0, 6.0, red);
+    var rim = clear.GetPixel(24, 19);
+    Check(clear.GetPixel(20, 15).Equals(red) && clear.GetPixel(0, 0).A == 0 && rim.A > 0 && rim.A < 255 && rim.R == 255 && rim.G == 0, "soft edge on a transparent image " + rim.ToString());
+    clearCanvas.FillRect(Rect.Create(0, 0, 4, 4), Color.FromArgb(128, 0, 0, 255));
+    clearCanvas.FillRect(Rect.Create(0, 0, 4, 4), Color.FromArgb(128, 0, 0, 255));
+    var twice = clear.GetPixel(1, 1);
+    Check(twice.B == 255 && twice.A > 180 && twice.A < 200, "half transparent twice " + twice.ToString());
     canvas.Clear(white);
     canvas.Line(0.0, 25.5, 40.0, 25.5, 1.0, red);
     Check(image.GetPixel(20, 25).Equals(red) && image.GetPixel(20, 22).Equals(white), "line");

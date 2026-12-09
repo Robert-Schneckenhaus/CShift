@@ -64,6 +64,19 @@ struct Canvas
         int dr = (int)((dst >> 16) & 0xFFu);
         int dg = (int)((dst >> 8) & 0xFFu);
         int db = (int)(dst & 0xFFu);
+        int da = (int)(dst >> 24);
+        if (da < 255)
+        {
+            // a pixel that is (partly) transparent, in a layer drawn over something else later: the color goes over it,
+            // and what shows through stays transparent (a smooth edge on a transparent image stays smooth, not dark)
+            int below = da * (255 - alpha) / 255;
+            int outA = alpha + below;
+            int outR = ((int)color.R * alpha + dr * below) / outA;
+            int outG = ((int)color.G * alpha + dg * below) / outA;
+            int outB = ((int)color.B * alpha + db * below) / outA;
+            Target.Pixels[index] = ((uint32)outA << 24) | ((uint32)outR << 16) | ((uint32)outG << 8) | (uint32)outB;
+            return;
+        }
         int r = dr + ((int)color.R - dr) * alpha / 255;
         int g = dg + ((int)color.G - dg) * alpha / 255;
         int b = db + ((int)color.B - db) * alpha / 255;
