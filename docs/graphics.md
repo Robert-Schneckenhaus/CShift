@@ -11,7 +11,7 @@ frame rate. There is nothing to install and no C library to link. Sound is a sep
 |---|---|
 | `System.Drawing` | the basic types: `Color`, `Point`, `Size`, `Rect`, `Vector2` |
 | `System.Image` | `Image` (the pixels) and the files PNG, BMP and PPM ([stdlib.md](stdlib.md)) |
-| `System.Graphics` | `Window`, `Input`, `Key`, `Canvas`, `Font`, `SpriteSheet`, `Flip`, `Scaling`, `Cursor`, `Clipboard` |
+| `System.Graphics` | `Window`, `Input`, `Key`, `Canvas`, `Font`, `SpriteSheet`, `Flip`, `Rotation`, `Scaling`, `Cursor`, `Clipboard` |
 | `System.Ui` | buttons, text boxes and the other widgets ([ui.md](ui.md)); built on System.Graphics |
 
 `cshiftc new game2d` ([cli.md](cli.md#new-game2d)) makes a project that starts with all of this.
@@ -137,6 +137,7 @@ there.
 | `DrawImage(image, x, y)` | a whole image, blended by the alpha of its pixels |
 | `DrawImage(image, source, x, y)`, `DrawImage(image, source, target)` | a part of an image (a tile), unscaled or scaled (nearest pixel) |
 | `DrawImage(image, source, x, y, flip)`, `DrawImage(image, source, target, flip)` | mirrored: `Flip.Horizontal`, `Flip.Vertical`, `Flip.Both` |
+| `DrawImage(image, source, x, y, rotation)`, `DrawImage(image, source, x, y, flip, rotation)`, `DrawImage(image, source, target, flip, rotation)` | turned clockwise by quarter turns: `Rotation.Right90`, `Rotation.Half`, `Rotation.Left90` (mirrored first, then turned; a quarter turn swaps width and height) |
 
 A camera is a position that is subtracted from what the game draws: `canvas.DrawImage(tile, src, x - cameraX, y - cameraY)`.
 
@@ -146,6 +147,7 @@ A camera is a position that is subtracted from what the game draws: `canvas.Draw
 var sheet = SpriteSheet.Create(try Image.Load("hero.png"), 16, 16);   // frames of 16 x 16 pixels
 int frame = (int)(time * 8.0) % 4;                                     // 8 frames a second
 sheet.Draw(ref canvas, frame, x, y, lookingLeft ? Flip.Horizontal : Flip.None);
+sheet.Draw(ref canvas, frame, x, y, Rotation.Right90);                // turned by a quarter turn
 ```
 
 A `SpriteSheet` cuts an image into frames of the same size, row by row (`Spacing` for pixels between them).

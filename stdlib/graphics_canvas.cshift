@@ -398,6 +398,63 @@ struct Canvas
         DrawImage(image, source, Rect.Create(x, y, source.Width, source.Height), flip);
     }
 
+    /// Draws the part `source` of an image unscaled with its top left corner at (x, y), turned by `rotation`: a quarter
+    /// turn draws it `source.Height` wide and `source.Width` tall.
+    void DrawImage(const ref Image image, Rect source, int x, int y, Rotation rotation)
+    {
+        DrawImage(image, source, x, y, Flip.None, rotation);
+    }
+
+    /// Draws the part `source` of an image unscaled at (x, y), mirrored by `flip` and then turned by `rotation` (a tile
+    /// of a map that stores its orientation).
+    void DrawImage(const ref Image image, Rect source, int x, int y, Flip flip, Rotation rotation)
+    {
+        bool quarter = rotation == Rotation.Right90 || rotation == Rotation.Left90;
+        var target = quarter ? Rect.Create(x, y, source.Height, source.Width) : Rect.Create(x, y, source.Width, source.Height);
+        DrawImage(image, source, target, flip, rotation);
+    }
+
+    /// Draws the part `source` of an image scaled to `target` (nearest neighbour), mirrored by `flip` and then turned
+    /// clockwise by `rotation`. With a quarter turn the width of `target` takes the height of `source`. Blended by the
+    /// alpha of its pixels; the part must lie inside the image.
+    void DrawImage(const ref Image image, Rect source, Rect target, Flip flip, Rotation rotation)
+    {
+        // a half turn is the image mirrored both ways, a quarter turn to the left one to the right after a half turn
+        int f = (int)flip;
+        if (rotation == Rotation.Half || rotation == Rotation.Left90)
+            f = f ^ (int)Flip.Both;
+        if (rotation == Rotation.None || rotation == Rotation.Half)
+        {
+            DrawImage(image, source, target, (Flip)f);
+            return;
+        }
+        var src = source.Intersect(Rect.Create(0, 0, image.Width, image.Height));
+        if (src.IsEmpty() || target.IsEmpty() || !src.Equals(source))
+            return;
+        var area = target.Intersect(Clip);
+        bool flipX = (f & (int)Flip.Horizontal) != 0;
+        bool flipY = (f & (int)Flip.Vertical) != 0;
+        // a quarter turn to the right: the column u of the target is the row (height - 1 - u) of the mirrored part, its
+        // row v the column v
+        for (var py = area.Y; py < area.Bottom(); py += 1)
+        {
+            int v = (int)(((int64)(py - target.Y) * 2 + 1) * src.Width / ((int64)target.Height * 2));
+            int sx = flipX ? src.Right() - 1 - v : src.X + v;
+            int row = py * Target.Width;
+            for (var px = area.X; px < area.Right(); px += 1)
+            {
+                int u = (int)(((int64)(px - target.X) * 2 + 1) * src.Height / ((int64)target.Width * 2));
+                int iy = src.Height - 1 - u;
+                int sy = flipY ? src.Bottom() - 1 - iy : src.Y + iy;
+                uint32 p = image.Pixels[sy * image.Width + sx];
+                if ((p >> 24) == 255u)
+                    Target.Pixels[row + px] = p;
+                else if ((p >> 24) > 0u)
+                    Blend(px, py, Color.FromArgb(p), 255);
+            }
+        }
+    }
+
     // ---- pixel art: exact pixels, no smooth edges ----
 
     /// Paints one pixel (blended by the alpha of the color).
@@ -515,6 +572,25 @@ enum Flip : int32
     Both = 3
 }
 
+/// How an image is turned when it is drawn ([Canvas.DrawImage] with a rotation): clockwise, in quarter turns. A quarter
+/// turn swaps the width and the height of what is drawn.
+///
+/// ```
+/// canvas.DrawImage(tiles, Rect.Create(16, 0, 16, 16), x, y, Rotation.Right90);
+/// canvas.DrawImage(tiles, tile, x, y, Flip.Horizontal, Rotation.Left90);   // mirrored first, then turned
+/// ```
+enum Rotation : int32
+{
+    /// As it is.
+    None = 0,
+    /// A quarter turn clockwise: the top edge becomes the right edge.
+    Right90 = 1,
+    /// A half turn (the same as [Flip.Both]).
+    Half = 2,
+    /// A quarter turn counterclockwise: the top edge becomes the left edge.
+    Left90 = 3
+}
+
 /// An image cut into frames of the same size, from left to right and top to bottom: the tiles of a map, the frames of
 /// an animation.
 ///
@@ -581,6 +657,18 @@ struct SpriteSheet
     void Draw(ref Canvas canvas, int index, int x, int y, Flip flip)
     {
         canvas.DrawImage(Image, Frame(index), x, y, flip);
+    }
+
+    /// Draws frame `index` at (x, y), turned by `rotation`.
+    void Draw(ref Canvas canvas, int index, int x, int y, Rotation rotation)
+    {
+        canvas.DrawImage(Image, Frame(index), x, y, rotation);
+    }
+
+    /// Draws frame `index` at (x, y), mirrored by `flip` and then turned by `rotation`.
+    void Draw(ref Canvas canvas, int index, int x, int y, Flip flip, Rotation rotation)
+    {
+        canvas.DrawImage(Image, Frame(index), x, y, flip, rotation);
     }
 }
 

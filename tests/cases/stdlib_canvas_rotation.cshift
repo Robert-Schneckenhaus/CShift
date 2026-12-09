@@ -1,0 +1,101 @@
+// Standard library: Canvas.DrawImage turned by quarter turns (Rotation), also mirrored first (Flip), scaled, clipped,
+// and SpriteSheet.Draw with a rotation. The image is 3 x 2 pixels, each of its own color:
+//   a b c
+//   d e f
+// skip-target: m68k (no pixels are drawn on the Amiga)
+// expect-stdout: right da,eb,fc
+// expect-stdout: half fed,cba
+// expect-stdout: left cf,be,ad
+// expect-stdout: none abc,def
+// expect-stdout: flip-right fc,eb,da
+// expect-stdout: scaled ok
+// expect-stdout: clipped ok
+// expect-stdout: sheet ok
+// expect-exit: 0
+
+using System;
+using System.Drawing;
+using System.Graphics;
+using System.Image;
+
+// the color of pixel n (0 = a ... 5 = f)
+Color Shade(int n)
+{
+    return Color.FromRgb(10 + n * 40, 0, 0);
+}
+
+Image Letters()
+{
+    var image = Image.Create(3, 2);
+    for (var n = 0; n < 6; n += 1)
+        image.SetPixel(n % 3, n / 3, Shade(n));
+    return image;
+}
+
+// the letters of the pixels of the target, rows separated by ','; '.' is the background
+string Read(Image target, int width, int height)
+{
+    var sb = StringBuilder.Create();
+    for (var y = 0; y < height; y += 1)
+    {
+        if (y > 0)
+            sb.Append(",");
+        for (var x = 0; x < width; x += 1)
+        {
+            int red = (int)target.GetPixel(x, y).R;
+            sb.Append(red == 0 ? "." : ((char)('a' + (red - 10) / 40)).ToString());
+        }
+    }
+    return sb.ToString();
+}
+
+string Drawn(Rotation rotation, Flip flip)
+{
+    var letters = Letters();
+    var target = Image.Create(3, 3, Color.Black());
+    var canvas = Canvas.Create(target);
+    canvas.DrawImage(letters, Rect.Create(0, 0, 3, 2), 0, 0, flip, rotation);
+    bool quarter = rotation == Rotation.Right90 || rotation == Rotation.Left90;
+    return Read(target, quarter ? 2 : 3, quarter ? 3 : 2);
+}
+
+int Main()
+{
+    int failures = 0;
+    Console.WriteLine("right " + Drawn(Rotation.Right90, Flip.None));
+    Console.WriteLine("half " + Drawn(Rotation.Half, Flip.None));
+    Console.WriteLine("left " + Drawn(Rotation.Left90, Flip.None));
+    Console.WriteLine("none " + Drawn(Rotation.None, Flip.None));
+    Console.WriteLine("flip-right " + Drawn(Rotation.Right90, Flip.Horizontal));
+
+    // scaled 2x: the quarter turn of 3 x 2 drawn into 4 x 6
+    var letters = Letters();
+    var big = Image.Create(4, 6, Color.Black());
+    var canvas = Canvas.Create(big);
+    canvas.DrawImage(letters, Rect.Create(0, 0, 3, 2), Rect.Create(0, 0, 4, 6), Flip.None, Rotation.Right90);
+    bool scaled = Read(big, 4, 6) == "ddaa,ddaa,eebb,eebb,ffcc,ffcc";
+    Console.WriteLine(scaled ? "scaled ok" : "scaled " + Read(big, 4, 6));
+    if (!scaled)
+        failures += 1;
+
+    // clipped: only the part inside of Clip is drawn, at its place
+    var small = Image.Create(2, 3, Color.Black());
+    var c2 = Canvas.Create(small);
+    c2.Clip = Rect.Create(1, 1, 1, 2);
+    c2.DrawImage(letters, Rect.Create(0, 0, 3, 2), 0, 0, Rotation.Right90);
+    bool clipped = Read(small, 2, 3) == "..,.b,.c";
+    Console.WriteLine(clipped ? "clipped ok" : "clipped " + Read(small, 2, 3));
+    if (!clipped)
+        failures += 1;
+
+    // a sprite sheet of two frames of 1 x 2 (the columns a/d and b/e), frame 1 turned to the left
+    var sheet = SpriteSheet.Create(letters, 1, 2);
+    var line = Image.Create(2, 1, Color.Black());
+    var c3 = Canvas.Create(line);
+    sheet.Draw(ref c3, 1, 0, 0, Rotation.Left90);
+    bool sheetOk = Read(line, 2, 1) == "be";
+    Console.WriteLine(sheetOk ? "sheet ok" : "sheet " + Read(line, 2, 1));
+    if (!sheetOk)
+        failures += 1;
+    return failures;
+}
