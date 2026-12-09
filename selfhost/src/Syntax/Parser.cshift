@@ -743,7 +743,8 @@ struct Parser
         return NewType(TypeRefKind.Named, loc, path.ToArray(), args.ToArray(), TypeRef { });
     }
 
-    // A type argument: a type, or a number (the size in Fixed<int, 16>).
+    // A type argument: a type, or a number (the size in Fixed<int, 16>), or 'ref T' / 'const ref T' (a parameter of
+    // Action/Func, checked when the type is resolved).
     Error<TypeRef> ParseTypeArg()
     {
         if (Check(TokenKind.IntLit))
@@ -751,7 +752,23 @@ struct Parser
             Token n = Advance();
             return NewType(TypeRefKind.Number, n.Loc, new string[] { n.IntValue.ToString() }, new TypeRef[0], TypeRef { });
         }
-        return ParseType();
+        var kind = RefKind.None;
+        if (Check(TokenKind.KwConst) && PeekKind(1) == TokenKind.KwRef)
+        {
+            Advance();
+            Advance();
+            kind = RefKind.ConstRef;
+        }
+        else if (Match(TokenKind.KwRef))
+            kind = RefKind.Ref;
+        TypeRef t = try ParseType();
+        if (kind != RefKind.None)
+        {
+            var node = Tree.GetType(t);
+            node.Ref = kind;
+            Tree.SetType(t, node);
+        }
+        return t;
     }
 
     Error<TypeRef> ParseType()
@@ -2195,7 +2212,8 @@ struct Parser
         return false;
     }
 
-    // x => body, (x, y) => body, (int x, string y) => body, () => body; body: an expression or a block.
+    // x => body, (x, y) => body, (int x, string y) => body, (ref Player p) => body, () => body; body: an expression or
+    // a block.
     Error<Expr> ParseLambda()
     {
         SourceLoc loc = Cur().Loc;
@@ -2213,6 +2231,14 @@ struct Parser
                 do
                 {
                     var p = Param { Loc = Cur().Loc };
+                    if (Check(TokenKind.KwConst) && PeekKind(1) == TokenKind.KwRef)
+                    {
+                        Advance();
+                        Advance();
+                        p.Ref = RefKind.ConstRef;
+                    }
+                    else if (Match(TokenKind.KwRef))
+                        p.Ref = RefKind.Ref;
                     if (Check(TokenKind.Ident) && (PeekKind(1) == TokenKind.Comma || PeekKind(1) == TokenKind.RParen))
                     {
                         p.NameLoc = Cur().Loc;

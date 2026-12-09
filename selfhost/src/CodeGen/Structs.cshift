@@ -449,7 +449,7 @@ Value ThisValue(const ref Compiler cg, SourceLoc loc)
 {
     if (cg.Fn[0].ThisSlot == null || cg.Fn[0].ThisSlot.Length == 0)
         Fail(cg, loc, "'this' is not available in a static context");
-    return Lvalue(CurrentOwner(cg), cg.Ir.Load("ptr", cg.Fn[0].ThisSlot), false);
+    return Lvalue(CurrentOwner(cg), cg.Ir.Load("ptr", cg.Fn[0].ThisSlot), ThisIsLambdaCopy(cg));
 }
 
 // ---------------------------------------------------------------------------

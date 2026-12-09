@@ -1,4 +1,4 @@
-// expect-error: has ref parameters
+// expect-error: cannot convert function 'Bump' to 'Action<int32>': 'Bump' has the signature Action<ref int32>
 void Bump(ref int x)
 {
     x += 1;

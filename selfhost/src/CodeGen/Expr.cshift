@@ -1343,6 +1343,9 @@ Value EmitAssign(const ref Compiler cg, Expr e)
         if (a.Target.Kind == ExprKind.Name && FindLocal(cg, cg.Tree.GetName(a.Target).Name) < 0 && IsOuterName(cg, cg.Tree.GetName(a.Target).Name))
             Fail(cg, e.Loc, "cannot assign to '" + cg.Tree.GetName(a.Target).Name + "': a lambda gets a read-only copy of the variables " +
                                 "it uses (return the new value instead)");
+        string thisField = ThisIsLambdaCopy(cg) ? ThisFieldOf(cg, a.Target) : "";
+        if (thisField.Length > 0)
+            Fail(cg, e.Loc, LambdaThisError(cg, "assign to '" + thisField + "'"));
         Fail(cg, e.Loc, "cannot assign to a read-only value (a constant or a 'const ref' parameter)");
     }
 

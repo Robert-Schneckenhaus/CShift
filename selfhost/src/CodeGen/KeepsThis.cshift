@@ -92,6 +92,49 @@ string RefArgError(const ref Compiler cg, Expr operand)
     return "'ref' can only be applied to a variable, field or element";
 }
 
+// In the body of a lambda, 'this' is the lambda's own copy of the struct, and it is read-only like the variables the
+// lambda captured: a change would go to the copy and be lost. (The code generator compiles the body as a function of
+// its own: LambdaId; the checker checks it in place: LambdaVars.)
+bool ThisIsLambdaCopy(const ref Compiler cg)
+{
+    return cg.Fn[0].LambdaId > 0 || cg.Fn[0].LambdaVars > 0;
+}
+
+// The field of 'this' that assigning to 'target' changes, or "": '_position.X' and 'this._position.X' give '_position'.
+string ThisFieldOf(const ref Compiler cg, Expr target)
+{
+    var e = target;
+    string field = "";
+    while (e.Kind == ExprKind.Member || e.Kind == ExprKind.Index)
+    {
+        if (e.Kind == ExprKind.Member)
+        {
+            var m = cg.Tree.GetMember(e);
+            field = m.Name;
+            e = m.Object;
+        }
+        else
+            e = cg.Tree.GetIndex(e).Object;
+    }
+    if (e.Kind == ExprKind.This)
+        return field;
+    if (e.Kind != ExprKind.Name)
+        return "";
+    string name = cg.Tree.GetName(e).Name;
+    int owner = CurrentOwner(cg);
+    if (owner == 0 || FindLocal(cg, name) >= 0 || IsOuterName(cg, name) || !FindField(cg, owner, name).Found)
+        return "";
+    return name;
+}
+
+// The error for changing 'this' in a lambda ('what': "assign to '_visible'").
+string LambdaThisError(const ref Compiler cg, string what)
+{
+    string owner = cg.Types.Name(CurrentOwner(cg));
+    return "a lambda works on a read-only copy of 'this', so it cannot " + what + ": the change would be lost. Give " +
+           "the lambda a 'ref " + owner + "' parameter ('Action<ref " + owner + ">') and change the struct through it";
+}
+
 string ReadOnlyError(const ref Compiler cg, string name, int type, string why)
 {
     return "'" + name + "' changes the read-only '" + cg.Types.Name(type) + "' it is called on (a 'const ref' parameter or " +

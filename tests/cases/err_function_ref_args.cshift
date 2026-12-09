@@ -1,0 +1,29 @@
+// The 'ref' of the parameters of a function type: the arguments and lambdas must fit, and 'ref' is only for parameters.
+// expect-error: parameter 1 of 'Action<int32>' is passed by value: leave out 'ref'
+// expect-error: parameter 1 of 'Action<ref int32>' is 'ref int32': pass a variable with 'ref' ('ref x')
+// expect-error: parameter 1 of 'Action<ref int32>' is 'ref int32', but the value is read-only (a 'const ref' parameter, a constant or a captured variable)
+// expect-error: parameter 'x' of the lambda must be written 'ref int32 x' for 'Action<ref int32>' (or as 'x' alone)
+// expect-error: parameter 'x' of the lambda must be written 'int32 x' for 'Action<int32>' (or as 'x' alone)
+// expect-error: 'ref' and 'const ref' can only be written before a parameter type of Action or Func (Action<ref Player>), not in 'List<...>'
+// expect-error: the result of a Func cannot be 'ref' (only its parameters can)
+
+using System;
+
+void Use(const ref int fixedValue, Action<ref int> bump)
+{
+    bump(ref fixedValue);
+}
+
+void Main()
+{
+    int n = 1;
+    Action<int> byValue = x => Console.WriteLine(x.ToString());
+    byValue(ref n);
+    Action<ref int> byRef = x => x += 1;
+    byRef(n);
+    Action<ref int> wrongLambda = (int x) => Console.WriteLine(x.ToString());
+    Action<int> wrongRef = (ref int x) => Console.WriteLine(x.ToString());
+    List<ref int> list = List<int>.Create();
+    Func<int, ref int> result = x => x;
+    Use(n, byRef);
+}

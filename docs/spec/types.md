@@ -200,7 +200,10 @@ nothing. `Error<Error<T>>`, `Optional<Error<T>>` and `Optional<Optional<T>>` are
 result `R` (n from 0 to 8). A value of a function type is a function, a `static` method, a lambda or `null`. It is
 called like a function (`f(x)`, also `f.Invoke(x)`); calling `null` panics. Function values compare with `==` and
 `!=`. Without captured variables, a function value is a C function pointer; a lambda with captures carries a
-reference-counted block with copies of them. Function types have no `ref` parameters.
+reference-counted block with copies of them. A parameter can be `ref T` or `const ref T` (`Action<ref Player>`,
+`Func<const ref Player, int>`): the call passes the caller's variable (`f(ref player)`), which the function can use only
+while it runs, like the `ref` parameter of a function. Such a function value is a function or `static` method with the
+same parameters, or a lambda (`p => p.Visible = false` or `(ref Player p) => ...`).
 
 ## Pointers
 
