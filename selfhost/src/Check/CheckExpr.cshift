@@ -937,11 +937,22 @@ Value CheckIs(const ref Compiler cg, Expr e)
         CheckError(cg, e.Loc, why);
     // 'is ref' refers into the union where it is (EmitUnionIsRef)
     Value subj = n.Ref != RefKind.None ? CheckExpr(cg, n.Operand) : CheckRValue(cg, n.Operand);
-    if (n.Ref != RefKind.None)
-        ReportIf(cg, n.Operand.Loc, IsRefError(cg, n, subj));
     int bound = types.Unknown;
     int t = subj.Type;
-    if (!types.IsUnknown(t) && types.Kind(t) != TypeKind.Interface && !IsUnionType(cg, t))
+    if (n.Ref != RefKind.None)
+    {
+        string refWhy = IsRefError(cg, n, subj);
+        ReportIf(cg, n.Operand.Loc, refWhy);
+        if (refWhy.Length == 0 && !types.IsUnknown(t))
+        {
+            int pattern = IsRefPattern(cg, t, DeclTypeOf(cg, n.Type), ref refWhy);
+            if (pattern == 0)
+                CheckError(cg, cg.Tree.GetType(n.Type).Loc, refWhy);
+            else
+                bound = pattern;
+        }
+    }
+    else if (!types.IsUnknown(t) && types.Kind(t) != TypeKind.Interface && !IsUnionType(cg, t))
     {
         if (!types.IsResultLike(t))
         {

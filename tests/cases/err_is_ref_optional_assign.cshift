@@ -1,0 +1,16 @@
+// The Optional that 'is ref' refers into cannot be assigned while the binding exists: 'null' would empty it.
+// expect-error: 'o' cannot be changed while 'c' refers into it ('is ref')
+
+struct Counter
+{
+    int N;
+}
+
+int Main()
+{
+    Optional<Counter> o = Counter { N = 1 };
+    if (o is not ref Counter c)
+        return 1;
+    o = null;
+    return c.N;
+}

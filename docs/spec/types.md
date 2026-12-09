@@ -170,6 +170,12 @@ with `x is T v`, `x == null` / `x != null` or `switch`; `x ?? fallback` gives th
 it (see [expressions](expressions.md#the--operator)). Its default value is `null`. `T` cannot be an `Optional`, an
 `Error` or `void`.
 
+`o is ref T v` and `o is const ref T v` bind `v` to the value inside the `Optional<T>` instead of a copy, so
+`if (Anim is ref Animation a) a.Update(seconds);` changes `Anim`; on an `Optional` of a union, `o is ref M m` binds the
+member `M` inside it. The rules are those of unions ([declarations](declarations.md#unions)): `o` must be a variable,
+a parameter, a field or an array element; where `o` is `null`, `v` refers to a zero value of its own; while `v`
+exists, the variable that holds `o` cannot be assigned (`null` would empty it). `is not ref` binds like `is not`.
+
 ## Error
 
 `Error<T>` is a value of type `T` (a success) or an error with a message (`string`) and a code (`int`): the result of

@@ -1,0 +1,125 @@
+// 'o is ref T v' on an Optional<T> (a field, an array element, a local) refers to the value inside it; on an Optional of
+// a union, 'o is ref M m' refers to the member. 'x is not ref T v' binds where the 'if' cannot complete (and in the
+// operands after it); where it does not match, v refers to a zero value of its own.
+// expect-stdout: 2 anim
+// expect-stdout: false spare
+// expect-stdout: 1 7
+// expect-stdout: tile 3
+// expect-stdout: loop 0 2 0
+// expect-stdout: guard 5
+// expect-stdout: or 1 11
+// expect-stdout: none
+using System;
+
+struct Counter
+{
+    int N;
+    string Name;
+
+    void Bump()
+    {
+        N += 1;
+    }
+}
+
+struct TileStatic
+{
+    int Id;
+}
+
+union Tile { TileStatic, Counter }
+
+struct Holder
+{
+    Optional<Counter> Anim;
+    Optional<Counter>[] Slots;
+
+    void Update()
+    {
+        if (Anim is ref Counter a)
+        {
+            a.Bump();
+            a.Name = "anim";
+        }
+    }
+}
+
+// 'is not ref' as a guard: c is the counter inside 'o' after the 'if'
+void Guard(ref Optional<Counter> o)
+{
+    if (o is not ref Counter c)
+        return;
+    c.N = 5;
+}
+
+int CountOr(ref Optional<Counter> o)
+{
+    // c can be used in the operands after it, and after the 'if' since its branch returns
+    if (o is not ref Counter c || c.N > 10)
+        return -1;
+    c.N += 10;
+    return c.N;
+}
+
+void Main()
+{
+    var h = Holder { Anim = Counter { N = 1 }, Slots = new Optional<Counter>[3] };
+    h.Update();
+    if (h.Anim is Counter copy)
+        Console.WriteLine(copy.N.ToString() + " " + copy.Name);
+
+    // an empty Optional: no match, the name refers to a value of its own
+    Optional<Counter> empty = null;
+    bool hit = empty is ref Counter spare;
+    spare.Name = "spare";
+    Console.WriteLine(hit.ToString() + " " + spare.Name + (empty is null ? "" : " changed"));
+
+    // an element of an array of Optionals
+    h.Slots[1] = Counter { N = 6 };
+    if (h.Slots[1] is ref Counter s)
+        s.Bump();
+    int filled = 0;
+    for (var i = 0; i < h.Slots.Length; i += 1)
+    {
+        if (h.Slots[i] is Counter c)
+        {
+            filled += 1;
+            Console.WriteLine(filled.ToString() + " " + c.N.ToString());
+        }
+    }
+
+    // an Optional of a union: the member inside
+    Optional<Tile> tile = (Tile)Counter { N = 2, Name = "tile" };
+    if (tile is ref Counter tc)
+        tc.Bump();
+    if (tile is Tile t && t is Counter after)
+        Console.WriteLine(after.Name + " " + after.N.ToString());
+
+    // 'is not ref' in a loop: continue where it does not match
+    var tiles = new Tile[3];
+    tiles[0] = TileStatic { Id = 1 };
+    tiles[1] = Counter { N = 1 };
+    tiles[2] = TileStatic { Id = 2 };
+    for (var i = 0; i < tiles.Length; i += 1)
+    {
+        if (tiles[i] is not ref Counter lc)
+            continue;
+        lc.Bump();
+    }
+    string shown = "loop";
+    for (var i = 0; i < tiles.Length; i += 1)
+        shown += " " + (tiles[i] is Counter lc2 ? lc2.N.ToString() : "0");
+    Console.WriteLine(shown);
+
+    Optional<Counter> g = Counter { };
+    Guard(ref g);
+    if (g is Counter gc)
+        Console.WriteLine("guard " + gc.N.ToString());
+    Optional<Counter> o = Counter { N = 1 };
+    int first = CountOr(ref o);
+    int second = CountOr(ref o);
+    Console.WriteLine("or " + (first == 11 ? "1" : "0") + " " + (second == -1 && o is Counter oc ? oc.N.ToString() : "?"));
+    Optional<Counter> nothing = null;
+    Guard(ref nothing);
+    Console.WriteLine(nothing is null ? "none" : "some");
+}

@@ -82,8 +82,9 @@ parameter, a field or an element of an array, a slice or a `Fixed` (not the resu
 `List`, which are copies); a union that is read-only there (a `const ref` parameter) allows only `const ref`. Where `u`
 holds another member, `m` refers to a zero value of its own. While `m` exists, the variable that holds the union (`u`,
 or `tiles` for `tiles[i]`, or the field of `this`) cannot be assigned or passed with `ref`, since that could put
-another member into the union; an array that holds it is kept alive until the end of `m`'s scope. `is not` cannot
-bind with `ref`.
+another member into the union; an array that holds it is kept alive until the end of `m`'s scope. `is not ref`
+binds like `is not` (`if (tiles[i] is not ref TileAnimation a) continue;`, then `a` after the `if`). The same works on
+an `Optional<T>` ([types](types.md#optional)).
 
 A `switch` over a union without `default` must have a `case` for every member.
 

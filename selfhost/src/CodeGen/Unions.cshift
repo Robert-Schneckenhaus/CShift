@@ -207,7 +207,8 @@ Value EmitUnionIs(const ref Compiler cg, Value subj, int pattern, string bindNam
 // 'u is ref M m' / 'u is const ref M m': m is the member inside the union, so changing m changes u. Where the union does
 // not hold an M, m refers to a zero value of its own (released at the end of its scope). An array (or slice) that holds
 // the union is kept alive while m exists; the variable the union is in cannot be assigned meanwhile
-// (BorrowedPlaceError), since an assignment could put another member there.
+// (BorrowedPlaceError), since an assignment could put another member there. 'o is ref T v' on an Optional<T> refers to
+// its value the same way (and 'o is ref M m' to a member of the union in an Optional of a union).
 Value EmitUnionIsRef(const ref Compiler cg, Expr e)
 {
     var types = cg.Types;
@@ -217,11 +218,26 @@ Value EmitUnionIsRef(const ref Compiler cg, Expr e)
     string why = IsRefError(cg, n, place);
     if (why.Length > 0)
         Fail(cg, n.Operand.Loc, why);
-    int pattern = DeclTypeOf(cg, n.Type);
-    int index = UnionMemberIndex(cg, place.Type, pattern);
-    if (index < 0)
-        Fail(cg, cg.Tree.GetType(n.Type).Loc, "'" + types.Name(pattern) + "' is not a member of union '" + types.Name(place.Type) + "'");
-    string flag = ir.ICmp("eq", "i32", UnionTag(cg, place.Type, place.V), (index + 1).ToString());
+    int pattern = IsRefPattern(cg, place.Type, DeclTypeOf(cg, n.Type), ref why);
+    if (pattern == 0)
+        Fail(cg, cg.Tree.GetType(n.Type).Loc, why);
+    int union = place.Type;
+    string unionSlot = place.V;
+    string flag = "true";
+    if (types.IsOptional(place.Type))
+    {
+        string optionalIr = LlvmType(cg, place.Type);
+        flag = ir.Load("i1", ir.Gep(optionalIr, place.V, "i32 0, i32 0"));
+        unionSlot = ir.Gep(optionalIr, place.V, "i32 0, i32 1");
+        union = types.Elem(place.Type);
+    }
+    string payload = unionSlot;
+    if (pattern != union)
+    {
+        string tagFlag = ir.ICmp("eq", "i32", UnionTag(cg, union, unionSlot), (UnionMemberIndex(cg, union, pattern) + 1).ToString());
+        flag = flag == "true" ? tagFlag : ir.Bin("and", "i1", flag, tagFlag);
+        payload = UnionPayload(cg, union, unionSlot);
+    }
 
     string ty = LlvmType(cg, pattern);
     string spare = ir.Alloca(ty, n.BindName + ".none");
@@ -230,7 +246,7 @@ Value EmitUnionIsRef(const ref Compiler cg, Expr e)
     MarkResetOnCleanup(cg);
     string aliasSlot = ir.Alloca("ptr", n.BindName);
     ir.Allocas.Append("  store ptr " + spare + ", ptr " + aliasSlot + "\n");
-    ir.Store("ptr", ir.Select(flag, "ptr", UnionPayload(cg, place.Type, place.V), spare), aliasSlot);
+    ir.Store("ptr", ir.Select(flag, "ptr", payload, spare), aliasSlot);
     cg.Fn[0].Vars.Add(ScopeVar { Name = n.BindName, Type = pattern, Slot = aliasSlot, IsRef = true,
                                  IsConst = n.Ref == RefKind.ConstRef || place.IsConst, Borrows = PlaceRoot(cg, n.Operand) });
     if (ir.Debug)
@@ -279,16 +295,45 @@ string IsRefError(const ref Compiler cg, IsExpr n, Value place)
     string kw = n.Ref == RefKind.ConstRef ? "'is const ref'" : "'is ref'";
     if (types.IsUnknown(place.Type))
         return "";
-    if (!IsUnionType(cg, place.Type))
-        return kw + " only works with a union (the name refers to the member inside it), not '" + types.Name(place.Type) +
-               "': write 'is T name' for a copy";
+    if (!IsUnionType(cg, place.Type) && !types.IsOptional(place.Type))
+        return kw + " only works with a union or an Optional<T> (the name refers to the value inside it), not '" +
+               types.Name(place.Type) + "': write 'is T name' for a copy";
+    string what = IsUnionType(cg, place.Type) ? "union" : "Optional";
     if (!place.IsLValue)
-        return kw + " needs a variable, a field or an array element that holds the union, not a computed value (a call or " +
-               "the indexer of a List return copies): write 'is T name' for a copy";
+        return kw + " needs a variable, a field or an array element that holds the " + what + ", not a computed value (a " +
+               "call or the indexer of a List return copies): write 'is T name' for a copy";
     if (n.Ref == RefKind.Ref && place.IsConst)
-        return "the union is read-only here (a 'const ref' parameter, a constant or a captured variable): use 'is const ref' " +
-               "(or 'is T name' for a copy)";
+        return "the " + what + " is read-only here (a 'const ref' parameter, a constant or a captured variable): use 'is " +
+               "const ref' (or 'is T name' for a copy)";
     return "";
+}
+
+// The type that 'is ref' / 'is const ref' binds in 'place' (a union or an Optional<T>, IsRefError): a member of the union,
+// the T of an Optional<T>, or a member of the union in an Optional of a union. 0 and the message if it is none of these.
+int IsRefPattern(const ref Compiler cg, int place, int pattern, ref string why)
+{
+    var types = cg.Types;
+    if (types.IsUnknown(place) || types.IsUnknown(pattern))
+        return pattern;
+    int union = place;
+    if (types.IsOptional(place))
+    {
+        union = types.Elem(place);
+        if (pattern == union)
+            return pattern;
+        if (!IsUnionType(cg, union))
+        {
+            why = "pattern type '" + types.Name(pattern) + "' does not match the payload type '" + types.Name(union) + "' of '" +
+                  types.Name(place) + "'";
+            return 0;
+        }
+    }
+    if (UnionMemberIndex(cg, union, pattern) < 0)
+    {
+        why = "'" + types.Name(pattern) + "' is not a member of union '" + types.Name(union) + "'";
+        return 0;
+    }
+    return pattern;
 }
 
 // The variable at the bottom of a place: 'tiles' for tiles[i], this.tiles[i] and tiles[i].Next; "" if there is none.
@@ -327,7 +372,7 @@ string BorrowedPlaceError(const ref Compiler cg, Expr target)
         {
             string name = v.Name.Contains(" (") ? v.Name.Substring(0, v.Name.IndexOf(" (")) : v.Name;
             return "'" + root + "' cannot be changed while '" + name + "' refers into it ('is ref'): an assignment could put " +
-                   "another member into the union. Change it after the scope of '" + name + "', or bind a copy ('is T " + name + "')";
+                   "another member into the union or empty the Optional. Change it after the scope of '" + name + "', or bind a copy ('is T " + name + "')";
         }
     }
     return "";

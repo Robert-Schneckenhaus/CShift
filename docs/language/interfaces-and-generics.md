@@ -102,7 +102,9 @@ switch (s)
   `if (tiles[i] is ref TileAnimation anim) anim.Update(seconds);` (with `is TileAnimation anim` the update would go to
   a copy). It needs the place of the union (a variable, a field, an element of an array; not the indexer of a `List`,
   which gives a copy), and the array cannot be assigned while `anim` exists. `is const ref` reads without a copy
-  ([declarations](../spec/declarations.md#unions)).
+  ([declarations](../spec/declarations.md#unions)). `is not ref` works as a guard
+  (`if (tiles[i] is not ref TileAnimation anim) continue; anim.Update(seconds);`), and `Optional<T>` fields take
+  `is ref` too: `if (Anim is ref TileAnimation a) a.Update(seconds);`.
 * The members can be any value types (`union Token { int, string, bool }`), each once. A union's size is the size of
   its largest member plus the tag.
 * A union that lists interfaces (`: IShape`) requires every member to implement them, and can call their methods
