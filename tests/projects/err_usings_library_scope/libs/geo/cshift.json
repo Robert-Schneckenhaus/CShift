@@ -1,0 +1,5 @@
+{
+	"name": "geo",
+	"type": "library",
+	"usings": ["System", "System.Drawing"]
+}

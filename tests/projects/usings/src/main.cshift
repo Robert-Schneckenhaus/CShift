@@ -1,0 +1,10 @@
+// "usings" in cshift.json: the files of the project use System and System.Drawing without 'using' lines. The library
+// geo has its own "usings" (System.Text), which do not apply here.
+int Main()
+{
+    var r = Rect.Create(1, 2, 3, 4);
+    Console.WriteLine("area " + (r.Width * r.Height).ToString());
+    Console.WriteLine(Geo.Describe(Color.FromRgb(255, 0, 0)));
+    Console.WriteLine(Other.Twice(21));
+    return 0;
+}

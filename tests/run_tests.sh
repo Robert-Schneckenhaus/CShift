@@ -357,8 +357,10 @@ else
         g="$TMP/game2d/quest"
         if [ ! -f "$g/src/Sound.cshift" ] || [ ! -f "$g/.github/workflows/build.yml" ]; then
             problem="files are missing in the project"
-        elif [ -e "$g/deps" ] || ! grep -q "using System.Graphics;" "$g/src/main.cshift"; then
-            problem="the game does not draw with System.Graphics"
+        elif [ -e "$g/deps" ] || ! grep -q '"System.Graphics"' "$g/cshift.json"; then
+            problem="the game does not draw with System.Graphics (in \"usings\" of cshift.json)"
+        elif ! grep -q '"usings": \["System", "System.Audio", ' "$g/cshift.json"; then
+            problem="the usings of a game with sound are not in cshift.json"
         elif ! grep -q "const int Width = 160;" "$g/src/main.cshift" || ! grep -q '"name": "quest"' "$g/cshift.json"; then
             problem="the answers are not in the project"
         elif ! grep -q "is not <width>x<height>" "$TMP/game2d.err"; then

@@ -1,0 +1,7 @@
+// The "usings" of a library (System.Drawing) apply to its own files only: Rect is unknown here.
+int Main()
+{
+    var r = Rect.Create(1, 2, 3, 4);
+    Console.WriteLine(Geo.Name());
+    return r.Width;
+}

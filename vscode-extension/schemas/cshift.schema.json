@@ -60,6 +60,11 @@
 			"default": false,
 			"description": "Windows: a program of the GUI subsystem, which starts without a console window (like --gui). Started from a console, its output still goes there. Elsewhere nothing changes."
 		},
+		"usings": {
+			"type": "array",
+			"items": { "type": "string" },
+			"description": "Namespaces that every source file of the project uses, as if it began with 'using <name>;', e.g. [\"System\", \"System.IO\"]. A library's usings apply to its own files only."
+		},
 		"page": {
 			"type": "string",
 			"description": "cshiftc publish: the page template instead of the built-in page, relative to cshift.json. It needs {{program}} (or {{wasm}} and {{runtime}}); {{name}} is the name of the program."

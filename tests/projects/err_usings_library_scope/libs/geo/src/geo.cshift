@@ -1,0 +1,6 @@
+namespace Geo;
+
+string Name()
+{
+    return "rect " + Rect.Create(0, 0, 2, 2).Width.ToString();
+}

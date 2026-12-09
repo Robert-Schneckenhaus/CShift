@@ -1,0 +1,5 @@
+{
+	"name": "err_usings_library_scope",
+	"usings": ["System"],
+	"dependencies": ["libs/geo"]
+}

@@ -3,11 +3,11 @@
 //   { "name": "demo", "version": "0.1.0", "type": "executable", "sources": ["src"], "output": "bin/demo",
 //     "optimize": 2, "links": [], "includePaths": [], "libraryPaths": [], "defines": [], "ffiApi": [], "target": "",
 //     "unchecked": false, "debug": false, "dependencies": ["../mylib"], "assets": ["data"], "cSources": ["c"],
-//     "cFlags": [] }
+//     "cFlags": [], "usings": ["System", "System.IO"] }
 //
 // Only "name" is required. Paths are relative to the project file. A dependency is a project with "type": "library";
 // its sources, libraries, include paths, defines, ffiApi entries and C sources become a part of the project that uses
-// it.
+// it. Its "usings" stay its own: they apply to its sources only.
 
 namespace CShift.Driver;
 
@@ -41,6 +41,42 @@ struct Project
     List<string> CFlags;         // options of clang for the C sources
     bool Gui;                    // a program of the Windows GUI subsystem (no console window)
     string Page;                 // the page template of 'publish' (a path, "" = the built-in one)
+    List<UsingScope> Usings;     // the "usings" of the project and of its dependencies, each with the sources it applies to
+}
+
+/// The "usings" of one project file: namespaces that its source files use as if each of them began with
+/// `using <name>;`. A library's apply to its own sources, not to those of the project that uses it.
+struct UsingScope
+{
+    string File;                 // the project file (for errors)
+    List<string> Names;
+    List<string> Sources;        // the source files of that project (paths as in Project.Sources)
+}
+
+// The "usings" of the project for the source file 'path' (none if no project names it).
+List<string> UsingsFor(List<UsingScope> scopes, string path)
+{
+    foreach (var scope in scopes)
+    {
+        if (scope.Sources.Contains(path))
+            return scope.Names;
+    }
+    return List<string>.Create();
+}
+
+// A namespace name in "usings": identifiers separated by dots.
+bool ValidNamespaceName(string name)
+{
+    if (name.Length == 0 || name[0] == '.' || name[name.Length - 1] == '.' || name.Contains(".."))
+        return false;
+    for (var i = 0; i < name.Length; i += 1)
+    {
+        char c = name[i];
+        bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.';
+        if (!ok || (c >= '0' && c <= '9' && (i == 0 || name[i - 1] == '.')))
+            return false;
+    }
+    return true;
 }
 
 bool ValidProjectName(string name)
@@ -253,10 +289,11 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
     p.LibraryPaths = List<string>.Create();
     p.DependencyDirs = List<string>.Create();
     p.CSources = List<string>.Create();
+    p.Usings = List<UsingScope>.Create();
 
     string[] known = new string[] { "$schema", "name", "version", "type", "sources", "output", "optimize", "links", "target",
                                     "includePaths", "libraryPaths", "defines", "ffiApi", "platforms", "unchecked", "backend", "ndk", "debug",
-                                    "dependencies", "assets", "cSources", "cFlags", "gui", "page" };
+                                    "dependencies", "assets", "cSources", "cFlags", "gui", "page", "usings" };
     var keys = json.Nodes.Get(root).Keys;
     for (var i = 0; i < keys.Count(); i += 1)
     {
@@ -356,6 +393,21 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
     if (p.Sources.Count() == 0)
         return error(file + ": no source files found (.cshift, or .csh)");
 
+    // "usings": for the sources of this project, not for those of its dependencies (added below)
+    present = false;
+    var usingNames = try ReadStringList(json, root, "usings", file, ref present);
+    foreach (var name in usingNames)
+    {
+        if (!ValidNamespaceName(name))
+            return error(file + ": '" + name + "' in \"usings\" is not a namespace name (e.g. \"System.IO\")");
+    }
+    if (usingNames.Count() > 0)
+    {
+        var own = List<string>.Create();
+        AppendAll(own, p.Sources);
+        p.Usings.Add(UsingScope { File = file, Names = usingNames, Sources = own });
+    }
+
     // "links" entries that name a file (or contain a path) are passed to the linker as files, everything else is a
     // library name (-l<name>).
     string[] fileEndings = new string[] { ".a", ".o", ".obj", ".lib", ".so", ".dylib", ".dll" };
@@ -448,6 +500,8 @@ Error<Project> LoadProjectIn(string location, string target, List<string> chain,
                 AppendAll(p.ApiPaths, dep.ApiPaths);
                 AppendAll(p.CSources, dep.CSources);
                 AppendAll(p.CFlags, dep.CFlags);
+                foreach (var scope in dep.Usings)
+                    p.Usings.Add(scope);
             }
             else
                 return error(loaded.Message);
@@ -496,7 +550,8 @@ Error<void> CreateProject(string projectPath)
         return error("cannot create '" + src + "'");
 
     string json = "{\n\t\"name\": \"" + name + "\",\n\t\"version\": \"0.1.0\",\n\t\"type\": \"executable\",\n" +
-                  "\t\"sources\": [\"src\"],\n\t\"output\": \"bin/" + name + "\",\n\t\"optimize\": 2,\n\t\"links\": []\n}\n";
+                  "\t\"sources\": [\"src\"],\n\t\"output\": \"bin/" + name + "\",\n\t\"optimize\": 2,\n\t\"links\": [],\n" +
+                  "\t\"usings\": [\"System\"]\n}\n";
     string main = "int Main()\n{\n    Console.WriteLine(\"Hello, World!\");\n    return 0;\n}\n";
     try File.WriteAllText(Path.Combine(projectPath, "cshift.json"), json);
     try File.WriteAllText(Path.Combine(src, "main.cshift"), main);

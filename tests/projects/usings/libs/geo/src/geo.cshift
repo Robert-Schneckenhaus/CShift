@@ -1,0 +1,10 @@
+// The library's own "usings": System, System.Drawing and System.Text.
+namespace Geo;
+
+string Describe(Color c)
+{
+    var sb = StringBuilder.Create();
+    sb.Append("red ");
+    sb.Append(c.R.ToString());
+    return sb.ToString();
+}

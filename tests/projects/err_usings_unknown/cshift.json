@@ -1,0 +1,4 @@
+{
+	"name": "err_usings_unknown",
+	"usings": ["System", "System.Nope"]
+}

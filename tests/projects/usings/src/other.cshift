@@ -1,0 +1,9 @@
+// A 'using' that the project already has is allowed.
+namespace Other;
+
+using System;
+
+string Twice(int n)
+{
+    return "twice " + (2 * n).ToString();
+}
