@@ -230,6 +230,64 @@ struct Canvas
         }
     }
 
+    /// Cuts a rectangle out of the image: its pixels become transparent (alpha 0, within the clip rectangle). Drawn over
+    /// something else ([Canvas.DrawImage]), the image then has a hole there: a dark layer with a window in it.
+    void CutRect(Rect rect)
+    {
+        var area = rect.Intersect(Clip);
+        var pixels = Target.Pixels;
+        for (var y = area.Y; y < area.Y + area.Height; y += 1)
+        {
+            int row = y * Target.Width;
+            for (var x = area.X; x < area.X + area.Width; x += 1)
+                pixels[row + x] = pixels[row + x] & 0x00FFFFFFu;
+        }
+    }
+
+    /// Cuts a circle out of the image (smooth edge): its pixels become transparent, at the edge partly. Drawn over
+    /// something else, the image has a round hole there: the light of a torch in a dark layer.
+    void CutCircle(double cx, double cy, double radius)
+    {
+        var area = Rect.FromEdges((int)Math.Floor(cx - radius), (int)Math.Floor(cy - radius),
+            (int)Math.Ceiling(cx + radius) + 1, (int)Math.Ceiling(cy + radius) + 1).Intersect(Clip);
+        for (var y = area.Y; y < area.Y + area.Height; y += 1)
+        {
+            for (var x = area.X; x < area.X + area.Width; x += 1)
+            {
+                double px = (double)x + 0.5 - cx;
+                double py = (double)y + 0.5 - cy;
+                double cover = Math.Clamp(radius - Math.Sqrt(px * px + py * py) + 0.5, 0.0, 1.0);
+                if (cover > 0)
+                    _Cut(y * Target.Width + x, (int)(cover * 255.0 + 0.5));
+            }
+        }
+    }
+
+    /// Cuts away everything outside a circle (within the clip rectangle; smooth edge): only the circle stays, a round
+    /// picture of a face or a round map.
+    void CutOutsideCircle(double cx, double cy, double radius)
+    {
+        for (var y = Clip.Y; y < Clip.Y + Clip.Height; y += 1)
+        {
+            for (var x = Clip.X; x < Clip.X + Clip.Width; x += 1)
+            {
+                double px = (double)x + 0.5 - cx;
+                double py = (double)y + 0.5 - cy;
+                double cover = Math.Clamp(radius - Math.Sqrt(px * px + py * py) + 0.5, 0.0, 1.0);
+                if (cover < 1)
+                    _Cut(y * Target.Width + x, (int)((1.0 - cover) * 255.0 + 0.5));
+            }
+        }
+    }
+
+    // Takes `amount` (0 nothing to 255 all) of the alpha of a pixel away.
+    void _Cut(int index, int amount)
+    {
+        uint32 p = Target.Pixels[index];
+        uint32 alpha = (p >> 24) * (uint32)(255 - amount) / 255u;
+        Target.Pixels[index] = (p & 0x00FFFFFFu) | (alpha << 24);
+    }
+
     /// Draws a line `width` pixels thick with round ends (smooth edges); coordinates may lie between pixels.
     void Line(double x0, double y0, double x1, double y1, double width, Color color)
     {
