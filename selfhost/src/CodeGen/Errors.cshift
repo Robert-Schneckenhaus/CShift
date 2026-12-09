@@ -166,15 +166,15 @@ int ResultPatternTypeOrError(const ref Compiler cg, int subject, TypeRef pattern
 }
 
 // 'x is not P' negates a pattern. A binding ('x is not T v') is assigned where the pattern did not fail, so it is only
-// allowed as the whole condition of an 'if' (see EmitIf): 'v' can then be used in the 'else' branch, and after the
-// 'if' when its branch cannot complete ('if (r is not int v) return 1; Use(v);').
+// allowed in the condition of an 'if', alone or as an operand of '||' (GuardPatterns, EmitIf): 'v' can then be used in
+// the operands after it, in the 'else' branch, and after the 'if' when its branch cannot complete
+// ('if (r is not int v || v < 0) return 1; Use(v);').
 Value EmitIs(const ref Compiler cg, Expr e)
 {
     var n = cg.Tree.GetIs(e);
-    if (n.Negated && n.BindName.Length > 0 && cg.St[0].GuardIs != e.Index)
-        Fail(cg, e.Loc, "'is not' can only bind '" + n.BindName + "' as the whole condition of an 'if' (then '" + n.BindName +
-                            "' is usable in the 'else' branch, and after the 'if' if its branch returns, breaks or continues)");
-    cg.St[0].GuardIs = -1;
+    string why = IsNotBindingError(cg, e);
+    if (why.Length > 0)
+        Fail(cg, e.Loc, why);
     Value v = EmitIsPattern(cg, e);
     if (!n.Negated)
         return v;

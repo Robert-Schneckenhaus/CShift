@@ -1,0 +1,18 @@
+// In a chain of '||', the pattern variable of a plain 'is' is only usable in its own operand, not after the 'if'.
+// expect-error: 'w' is only usable in its own operand of '||': after it, the pattern that binds it may not have matched
+
+using System;
+
+Optional<int> Find(int key)
+{
+    if (key < 0)
+        return null;
+    return key;
+}
+
+int Main(string[] args)
+{
+    if (Find(args.Length) is not int v || Find(v) is int w && w > 3)
+        return 1;
+    return v + w;
+}

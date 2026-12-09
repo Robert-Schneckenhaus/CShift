@@ -214,7 +214,9 @@ IsExpression = Expression 'is' [ 'not' ] ( Type [ Identifier ] | 'null' | 'error
 (`r is Error<T> x`) is one too. The value of an `is` is a `bool`; the binding of a pattern is a new variable that is
 only defined where the pattern is known to have matched: in the `then` branch of an `if` and its `&&` chain, in the
 body of a `while`, after `if (x is not T v) return;` (the `else` branch and after the `if` when the branch cannot
-complete). A `not` pattern with a binding is only allowed as the whole condition of an `if`.
+complete). A `not` pattern with a binding is only allowed in the condition of an `if`, alone or as an operand of a
+chain of `||` (`if (x is not T v || v.Bad) return;`): its binding is then also defined in the operands after its own,
+and the binding of a plain `is` in such a chain only in its own operand.
 
 ## try
 

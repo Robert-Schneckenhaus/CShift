@@ -1,0 +1,18 @@
+// A binding of 'is not' in a chain of '||' is not assigned in the 'if' branch: the pattern may not have matched.
+// expect-error: 'v' is not assigned here
+
+using System;
+
+Optional<int> Find(int key)
+{
+    if (key < 0)
+        return null;
+    return key;
+}
+
+int Main(string[] args)
+{
+    if (Find(args.Length) is not int v || v > 3)
+        return v;
+    return 0;
+}

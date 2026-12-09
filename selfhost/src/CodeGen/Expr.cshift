@@ -256,6 +256,8 @@ Value EmitName(const ref Compiler cg, Expr e)
         Fail(cg, e.Loc, "'" + n.Name + "' is not assigned here: 'x is not T " + n.Name + "' assigns it only where the pattern " +
                             "matched (the 'else' branch, or after the 'if' when its branch returns, breaks, continues " +
                             "or assigns it directly)");
+    if (FindLocal(cg, n.Name + OperandOnly) >= 0)
+        Fail(cg, e.Loc, OperandOnlyError(n.Name));
     Fail(cg, e.Loc, "undefined name '" + n.Name + "'");
     return Value { };
 }

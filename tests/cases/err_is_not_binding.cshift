@@ -1,5 +1,5 @@
-// 'is not' can only bind a variable as the whole condition of an 'if'.
-// expect-error: 'is not' can only bind 'v' as the whole condition of an 'if' (then 'v' is usable in the 'else' branch, and after the 'if' if its branch returns, breaks or continues)
+// 'is not' can only bind a variable in the condition of an 'if', not of a 'while'.
+// expect-error: 'is not' can only bind 'v' in the condition of an 'if', alone or as an operand of '||' (then 'v' is usable in the operands after it, in the 'else' branch, and after the 'if' if its branch returns, breaks or continues)
 
 using System;
 

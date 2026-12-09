@@ -6,6 +6,11 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Language
+- `is not` with a binding can be an operand of `||`: `if (GetTile(x, y) is not TileInfo upper || upper.GetType() !=
+  TileType.Platform) return;` uses `upper` in the operands after it, in the `else` branch, and after the `if`
+  ([error-handling.md](docs/language/error-handling.md)).
+
 ## [0.53] - 2026-12-08
 
 ### Language

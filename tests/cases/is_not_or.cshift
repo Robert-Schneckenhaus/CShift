@@ -1,0 +1,125 @@
+// A binding of 'is not' as an operand of '||' in the condition of an 'if': usable in the operands after it, in the
+// 'else' branch, and after the 'if' when its branch cannot complete or assigns it.
+// expect-stdout: -1: no platform|0: no platform|1: platform
+// expect-stdout: else ann
+// expect-stdout: pairs 3:abc 2:xy
+// expect-stdout: names bob default default
+// expect-stdout: parsed 42 -1 -1
+// expect-stdout: inner 7
+
+using System;
+
+enum TileType : uint8 { Empty, Platform }
+
+struct TileInfo
+{
+    TileType Kind;
+    TileType GetType() { return Kind; }
+}
+
+Optional<TileInfo> GetTile(int x)
+{
+    if (x > 0)
+        return new TileInfo { Kind = TileType.Platform };
+    if (x == 0)
+        return new TileInfo { Kind = TileType.Empty };
+    return null;
+}
+
+Optional<string> Name(int i)
+{
+    if (i == 0)
+        return "ann";
+    if (i == 1)
+        return "bob";
+    if (i == 2)
+        return "";
+    return null;
+}
+
+Optional<int> Count(int i)
+{
+    if (i < 3)
+        return 3 - i;
+    return null;
+}
+
+Optional<string> Text(int i)
+{
+    if (i == 0)
+        return "abc";
+    if (i == 1)
+        return "xy";
+    if (i == 2)
+        return "toolong";
+    return null;
+}
+
+Error<int> Parse(string text)
+{
+    if (text == "42")
+        return 42;
+    return error("not a number: " + text);
+}
+
+int Checked(string text)
+{
+    if (Parse(text) is not int n || n < 0)
+        return -1;
+    return n;
+}
+
+int Main()
+{
+    var line = StringBuilder.Create();
+    for (int x = -1; x <= 1; x += 1)
+    {
+        if (GetTile(x) is not TileInfo upper || upper.GetType() != TileType.Platform)
+            line.Append(x.ToString() + ": no platform|");
+        else
+            line.Append(x.ToString() + ": platform|");
+    }
+    Console.WriteLine(line.ToString().Substring(0, line.Length() - 1));
+
+    // the 'else' branch
+    if (Name(0) is not string first || first.Length == 0)
+        Console.WriteLine("none");
+    else
+        Console.WriteLine("else " + first);
+
+    // two bindings, after the 'if' of a branch that does not complete
+    var pairs = StringBuilder.Create();
+    pairs.Append("pairs");
+    for (int i = 0; i < 4; i += 1)
+    {
+        if (Count(i) is not int count || Text(i) is not string text || text.Length > count)
+            continue;
+        pairs.Append(" " + count.ToString() + ":" + text);
+    }
+    Console.WriteLine(pairs.ToString());
+
+    // assigned in the 'if' branch: also when the pattern matched and a later operand was true
+    var names = StringBuilder.Create();
+    names.Append("names");
+    for (int i = 1; i < 4; i += 1)
+    {
+        if (Name(i) is not string name || name.Length == 0)
+            name = "default";
+        names.Append(" " + name);
+    }
+    Console.WriteLine(names.ToString());
+
+    // Error<T>
+    Console.WriteLine("parsed " + Checked("42").ToString() + " " + Checked("x").ToString() + " " + Checked("").ToString());
+
+    // a pattern variable of 'is' is usable in its own operand
+    int inner = 0;
+    for (int i = 0; i < 3; i += 1)
+    {
+        if (Count(i) is not int c || Count(i + 1) is int d && d > 1)
+            continue;
+        inner += c + 2;
+    }
+    Console.WriteLine("inner " + inner.ToString());
+    return 0;
+}

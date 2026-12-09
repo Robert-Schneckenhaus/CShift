@@ -434,17 +434,21 @@ void EmitIf(const ref Compiler cg, Stmt s)
 {
     var ir = cg.Ir;
     var n = cg.Tree.GetIf(s);
-    // 'if (x is not T v)': v belongs to the enclosing scope, visible where the pattern matched (see EmitIs)
-    bool guard = n.Cond.Kind == ExprKind.Is && cg.Tree.GetIs(n.Cond).Negated && cg.Tree.GetIs(n.Cond).BindName.Length > 0;
+    // 'if (x is not T v)', 'if (x is not T v || v.Bad)': v belongs to the enclosing scope, visible where the pattern
+    // matched (see GuardPatterns)
+    Expr[] guards = GuardPatterns(cg, n.Cond);
+    bool guard = guards.Length > 0;
+    int declared = cg.Fn[0].Vars.Count();
+    var outerIs = cg.St[0].GuardIs;
     if (guard)
-        cg.St[0].GuardIs = n.Cond.Index;
+        cg.St[0].GuardIs = GuardIndices(guards);
     else
         PushScope(cg); // scope of pattern variables declared in the condition
     Value c = EmitCondition(cg, n.Cond);
+    cg.St[0].GuardIs = outerIs;
     FlushTemps(cg, 0, true);
-    int bound = cg.Fn[0].Vars.Count() - 1;
-    if (guard)
-        SetVarVisible(cg, bound, false); // not assigned in the 'if' branch
+    int[] bound = GuardBindings(cg, guards, declared);
+    SetGuardsVisible(cg, bound, false); // not assigned in the 'if' branch
 
     string thenLabel = ir.NewLabel("if.then");
     string elseLabel = n.Else.IsNull() ? "" : ir.NewLabel("if.else");
@@ -452,9 +456,9 @@ void EmitIf(const ref Compiler cg, Stmt s)
     ir.CondBr(c.V, thenLabel, n.Else.IsNull() ? endLabel : elseLabel);
 
     ir.SetBlock(thenLabel);
-    var outerGuard = EnterGuardBranch(cg, guard ? bound : -1, n);
+    var outerGuard = EnterGuardBranch(cg, bound, guards, n);
     EmitBranch(cg, n.Then);
-    bool thenAssigned = guard && IsVarVisible(cg, bound);
+    bool[] thenAssigned = GuardsVisible(cg, bound);
     LeaveGuardBranch(cg, outerGuard);
     bool thenCompletes = ir.BlockOpen();
     ir.Br(endLabel);
@@ -462,15 +466,13 @@ void EmitIf(const ref Compiler cg, Stmt s)
     if (!n.Else.IsNull())
     {
         ir.SetBlock(elseLabel);
-        if (guard)
-            SetVarVisible(cg, bound, true);
+        SetGuardsVisible(cg, bound, true);
         EmitBranch(cg, n.Else);
         ir.Br(endLabel);
     }
     ir.SetBlock(endLabel);
-    if (guard)
-        SetVarVisible(cg, bound, !thenCompletes || thenAssigned);
-    else
+    RevealAfterIf(cg, bound, thenAssigned, thenCompletes);
+    if (!guard)
         PopScope(cg, true);
 }
 
@@ -483,29 +485,155 @@ void EmitBranch(const ref Compiler cg, Stmt s)
     PopScope(cg, true);
 }
 
+// The 'x is not T v' in the condition of an 'if' that bind v in the enclosing scope: the whole condition, or operands
+// of a chain of '||'. An operand of 'a || b || c' runs only when those before it were false, so v is assigned in the
+// operands after its own, in the 'else' branch (all of them were false), and after the 'if' when its 'if' branch
+// cannot complete or assigns v (see EmitIf, RevealGuard). The checker and code generation share these functions.
+Expr[] GuardPatterns(const ref Compiler cg, Expr cond)
+{
+    var found = List<Expr>.Create();
+    Expr e = cond;
+    while (e.Kind == ExprKind.Binary && cg.Tree.GetBinary(e).Op == BinOp.LogOr)
+    {
+        Expr rhs = cg.Tree.GetBinary(e).Rhs;
+        if (IsBindingIsNot(cg, rhs))
+            found.Add(rhs);
+        e = cg.Tree.GetBinary(e).Lhs;
+    }
+    if (IsBindingIsNot(cg, e))
+        found.Add(e);
+    return found.ToArray();
+}
+
+bool IsBindingIsNot(const ref Compiler cg, Expr e)
+{
+    return e.Kind == ExprKind.Is && cg.Tree.GetIs(e).Negated && cg.Tree.GetIs(e).BindName.Length > 0;
+}
+
+int[] GuardIndices(Expr[] guards)
+{
+    int[] indices = new int[guards.Length];
+    for (int i = 0; i < guards.Length; i += 1)
+        indices[i] = guards[i].Index;
+    return indices;
+}
+
+// The error for 'x is not T v' where it cannot bind (not one of the GuardPatterns of the current 'if'), "" if it can.
+string IsNotBindingError(const ref Compiler cg, Expr e)
+{
+    var n = cg.Tree.GetIs(e);
+    if (!n.Negated || n.BindName.Length == 0)
+        return "";
+    var allowed = cg.St[0].GuardIs;
+    for (int i = 0; i < allowed.Length; i += 1)
+    {
+        if (allowed[i] == e.Index)
+            return "";
+    }
+    return "'is not' can only bind '" + n.BindName + "' in the condition of an 'if', alone or as an operand of '||' (then '" +
+           n.BindName + "' is usable in the operands after it, in the 'else' branch, and after the 'if' if its branch " +
+           "returns, breaks or continues)";
+}
+
+// After the condition of an 'if': the indices in Vars of the bindings of its GuardPatterns (-1 where a binding is
+// missing after an error). The condition declared them from 'declared' on, in the enclosing scope. Its other pattern
+// variables ('a is not T v || b is U w') are declared there as well, but hidden (OperandOnly): in a chain of '||' they
+// are not assigned after their own operand.
+int[] GuardBindings(const ref Compiler cg, Expr[] guards, int declared)
+{
+    int[] bound = new int[guards.Length];
+    if (guards.Length == 0)
+        return bound;
+    var vars = cg.Fn[0].Vars;
+    for (int i = 0; i < guards.Length; i += 1)
+    {
+        bound[i] = -1;
+        string name = cg.Tree.GetIs(guards[i]).BindName;
+        for (int k = vars.Count() - 1; k >= declared && bound[i] < 0; k -= 1)
+        {
+            if (vars.Get(k).Name == name)
+                bound[i] = k;
+        }
+    }
+    for (int k = declared; k < vars.Count(); k += 1)
+    {
+        bool isGuard = false;
+        for (int i = 0; i < bound.Length; i += 1)
+        {
+            if (bound[i] == k)
+                isGuard = true;
+        }
+        var v = vars.Get(k);
+        if (!isGuard && !v.Name.StartsWith("$") && !v.Name.Contains(" "))
+        {
+            v.Name = v.Name + OperandOnly;
+            vars.Set(k, v);
+        }
+    }
+    return bound;
+}
+
+// The mark of a hidden pattern variable of an operand of '||' (GuardBindings).
+const string OperandOnly = " (only in its operand)";
+
+string OperandOnlyError(string name)
+{
+    return "'" + name + "' is only usable in its own operand of '||': after it, the pattern that binds it may not have matched";
+}
+
+void SetGuardsVisible(const ref Compiler cg, int[] bound, bool visible)
+{
+    for (int i = 0; i < bound.Length; i += 1)
+    {
+        if (bound[i] >= 0)
+            SetVarVisible(cg, bound[i], visible);
+    }
+}
+
+bool[] GuardsVisible(const ref Compiler cg, int[] bound)
+{
+    bool[] visible = new bool[bound.Length];
+    for (int i = 0; i < bound.Length; i += 1)
+        visible[i] = bound[i] >= 0 && IsVarVisible(cg, bound[i]);
+    return visible;
+}
+
+// After the 'if': a binding is visible when the 'if' branch cannot complete or has assigned it.
+void RevealAfterIf(const ref Compiler cg, int[] bound, bool[] thenAssigned, bool thenCompletes)
+{
+    for (int i = 0; i < bound.Length; i += 1)
+    {
+        if (bound[i] >= 0)
+            SetVarVisible(cg, bound[i], !thenCompletes || thenAssigned[i]);
+    }
+}
+
 /// What `EnterGuardBranch` replaced, for `LeaveGuardBranch`.
 struct GuardState
 {
-    int Var;
-    string Name;
+    int[] Vars;
+    string[] Names;
     Stmt Branch;
 }
 
-// Starts the 'if' branch of 'if (x is not T v)' ('bound': the index of v, -1 for any other 'if'): there 'v = value;'
-// assigns v (see RevealGuard). The checker and code generation share it.
-GuardState EnterGuardBranch(const ref Compiler cg, int bound, IfStmt n)
+// Starts the 'if' branch of an 'if' ('bound': the bindings of its GuardPatterns, none for most): there 'v = value;'
+// assigns v (see RevealGuard).
+GuardState EnterGuardBranch(const ref Compiler cg, int[] bound, Expr[] guards, IfStmt n)
 {
-    var outer = GuardState { Var = cg.Fn[0].GuardVar, Name = cg.Fn[0].GuardName, Branch = cg.Fn[0].GuardBranch };
-    cg.Fn[0].GuardVar = bound + 1;
-    cg.Fn[0].GuardName = bound >= 0 ? cg.Tree.GetIs(n.Cond).BindName : "";
+    var outer = GuardState { Vars = cg.Fn[0].GuardVars, Names = cg.Fn[0].GuardNames, Branch = cg.Fn[0].GuardBranch };
+    string[] names = new string[guards.Length];
+    for (int i = 0; i < guards.Length; i += 1)
+        names[i] = cg.Tree.GetIs(guards[i]).BindName;
+    cg.Fn[0].GuardVars = bound;
+    cg.Fn[0].GuardNames = names;
     cg.Fn[0].GuardBranch = n.Then;
     return outer;
 }
 
 void LeaveGuardBranch(const ref Compiler cg, GuardState outer)
 {
-    cg.Fn[0].GuardVar = outer.Var;
-    cg.Fn[0].GuardName = outer.Name;
+    cg.Fn[0].GuardVars = outer.Vars;
+    cg.Fn[0].GuardNames = outer.Names;
     cg.Fn[0].GuardBranch = outer.Branch;
 }
 
@@ -515,19 +643,22 @@ void LeaveGuardBranch(const ref Compiler cg, GuardState outer)
 // assignment releases nothing that is not there.
 void RevealGuard(const ref Compiler cg, Stmt block, Stmt s)
 {
-    int index = cg.Fn[0].GuardVar - 1;
+    var guards = cg.Fn[0].GuardVars;
     var branch = cg.Fn[0].GuardBranch;
-    if (index < 0 || block.Kind != branch.Kind || block.Index != branch.Index || s.Kind != StmtKind.Expr)
+    if (guards.Length == 0 || block.Kind != branch.Kind || block.Index != branch.Index || s.Kind != StmtKind.Expr)
         return;
     var e = cg.Tree.GetExprStmt(s).Expr;
     if (e.Kind != ExprKind.Assign)
         return;
     var a = cg.Tree.GetAssign(e);
-    string name = cg.Fn[0].GuardName;
-    if (a.HasOp || a.Target.Kind != ExprKind.Name || cg.Tree.GetName(a.Target).Name != name ||
-        cg.Tree.GetName(a.Target).TypeArgs.Length > 0 || MentionsIn(cg, a.Value, name, 0, false) > 0)
+    if (a.HasOp || a.Target.Kind != ExprKind.Name || cg.Tree.GetName(a.Target).TypeArgs.Length > 0)
         return;
-    SetVarVisible(cg, index, true);
+    string name = cg.Tree.GetName(a.Target).Name;
+    for (int i = 0; i < guards.Length; i += 1)
+    {
+        if (guards[i] >= 0 && cg.Fn[0].GuardNames[i] == name && MentionsIn(cg, a.Value, name, 0, false) == 0)
+            SetVarVisible(cg, guards[i], true);
+    }
 }
 
 bool IsVarVisible(const ref Compiler cg, int index)
