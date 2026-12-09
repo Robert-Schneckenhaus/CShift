@@ -289,6 +289,18 @@ else
         report_ok "cshiftc run -- arguments"
     fi
 
+    # cshiftc <command> --help: the usage of the command (exit code 0), not an error; after -- it is the program's
+    if ! "$COMPILER" run --help > "$TMP/help.out" 2> "$TMP/help.err" || ! grep -q "^usage: cshiftc run " "$TMP/help.out" ||
+       ! grep -q "^options:" "$TMP/help.out"; then
+        report_fail "cshiftc <command> --help" "run --help: $(head -n 3 "$TMP/help.out" "$TMP/help.err" | tr '\n' ' ')"
+    elif ! "$COMPILER" new game2d -h > "$TMP/help.out" 2>&1 || ! grep -q "^usage: cshiftc new game2d " "$TMP/help.out"; then
+        report_fail "cshiftc <command> --help" "new game2d -h: $(head -n 3 "$TMP/help.out" | tr '\n' ' ')"
+    elif [ "$("$COMPILER" "$DIR/projects/args/src/main.cshift" $OPT "${CC_ARGS[@]}" -o "$TMP/args_file" --run -- --help 2> /dev/null | tr -d '\r' | tr '\n' '|')" != "1|[--help]|" ]; then
+        report_fail "cshiftc <command> --help" "--help after -- did not reach the program"
+    else
+        report_ok "cshiftc <command> --help"
+    fi
+
     # cshiftc test: every test "name" { ... } of tests/projects/testing runs in a process of its own; the failing ones
     # (a returned error, a failed Assert, a panic) are reported with their place and output, the others pass
     cp -r "$DIR/projects/testing" "$TMP/testing_run"

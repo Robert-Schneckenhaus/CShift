@@ -212,7 +212,7 @@ can ask about text that is not saved yet. The [VS Code extension](../vscode-exte
 | `-v` | verbose output |
 | `--version` | print the version |
 | `--clear-cache` | delete the toolchains that a standalone `cshiftc` has unpacked (all versions) |
-| `-h`, `--help` | print the help |
+| `-h`, `--help` | print the help; after a command its usage and options (`cshiftc run --help`), after `--` it is an argument of the program |
 
 ## Environment variables
 
