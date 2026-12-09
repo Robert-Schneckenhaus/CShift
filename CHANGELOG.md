@@ -6,6 +6,11 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Standard library
+- `Canvas.CutRect`, `Canvas.CutCircle` and `Canvas.CutOutsideCircle` cut shapes out of an image: the pixels become
+  transparent (a circle with a smooth edge). A dark layer with a hole drawn over the scene gives the light of a torch;
+  `CutOutsideCircle` leaves a round picture ([graphics.md](docs/graphics.md)).
+
 ## [0.56] - 2026-12-09
 
 ### Language

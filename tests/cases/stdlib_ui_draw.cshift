@@ -65,6 +65,26 @@ int Main()
     Check(image.GetPixel(15, 8).Equals(red) && image.GetPixel(21, 15).Equals(red) && image.GetPixel(15, 15).Equals(white) && image.GetPixel(15, 10).Equals(white) && image.GetPixel(15, 6).Equals(white), "circle outline");
     canvas.StrokeCircle(0.0, 0.0, 6.0, 9.0, red); // thicker than the radius: filled; partly outside the image
     Check(image.GetPixel(0, 0).Equals(red), "thick circle outline");
+
+    // cutting holes: the pixels become transparent, at the edge of a circle partly
+    canvas.Clear(Color.FromArgb(200, 0, 0, 0));
+    canvas.CutRect(Rect.Create(-2, -2, 6, 6));
+    Check(image.GetPixel(1, 1).A == 0 && image.GetPixel(4, 4).A == 200, "cut rect");
+    canvas.CutCircle(20.0, 15.0, 6.0);
+    int edge = (int)image.GetPixel(24, 19).A;
+    Check(image.GetPixel(20, 15).A == 0 && image.GetPixel(24, 15).A == 0 && image.GetPixel(26, 15).A == 200 && edge > 0 && edge < 200, "cut circle " + edge.ToString());
+    canvas.Clear(white);
+    canvas.CutOutsideCircle(20.0, 15.0, 6.0);
+    edge = (int)image.GetPixel(24, 19).A;
+    Check(image.GetPixel(20, 15).Equals(white) && image.GetPixel(0, 0).A == 0 && image.GetPixel(39, 29).A == 0 && edge > 0 && edge < 255, "cut outside circle " + edge.ToString());
+    // the hole of a layer drawn over a red image shows the red
+    var under = Image.Create(40, 30, red);
+    var layer = Image.Create(40, 30, Color.FromArgb(255, 0, 0, 0));
+    var layerCanvas = Canvas.Create(layer);
+    layerCanvas.CutCircle(20.0, 15.0, 6.0);
+    var underCanvas = Canvas.Create(under);
+    underCanvas.DrawImage(layer, 0, 0);
+    Check(under.GetPixel(20, 15).Equals(red) && under.GetPixel(2, 2).Equals(Color.FromRgb(0, 0, 0)), "layer with a hole");
     canvas.Clear(white);
     canvas.Line(0.0, 25.5, 40.0, 25.5, 1.0, red);
     Check(image.GetPixel(20, 25).Equals(red) && image.GetPixel(20, 22).Equals(white), "line");
