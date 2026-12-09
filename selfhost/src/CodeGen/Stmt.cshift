@@ -316,7 +316,7 @@ void WarnIgnoredResult(const ref Compiler cg, Expr e, int t)
         return;
     cg.Diag.WarnAt(cg.Tree.StartOf(e), "the result of type '" + types.Name(t) + "' is ignored, so a failure would go unnoticed: pass it " +
                           "on with 'try', check it with 'is', or drop it on purpose with '_ = ...' (an error from CShift " +
-                          "0.54 on)", "");
+                          "0.60 on)", "");
 }
 
 // '_ = value;': the value is computed and dropped on purpose (an Error<T> that must not be ignored silently).

@@ -6,10 +6,13 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.54] - 2026-12-09
+
 ### Language
 - `is not` with a binding can be an operand of `||`: `if (GetTile(x, y) is not TileInfo upper || upper.GetType() !=
   TileType.Platform) return;` uses `upper` in the operands after it, in the `else` branch, and after the `if`
   ([error-handling.md](docs/language/error-handling.md)).
+- An ignored `Error<T>` stays a warning up to 0.59 (not 0.54 as announced): it is an error from 0.60 on.
 
 ## [0.53] - 2026-12-08
 
