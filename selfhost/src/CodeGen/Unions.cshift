@@ -221,6 +221,7 @@ Value EmitUnionIsRef(const ref Compiler cg, Expr e)
     int pattern = IsRefPattern(cg, place.Type, DeclTypeOf(cg, n.Type), ref why);
     if (pattern == 0)
         Fail(cg, cg.Tree.GetType(n.Type).Loc, why);
+    WarnIsRefOnCopy(cg, n, pattern);
     int union = place.Type;
     string unionSlot = place.V;
     string flag = "true";
@@ -334,6 +335,64 @@ int IsRefPattern(const ref Compiler cg, int place, int pattern, ref string why)
         return 0;
     }
     return pattern;
+}
+
+// 'var tile = _tiles[i];' copies the element (as 'var anim = Anim;' copies a field or another variable): notes the place
+// on the variable just declared if it is a union or an Optional, where 'tile is ref M m' would change only the copy
+// (WarnIsRefOnCopy).
+void NoteCopiedPlace(const ref Compiler cg, Expr init, int t)
+{
+    if (init.IsNull() || (init.Kind != ExprKind.Index && init.Kind != ExprKind.Member && init.Kind != ExprKind.Name))
+        return;
+    if (!IsUnionType(cg, t) && !cg.Types.IsOptional(t))
+        return;
+    string text = PlaceText(cg, init);
+    if (text.Length == 0)
+        return;
+    var vars = cg.Fn[0].Vars;
+    var last = vars.Get(vars.Count() - 1);
+    last.CopyOf = text;
+    vars.Set(vars.Count() - 1, last);
+}
+
+// A place as it is shown in a message: "_tiles[...]", "player.Anim", "Anim" (a field of 'this'); "" for anything else.
+string PlaceText(const ref Compiler cg, Expr e)
+{
+    var tree = cg.Tree;
+    if (e.Kind == ExprKind.Name)
+        return tree.GetName(e).Name;
+    if (e.Kind == ExprKind.Member)
+    {
+        var m = tree.GetMember(e);
+        if (m.Object.Kind == ExprKind.This)
+            return m.Name;
+        string obj = PlaceText(cg, m.Object);
+        return obj.Length == 0 ? "" : obj + "." + m.Name;
+    }
+    if (e.Kind == ExprKind.Index)
+    {
+        string obj = PlaceText(cg, tree.GetIndex(e).Object);
+        return obj.Length == 0 ? "" : obj + "[...]";
+    }
+    return "";
+}
+
+// 'tile is ref M m' where tile is a copy of a place (NoteCopiedPlace): m changes the copy, which is most likely not
+// meant. Both the checker and code generation report it (the same text is shown once).
+void WarnIsRefOnCopy(const ref Compiler cg, IsExpr n, int pattern)
+{
+    if (n.Ref != RefKind.Ref || n.Operand.Kind != ExprKind.Name || cg.St[0].Muted)
+        return;
+    string name = cg.Tree.GetName(n.Operand).Name;
+    int k = FindLocal(cg, name);
+    if (k < 0)
+        return;
+    string place = cg.Fn[0].Vars.Get(k).CopyOf;
+    if (place.Length == 0)
+        return;
+    cg.Diag.WarnAt(n.Operand.Loc, "'" + name + "' is a copy of '" + place + "', so 'is ref' changes the copy and not '" + place +
+                                  "': write '" + place + " is ref " + cg.Types.Name(pattern) + " " + n.BindName + "' (or assign '" +
+                                  name + "' back afterwards)", "");
 }
 
 // The variable at the bottom of a place: 'tiles' for tiles[i], this.tiles[i] and tiles[i].Next; "" if there is none.

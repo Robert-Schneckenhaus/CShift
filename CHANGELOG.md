@@ -6,6 +6,11 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Compiler
+- A warning for `is ref` on a local variable that is a copy of an array element, a field or another variable
+  (`var tile = _tiles[i]; if (tile is ref TileAnimation a) ...`): the change would go to the copy. It names the place
+  to write instead (`_tiles[...] is ref TileAnimation a`).
+
 ### Standard library
 - Drawing with `Canvas` on a transparent image (a layer that is drawn over something else later) keeps smooth edges
   smooth: a circle's rim becomes partly transparent in its own color instead of dark and opaque, and a half
