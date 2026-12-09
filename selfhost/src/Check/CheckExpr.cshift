@@ -949,7 +949,10 @@ Value CheckIs(const ref Compiler cg, Expr e)
             if (pattern == 0)
                 CheckError(cg, cg.Tree.GetType(n.Type).Loc, refWhy);
             else
+            {
                 bound = pattern;
+                WarnIsRefOnCopy(cg, n, pattern);
+            }
         }
     }
     else if (!types.IsUnknown(t) && types.Kind(t) != TypeKind.Interface && !IsUnionType(cg, t))

@@ -157,6 +157,8 @@ struct ScopeVar
     string RefText;      // ... "ref " or "const ref " for such parameters
     string Borrows;      // a binding of 'is ref': the variable (or field of 'this') it refers into, which cannot be
                          // assigned while the binding exists (BorrowedPlaceError); null otherwise
+    string CopyOf;       // a local union or Optional made as a copy of a place ('var tile = _tiles[i];'): that place as
+                         // text ("_tiles[...]"), for the warning of 'is ref' on the copy (WarnIsRefOnCopy); null otherwise
 }
 
 struct TempRelease

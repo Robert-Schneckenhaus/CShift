@@ -1,0 +1,42 @@
+// 'is ref' on a local that is a copy of an array element or a field changes only the copy: a warning names the place to
+// write instead. 'is const ref' (only reads) and a copy of a computed value are not warned about.
+// expect-warning: 'tile' is a copy of 'Tiles[...]', so 'is ref' changes the copy and not 'Tiles[...]': write 'Tiles[...] is ref Counter c'
+// expect-warning: 'anim' is a copy of 'Anim', so 'is ref' changes the copy and not 'Anim'
+// expect-stdout: 0 0
+using System;
+
+struct Counter
+{
+    int N;
+}
+
+union Tile { int, Counter }
+
+struct Map
+{
+    Tile[] Tiles;
+    Optional<Counter> Anim;
+
+    void Update()
+    {
+        var tile = Tiles[0];
+        if (tile is ref Counter c)
+            c.N += 1;
+        var anim = Anim;
+        if (anim is ref Counter a)
+            a.N += 1;
+        var read = Tiles[0];
+        if (read is const ref Counter r)
+            Console.Write("");
+    }
+}
+
+void Main()
+{
+    var map = Map { Tiles = new Tile[1], Anim = Counter { } };
+    map.Tiles[0] = Counter { };
+    map.Update();
+    int fromTiles = map.Tiles[0] is Counter t ? t.N : -1;
+    int fromAnim = map.Anim is Counter an ? an.N : -1;
+    Console.WriteLine(fromTiles.ToString() + " " + fromAnim.ToString());
+}

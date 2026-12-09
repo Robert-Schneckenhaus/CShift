@@ -84,7 +84,9 @@ holds another member, `m` refers to a zero value of its own. While `m` exists, t
 or `tiles` for `tiles[i]`, or the field of `this`) cannot be assigned or passed with `ref`, since that could put
 another member into the union; an array that holds it is kept alive until the end of `m`'s scope. `is not ref`
 binds like `is not` (`if (tiles[i] is not ref TileAnimation a) continue;`, then `a` after the `if`). The same works on
-an `Optional<T>` ([types](types.md#optional)).
+an `Optional<T>` ([types](types.md#optional)). `is ref` on a local variable that is a copy of a place
+(`var tile = tiles[i]; if (tile is ref TileAnimation a) ...`) changes only the copy; the compiler warns and names the
+place to write instead (`tiles[...] is ref TileAnimation a`).
 
 A `switch` over a union without `default` must have a `case` for every member.
 

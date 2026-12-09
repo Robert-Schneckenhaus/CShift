@@ -297,6 +297,7 @@ void CheckVarDecl(const ref Compiler cg, Stmt s)
     }
     CheckNotDeclared(cg, nameLoc, d.Name);
     DeclareVar(cg, d.Name, t, "%v");
+    NoteCopiedPlace(cg, d.Init, t);
     if (d.Deconstruct == 0)
         NoteDeclared(cg, d.NameLoc, s.Loc, false, d.Type, RefKind.None);
     NoteTypeParamVar(cg, d.Name, d.Type);

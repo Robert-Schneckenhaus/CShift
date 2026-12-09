@@ -421,6 +421,7 @@ void EmitVarDecl(const ref Compiler cg, Stmt s)
     }
     FlushTemps(cg, 0, true);
     DeclareVar(cg, d.Name, t, slot);
+    NoteCopiedPlace(cg, d.Init, t);
     if (d.IsUsing)
     {
         if (!ImplementsDisposable(cg, t))
