@@ -895,7 +895,7 @@ Value EmitBuiltinStatic(const ref Compiler cg, string type, string method, Arg[]
             Value msg = ConvertValue(cg, args[0].V, types.String, loc);
             HoldTemp(cg, msg);
             string data = ir.Call("ptr", "@__cs_data", "ptr " + msg.V);
-            ir.Call("void", "@__cs_panic_at", "ptr " + data + ", ptr " + PanicWhere(cg) + ", ptr " + CallerOperand(cg));
+            ir.Call("void", "@__cs_panic_at", "ptr " + data + ", " + PanicArgs(cg));
             ir.Unreachable();
             return none;
         }

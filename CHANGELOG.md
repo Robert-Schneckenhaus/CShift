@@ -6,6 +6,12 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Compiler
+- A panic shows a stack trace: after `at ...` a line `called from file:line:column in Function` for every function of
+  the program that is still running, with the place of its call (per thread; the standard library has no lines of its
+  own). It costs about 5 % in the compiler itself (many small calls); `--no-stack-trace` or `"stackTrace": false` in
+  `cshift.json` turns it off ([runtime.md](docs/spec/runtime.md#panics)).
+
 ### Standard library
 - `Canvas.DrawImage` and `SpriteSheet.Draw` turn an image by quarter turns: `canvas.DrawImage(tiles, tile, x, y,
   Rotation.Right90)`, also combined with `Flip` (mirrored first, then turned) and scaled to a target rectangle

@@ -254,7 +254,7 @@ Value EmitSwitchExpr(const ref Compiler cg, Expr e, int target)
         SourceLoc saved = cg.St[0].Loc;
         cg.St[0].Loc = e.Loc;
         ir.Call("void", "@__cs_panic_at", "ptr " + ir.CString("no arm of the switch expression matches the value") +
-                ", ptr " + PanicWhere(cg) + ", ptr null");
+                ", ptr " + PanicWhere(cg) + ", ptr null, ptr " + ir.FrameOperand());
         ir.Unreachable();
         cg.St[0].Loc = saved;
     }

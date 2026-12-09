@@ -49,6 +49,7 @@ FFI, libraries), but not *how* a project is described. This document fills that 
 | `ndk` | the AmigaOS NDK folder, relative to `cshift.json` (like `--ndk`; `CSHIFT_NDK` is used if it is not set): SFD files for `using X from "lib.sfd";`, `Include_H` for C headers | – |
 | `debug` | `true`: debug information for gdb and lldb (like `-g`, see [debugging.md](debugging.md)) | `false` |
 | `unchecked` | `true`: integer overflow wraps around instead of a panic in the whole project (like `--unchecked`; division by zero and index checks stay; `--checked` on the command line overrides it) | `false` |
+| `stackTrace` | `false`: a panic shows only where it happened, not the calls of the program that led to it (like `--no-stack-trace`; the program gets a few percent faster, see [panics](spec/runtime.md#panics)) | `true` |
 | `gui` | `true`: on Windows a program of the GUI subsystem, which starts without a console window (like `--gui`; for a game or a program with a window). Started from a console, its output still goes there. Elsewhere nothing changes | `false` |
 | `usings` | namespaces that every source file of the project uses, as if it began with `using <name>;` (e.g. `["System", "System.IO"]`). They apply to the project's own files: a library's `usings` to the library's files, not to those of the program that uses it. A namespace that does not exist is an error ([projects](language/projects.md)) | `[]` |
 | `page` | `cshiftc publish`: the page template instead of the built-in page, an HTML file relative to `cshift.json` ([wasm.md](wasm.md#an-own-page)) | – |

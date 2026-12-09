@@ -18,6 +18,14 @@ struct IrState
     string Block;     // label of the current block
     bool InFunction;
     bool Live;        // the current block can be reached
+    // stack traces (BeginFrame): the frame information of the function ("" if it has none), whether it calls a function
+    // that can show up in the trace (only then is the frame written), the call site that the next call records
+    // ((line << 12) | column, 0: unknown), and what the last site store in the current block wrote
+    string Frame;
+    bool FrameUsed;
+    int Site;
+    int SiteStored;
+    string SiteBlock;
 }
 
 struct IrWriter
@@ -229,15 +237,71 @@ struct IrWriter
         S[0].Block = "entry";
         S[0].BlockOpen = true;
         S[0].Live = true;
+        S[0].Frame = "";
+        S[0].FrameUsed = false;
+        S[0].Site = 0;
+        S[0].SiteStored = 0;
+        S[0].SiteBlock = "";
     }
 
-    // Finishes the function. The allocas go to the top of the entry block.
+    // Stack traces: the function gets a frame { previous frame, info, call site } on its stack and links it into
+    // @__cs_frames (one list per thread); every return unlinks it (Ret) and every call first records its call site
+    // (Call). 'info' is a constant { file, function } of C strings. A panic prints the list (__cs_trace). A function
+    // that calls nothing that could appear in the trace gets no frame (EndFunction): its panics name it already.
+    void BeginFrame(string info)
+    {
+        S[0].Frame = info;
+        S[0].FrameUsed = false;
+    }
+
+    // The frame information for the panic functions of the runtime (null without a frame).
+    string FrameOperand()
+    {
+        return S[0].Frame.Length > 0 ? S[0].Frame : "null";
+    }
+
+    // Before a call in a function with a frame: its call site, unless the call goes to the runtime or an intrinsic
+    // (they never come back to the program's functions) or the block has just stored the same site.
+    void RecordSite(string callee)
+    {
+        if (S[0].Frame.Length == 0 || callee.StartsWith("@__cs_") || callee.StartsWith("@llvm."))
+            return;
+        S[0].FrameUsed = true;
+        if (S[0].Site == 0 || (S[0].SiteStored == S[0].Site && S[0].SiteBlock == S[0].Block))
+            return;
+        Line("store i32 " + S[0].Site.ToString() + ", ptr %cs.site");
+        S[0].SiteStored = S[0].Site;
+        S[0].SiteBlock = S[0].Block;
+    }
+
+    // What Ret writes to unlink the frame (the same line everywhere, so EndFunction can take it out again).
+    static string FramePop()
+    {
+        return "  store ptr %cs.prev, ptr @__cs_frames\n";
+    }
+
+    // Finishes the function. The allocas go to the top of the entry block, followed by the frame (BeginFrame).
     void EndFunction()
     {
         if (S[0].BlockOpen)
             Line("unreachable");
         Functions.Append(Allocas.ToString());
-        Functions.Append(Body.ToString());
+        if (S[0].Frame.Length > 0 && S[0].FrameUsed)
+        {
+            Functions.Append("  %cs.frame = alloca { ptr, ptr, i32 }\n" +
+                             "  %cs.prev = load ptr, ptr @__cs_frames\n" +
+                             "  store ptr %cs.prev, ptr %cs.frame\n" +
+                             "  %cs.info = getelementptr { ptr, ptr, i32 }, ptr %cs.frame, i32 0, i32 1\n" +
+                             "  store ptr " + S[0].Frame + ", ptr %cs.info\n" +
+                             "  %cs.site = getelementptr { ptr, ptr, i32 }, ptr %cs.frame, i32 0, i32 2\n" +
+                             "  store i32 0, ptr %cs.site\n" +
+                             "  store ptr %cs.frame, ptr @__cs_frames\n");
+            Functions.Append(Body.ToString());
+        }
+        else if (S[0].Frame.Length > 0)
+            Functions.Append(Body.ToString().Replace(FramePop(), ""));
+        else
+            Functions.Append(Body.ToString());
         Functions.Append("}\n\n");
         S[0].InFunction = false;
         Dbg[0] = "";
@@ -368,6 +432,8 @@ struct IrWriter
     {
         if (!S[0].BlockOpen)
             return;
+        if (S[0].Frame.Length > 0)
+            Body.Append(FramePop()); // the frame leaves the list of the thread
         if (type == "void")
             Line("ret void");
         else
@@ -474,6 +540,7 @@ struct IrWriter
     // A call; 'args' is the finished argument list, e.g. "i32 %t1, ptr %t2". Returns the result ("" for void).
     string Call(string retType, string callee, string args)
     {
+        RecordSite(callee);
         if (retType == "void")
         {
             Line("call void " + callee + "(" + args + ")");

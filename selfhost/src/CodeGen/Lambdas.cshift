@@ -182,6 +182,8 @@ Value EmitLambda(const ref Compiler cg, Expr e, int ft, SourceLoc loc)
     if (sub.Debug)
         sub.DebugFunction("lambda in " + outerFi.Name, DebugFileOf(cg, outerState.File), DebugUnitOf(cg), loc.Line);
     sub.BeginFunction("define internal " + AbiReturn(lcg, ret) + " " + fnName + "(" + header.ToString() + ")");
+    if (!InLibrary(lcg) && !lcg.St[0].NoStackTrace)
+        sub.BeginFrame(FrameInfo(lcg, "lambda in " + outerFi.Name)); // for the stack trace of a panic
     SetLoc(lcg, loc);
     if (sub.Debug)
         sub.SetDebugLocArtificial();

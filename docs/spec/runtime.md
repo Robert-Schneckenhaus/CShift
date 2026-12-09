@@ -30,12 +30,23 @@ A **panic** ends the program because of a bug. It writes `panic: <reason>` and t
 ```text
 panic: array index out of range (index 5, length 3)
   at src/Game/World.cshift:482:21 in World.GetTile
+  called from src/Game/Player.cshift:97:30 in Player.Update
+  called from src/Game/Game.cshift:41:23 in lambda in Game.Update
+  called from src/Game/Game.cshift:41:17 in Game.Update
+  called from src/main.cshift:12:20 in Main
 ```
 
 The place is the file (as the compiler was given it; in a project, relative to the project folder), line, column and
-function. When a function of the standard library panics because of its arguments, the line `called from ...` shows
-where the program called it. A panic cannot be caught; errors that a program is expected to handle are
-[`Error<T>`](types.md#error) results.
+function. When a function of the standard library panics because of its arguments, the first line `called from ...`
+shows where the program called it. The **stack trace** follows: a line `called from ...` for every function of the
+program that is still running, the newest first, with the place of the call it made (at most 64 lines, then `...`).
+The functions of the standard library have no lines of their own (a lambda that `List.ForEach` calls is followed by
+the function that called `ForEach`), and neither has a function that calls no other function. Every thread has its
+own trace.
+
+The trace costs a little time on every call (a few percent in programs that make many small calls). `--no-stack-trace`
+or `"stackTrace": false` in `cshift.json` turns it off: a panic then shows only where it happened. A panic cannot be
+caught; errors that a program is expected to handle are [`Error<T>`](types.md#error) results.
 
 These checks panic:
 

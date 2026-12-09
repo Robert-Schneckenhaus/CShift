@@ -55,6 +55,11 @@
 			"default": false,
 			"description": "Integer overflow wraps around instead of ending the program with a panic (like --unchecked). Division by zero and index checks stay."
 		},
+		"stackTrace": {
+			"type": "boolean",
+			"default": true,
+			"description": "A panic shows the calls of the program that led to it (\"called from\" lines). false: only where it happened, and the program is a little faster (like --no-stack-trace)."
+		},
 		"gui": {
 			"type": "boolean",
 			"default": false,
