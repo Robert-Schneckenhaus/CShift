@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.56] - 2026-12-09
+
 ### Language
 - `is ref` and `is const ref` bind a member of a union by reference: `if (tiles[i] is ref TileAnimation anim)
   anim.Update(seconds);` changes the member inside the array instead of a copy. The union must be a variable, a field
