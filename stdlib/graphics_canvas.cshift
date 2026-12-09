@@ -24,6 +24,9 @@ struct Canvas
     Image Target;
     /// Only pixels inside this rectangle are changed.
     Rect Clip;
+    /// What [Canvas.CutRect], [Canvas.CutCircle] and [Canvas.CutOutsideCircle] leave where they cut: transparent (the
+    /// default), for a layer that is drawn over something else; on the screen itself a color such as `Color.Black()`.
+    Color Background;
 
     /// A canvas for the whole image.
     static Canvas Create(Image target)
@@ -64,6 +67,19 @@ struct Canvas
         int dr = (int)((dst >> 16) & 0xFFu);
         int dg = (int)((dst >> 8) & 0xFFu);
         int db = (int)(dst & 0xFFu);
+        int da = (int)(dst >> 24);
+        if (da < 255)
+        {
+            // a pixel that is (partly) transparent, in a layer drawn over something else later: the color goes over it,
+            // and what shows through stays transparent (a smooth edge on a transparent image stays smooth, not dark)
+            int below = da * (255 - alpha) / 255;
+            int outA = alpha + below;
+            int outR = ((int)color.R * alpha + dr * below) / outA;
+            int outG = ((int)color.G * alpha + dg * below) / outA;
+            int outB = ((int)color.B * alpha + db * below) / outA;
+            Target.Pixels[index] = ((uint32)outA << 24) | ((uint32)outR << 16) | ((uint32)outG << 8) | (uint32)outB;
+            return;
+        }
         int r = dr + ((int)color.R - dr) * alpha / 255;
         int g = dg + ((int)color.G - dg) * alpha / 255;
         int b = db + ((int)color.B - db) * alpha / 255;
@@ -230,8 +246,9 @@ struct Canvas
         }
     }
 
-    /// Cuts a rectangle out of the image: its pixels become transparent (alpha 0, within the clip rectangle). Drawn over
-    /// something else ([Canvas.DrawImage]), the image then has a hole there: a dark layer with a window in it.
+    /// Cuts a rectangle out of the image (within the clip rectangle): its pixels become [Canvas.Background], transparent
+    /// unless it is set. Drawn over something else ([Canvas.DrawImage]), the image then has a hole there: a dark layer
+    /// with a window in it.
     void CutRect(Rect rect)
     {
         var area = rect.Intersect(Clip);
@@ -240,12 +257,18 @@ struct Canvas
         {
             int row = y * Target.Width;
             for (var x = area.X; x < area.X + area.Width; x += 1)
-                pixels[row + x] = pixels[row + x] & 0x00FFFFFFu;
+            {
+                if (Background.A == 0)
+                    pixels[row + x] = pixels[row + x] & 0x00FFFFFFu;
+                else
+                    _Cut(row + x, 255);
+            }
         }
     }
 
-    /// Cuts a circle out of the image (smooth edge): its pixels become transparent, at the edge partly. Drawn over
-    /// something else, the image has a round hole there: the light of a torch in a dark layer.
+    /// Cuts a circle out of the image (smooth edge): its pixels become [Canvas.Background] (transparent unless it is
+    /// set), at the edge partly. Drawn over something else, the image has a round hole there: the light of a torch in a
+    /// dark layer.
     void CutCircle(double cx, double cy, double radius)
     {
         var area = Rect.FromEdges((int)Math.Floor(cx - radius), (int)Math.Floor(cy - radius),
@@ -263,8 +286,8 @@ struct Canvas
         }
     }
 
-    /// Cuts away everything outside a circle (within the clip rectangle; smooth edge): only the circle stays, a round
-    /// picture of a face or a round map.
+    /// Cuts away everything outside a circle (within the clip rectangle; smooth edge; [Canvas.Background] is left
+    /// there): only the circle stays, a round picture of a face or a round map.
     void CutOutsideCircle(double cx, double cy, double radius)
     {
         for (var y = Clip.Y; y < Clip.Y + Clip.Height; y += 1)
@@ -280,12 +303,23 @@ struct Canvas
         }
     }
 
-    // Takes `amount` (0 nothing to 255 all) of the alpha of a pixel away.
+    // Replaces `amount` (0 nothing to 255 all) of a pixel by Background. With a transparent background only the alpha
+    // goes down (the color stays, so a smooth edge does not turn dark where the image is drawn over something).
     void _Cut(int index, int amount)
     {
         uint32 p = Target.Pixels[index];
-        uint32 alpha = (p >> 24) * (uint32)(255 - amount) / 255u;
-        Target.Pixels[index] = (p & 0x00FFFFFFu) | (alpha << 24);
+        int keep = (int)(p >> 24) * (255 - amount) / 255;
+        int add = (int)Background.A * amount / 255;
+        int outA = keep + add;
+        if (add == 0 || outA == 0)
+        {
+            Target.Pixels[index] = (p & 0x00FFFFFFu) | ((uint32)keep << 24);
+            return;
+        }
+        int r = ((int)((p >> 16) & 0xFFu) * keep + (int)Background.R * add) / outA;
+        int g = ((int)((p >> 8) & 0xFFu) * keep + (int)Background.G * add) / outA;
+        int b = ((int)(p & 0xFFu) * keep + (int)Background.B * add) / outA;
+        Target.Pixels[index] = ((uint32)outA << 24) | ((uint32)r << 16) | ((uint32)g << 8) | (uint32)b;
     }
 
     /// Draws a line `width` pixels thick with round ends (smooth edges); coordinates may lie between pixels.
