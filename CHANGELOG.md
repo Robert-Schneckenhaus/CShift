@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.55] - 2026-12-09
+
 ### Compiler
 - A panic shows a stack trace: after `at ...` a line `called from file:line:column in Function` for every function of
   the program that is still running, with the place of its call (per thread; the standard library has no lines of its
