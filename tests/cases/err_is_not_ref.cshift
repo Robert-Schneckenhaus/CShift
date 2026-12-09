@@ -1,0 +1,12 @@
+// 'is not' cannot bind by 'ref': where the pattern does not match there is no member to refer to.
+// expect-error: 'is not' cannot bind by 'ref'
+
+union Tile { int, string }
+
+int Main()
+{
+    Tile t = "x";
+    if (t is not ref int a)
+        return 0;
+    return a;
+}

@@ -1,0 +1,17 @@
+// A union behind a 'const ref' parameter can only be bound with 'is const ref'.
+// expect-error: the union is read-only here (a 'const ref' parameter, a constant or a captured variable): use 'is const ref'
+
+union Tile { int, string }
+
+int Read(const ref Tile t)
+{
+    if (t is ref int a)
+        return a;
+    return 0;
+}
+
+int Main()
+{
+    Tile t = 1;
+    return Read(t);
+}

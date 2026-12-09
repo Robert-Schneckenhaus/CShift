@@ -197,7 +197,8 @@ Primary = Literal
         | 'embed_filenames' '(' StringLiteral ')'
         | 'embed_lines' '(' StringLiteral ')' ;
 
-Pattern = [ 'not' ] ( Type [ Identifier ] | 'null' | 'error' [ Identifier ] ) | RelPattern ;
+Pattern = [ 'not' ] ( Type [ Identifier ] | 'null' | 'error' [ Identifier ] ) | RelPattern
+        | [ 'const' ] 'ref' Type Identifier ;   (* a union member by reference (not with 'not') *)
 RelPattern = RelAnd { 'or' RelAnd } ;
 RelAnd     = RelNot { 'and' RelNot } ;
 RelNot     = 'not' RelNot | '(' RelPattern ')' | [ '<' | '<=' | '>' | '>=' ] Shift ;

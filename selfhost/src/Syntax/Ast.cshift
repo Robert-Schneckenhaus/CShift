@@ -262,6 +262,7 @@ struct IsExpr
     TypeRef Type;
     string BindName; // empty if there is no binding
     bool Negated;    // 'x is not T'
+    RefKind Ref;     // 'u is ref T v' / 'u is const ref T v': v is the member inside the union, not a copy
 }
 
 struct TryExpr

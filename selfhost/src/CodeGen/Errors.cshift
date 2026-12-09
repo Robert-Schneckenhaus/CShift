@@ -187,6 +187,8 @@ Value EmitIsPattern(const ref Compiler cg, Expr e)
     var types = cg.Types;
     var ir = cg.Ir;
     var n = cg.Tree.GetIs(e);
+    if (n.Ref != RefKind.None)
+        return EmitUnionIsRef(cg, e);
     Value subj = EmitRValue(cg, n.Operand);
     if (types.Kind(subj.Type) == TypeKind.Interface)
         return EmitInterfaceIs(cg, subj, DeclTypeOf(cg, n.Type), n.BindName, e.Loc);

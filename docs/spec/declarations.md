@@ -72,7 +72,18 @@ union Shape : IShape { Circle, Rect }
 
 Shape s = Circle { R = 1.0 };   // a member converts to the union
 if (s is Circle c) ...          // takes it out (a copy)
+if (s is ref Circle rc)         // refers to the member inside the union
+    rc.R = 2.0;                 // changes s
 ```
+
+`u is ref M m` and `u is const ref M m` bind `m` to the member inside the union instead of a copy (read-only with
+`const ref`, which saves the copy of a large member). `u` must be a place that holds the union: a variable, a
+parameter, a field or an element of an array, a slice or a `Fixed` (not the result of a call or the indexer of a
+`List`, which are copies); a union that is read-only there (a `const ref` parameter) allows only `const ref`. Where `u`
+holds another member, `m` refers to a zero value of its own. While `m` exists, the variable that holds the union (`u`,
+or `tiles` for `tiles[i]`, or the field of `this`) cannot be assigned or passed with `ref`, since that could put
+another member into the union; an array that holds it is kept alive until the end of `m`'s scope. `is not` cannot
+bind with `ref`.
 
 A `switch` over a union without `default` must have a `case` for every member.
 

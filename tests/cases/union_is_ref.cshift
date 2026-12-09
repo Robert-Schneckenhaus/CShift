@@ -1,0 +1,110 @@
+// 'u is ref M m' and 'u is const ref M m': m is the member inside the union (in an array element, a field, a 'ref'
+// parameter or a variable), so changing m changes the union. Where the union holds another member, m refers to a zero
+// value of its own. The array stays alive while m refers into it, even if a method replaces it.
+// expect-stdout: -1 2 12
+// expect-stdout: renamed 12
+// expect-stdout: xy
+// expect-stdout: false spare
+// expect-stdout: 5 1
+// expect-stdout: while 3
+using System;
+
+struct TileAnimation
+{
+    int Frame;
+    double Time;
+    string Name;
+
+    void Update(double seconds)
+    {
+        Time += seconds;
+        if (Time >= 1.0)
+        {
+            Time -= 1.0;
+            Frame += 1;
+        }
+    }
+}
+
+struct TileStatic
+{
+    int Id;
+}
+
+union Tile { TileStatic, TileAnimation }
+
+struct Map
+{
+    Tile[] Tiles;
+
+    void Update(double seconds)
+    {
+        for (var i = 0; i < Tiles.Length; i += 1)
+        {
+            if (Tiles[i] is ref TileAnimation a)
+                a.Update(seconds);
+        }
+    }
+
+    // the array is replaced while a refers into the old one: a stays valid
+    int Replace()
+    {
+        if (Tiles[0] is ref TileAnimation a)
+        {
+            Shrink();
+            a.Frame = 5;
+            return a.Frame;
+        }
+        return 0;
+    }
+
+    void Shrink()
+    {
+        Tiles = new Tile[1];
+    }
+
+    int Frame(int i)
+    {
+        if (Tiles[i] is const ref TileAnimation a)
+            return a.Frame;
+        return -1;
+    }
+}
+
+void Rename(ref Tile t)
+{
+    if (t is ref TileAnimation a && a.Frame >= 0)
+        a.Name = "renamed " + a.Frame.ToString();
+}
+
+void Main()
+{
+    var map = Map { Tiles = new Tile[3] };
+    map.Tiles[0] = TileStatic { Id = 7 };
+    map.Tiles[1] = TileAnimation { Name = "water" };
+    map.Tiles[2] = TileAnimation { Name = "lava", Frame = 10 };
+    for (var k = 0; k < 5; k += 1)
+        map.Update(0.5);
+    Console.WriteLine(map.Frame(0).ToString() + " " + map.Frame(1).ToString() + " " + map.Frame(2).ToString());
+    Rename(ref map.Tiles[2]);
+    if (map.Tiles[2] is TileAnimation copy)
+        Console.WriteLine(copy.Name);
+    Tile local = TileAnimation { Name = "x" };
+    if (local is ref TileAnimation la)
+        la.Name = la.Name + "y";
+    if (local is TileAnimation lc)
+        Console.WriteLine(lc.Name);
+    // no match: the name refers to a value of its own
+    bool hit = map.Tiles[0] is ref TileAnimation none;
+    none.Name = "spare";
+    Console.WriteLine(hit.ToString() + " " + none.Name);
+    var other = Map { Tiles = new Tile[2] };
+    other.Tiles[0] = TileAnimation { Name = "fire" };
+    Console.WriteLine(other.Replace().ToString() + " " + other.Tiles.Length.ToString());
+    // in a loop condition: the binding of each round
+    Tile counter = TileAnimation { };
+    while (counter is ref TileAnimation c && c.Frame < 3)
+        c.Frame += 1;
+    if (counter is const ref TileAnimation done)
+        Console.WriteLine("while " + done.Frame.ToString());
+}

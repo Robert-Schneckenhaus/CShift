@@ -155,6 +155,8 @@ struct ScopeVar
     bool IsParam;
     string TypeText;     // ... its type as written ("" for var), shown when the type is not known (a generic body)
     string RefText;      // ... "ref " or "const ref " for such parameters
+    string Borrows;      // a binding of 'is ref': the variable (or field of 'this') it refers into, which cannot be
+                         // assigned while the binding exists (BorrowedPlaceError); null otherwise
 }
 
 struct TempRelease
