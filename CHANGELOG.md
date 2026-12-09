@@ -16,6 +16,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
   (`"usings": ["System", "System.Drawing", "System.Graphics"]`). A library's `usings` apply to its own files only.
   `cshiftc new` writes `"usings": ["System"]`, `cshiftc new game2d` the namespaces of the game (its files have no
   `using` lines any more) ([projects.md](docs/language/projects.md)).
+- `cshiftc <command> --help` (or `-h`) shows the usage of the command and the options instead of an error
+  (`cshiftc run --help`, `cshiftc new game2d --help`); after `--` it stays an argument of the program.
 
 ## [0.54] - 2026-12-09
 

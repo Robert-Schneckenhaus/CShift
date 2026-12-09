@@ -104,6 +104,64 @@ void PrintUsage()
     Console.WriteError(UsageText);
 }
 
+// 'cshiftc <command> --help': the usage lines of the command (with the lines that continue them) and the options, on
+// the standard output. "compile" (single files) shows all of the usage; "new" shows 'new game2d' as well.
+void PrintCommandUsage(string command)
+{
+    if (command == "compile")
+    {
+        Console.Write(UsageText);
+        return;
+    }
+    string prefix = "cshiftc " + command;
+    var sb = StringBuilder.Create();
+    var optionLines = StringBuilder.Create();
+    bool inCommand = false;
+    bool options = false;
+    foreach (var part in UsageText.Replace("\r\n", "\n").Split('\n'))
+    {
+        string line = part.ToString();
+        options = options || line.StartsWith("options:");
+        if (options)
+        {
+            optionLines.Append(line + "\n");
+            continue;
+        }
+        // "usage: cshiftc build ..." and "       cshiftc run ..." name a command; deeper indented lines continue it
+        string text = line.StartsWith("usage: ") ? line.Substring(7) : line.Trim().ToString();
+        if (text.StartsWith("cshiftc "))
+            inCommand = text.StartsWith(prefix + " ") || text == prefix;
+        else if (!line.StartsWith("       "))
+            inCommand = false;
+        if (inCommand)
+        {
+            if (text.StartsWith("cshiftc "))
+                sb.Append((sb.Length() == 0 ? "usage: " : "       ") + text + "\n");
+            else
+                sb.Append(line + "\n");
+        }
+    }
+    if (command != "new" && command != "new game2d")
+        sb.Append("\n'project' is a directory containing cshift.json or the path of a project file;\n" +
+                  "without it cshift.json is searched in the current directory and its parents.\n");
+    // 'new' takes none of the options of the compiler ('new game2d' has its own, in its usage lines)
+    if (command == "new" || command == "new game2d")
+        Console.Write("\n" + sb.ToString());
+    else
+        Console.Write("\n" + sb.ToString() + "\n" + optionLines.ToString().TrimEnd().ToString() + "\n");
+}
+
+// '-h' or '--help' among the arguments of a command (not after '--': those are the program's).
+bool AsksForHelp(string[] args, int first)
+{
+    for (var i = first; i < args.Length && args[i] != "--"; i += 1)
+    {
+        if (args[i] == "-h" || args[i] == "--help")
+            return true;
+    }
+    return false;
+}
+
 bool IsLinkerInput(string a)
 {
     string[] endings = new string[] { ".a", ".o", ".obj", ".lib", ".so", ".dylib" };
@@ -273,10 +331,15 @@ bool ParseOptions(string[] args, int first, ref BuildOptions o)
 // The entry point of the driver: returns the exit code.
 int Cshc(string[] args)
 {
-    if (args.Length == 0 || args[0] == "-h" || args[0] == "--help")
+    if (args.Length == 0)
     {
         PrintUsage();
-        return args.Length == 0 ? 2 : 0;
+        return 2;
+    }
+    if (args[0] == "-h" || args[0] == "--help")
+    {
+        Console.Write(UsageText);
+        return 0;
     }
     if (args[0] == "--version")
     {
@@ -296,6 +359,11 @@ int Cshc(string[] args)
     {
         command = args[0];
         first = 1;
+    }
+    if (AsksForHelp(args, first))
+    {
+        PrintCommandUsage(command);
+        return 0;
     }
     if (!ParseOptions(args, first, ref o))
         return 2;

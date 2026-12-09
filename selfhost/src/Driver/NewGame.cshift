@@ -103,6 +103,11 @@ const ReadOnlySlice<string> AudioChoices = ["none|None", "system|System.Audio - 
 // cshc new game2d [folder] [--name <name>] [--audio none|system] [--size <w>x<h>] [--yes]
 int NewGame2d(string[] args, int first)
 {
+    if (AsksForHelp(args, first))
+    {
+        PrintCommandUsage("new game2d");
+        return 0;
+    }
     var s = GameSettings { Name = "", Folder = "", Audio = "" };
     string size = "";
     bool interactive = true;
