@@ -746,6 +746,9 @@ Value EmitCallVia(const ref Compiler cg, Expr e, bool viaStart)
 {
     var call = cg.Tree.GetCall(e);
     var callee = call.Callee;
+    string overlap = RefOverlapError(cg, call);
+    if (overlap.Length > 0)
+        Fail(cg, CallNameLoc(cg, e, call), overlap);
     if (callee.Kind == ExprKind.Name)
         return EmitNameCall(cg, e, call, cg.Tree.GetName(callee), viaStart);
     if (callee.Kind == ExprKind.Member)

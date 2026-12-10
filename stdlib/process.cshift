@@ -20,7 +20,9 @@ struct Process
 {
     /// Runs a command line through the system shell (`sh` or `cmd.exe`) and waits for it. What the program wrote
     /// before is written out first, so that the output of the command comes after it.
-    /// @returns the exit code of the program, or -1 if it could not be started.
+    /// @returns the exit code of the program, or -1 if it could not be started. A program that a signal ended (a crash
+    /// on Linux or macOS) gives 128 + the signal, like the shell: 139 for SIGSEGV. On Windows a crash gives the code of
+    /// the exception, which is negative as an int (0xC0000005, an access violation, is -1073741819).
     static int Run(StringSlice command)
     {
         _Os.FlushOutput();
@@ -32,9 +34,14 @@ struct Process
             else
                 result = system(command.CStr());
         }
-        // POSIX systems return the wait status (exit code in the second byte)
-        if (!IsWindows() && result > 255)
-            result = result / 256;
+        // POSIX systems return the wait status: the exit code in the second byte, or the signal in the low 7 bits
+        if (!IsWindows() && result > 0)
+        {
+            if (result % 128 != 0 && result < 256)
+                result = 128 + result % 128;
+            else
+                result = result / 256;
+        }
         return result;
     }
 

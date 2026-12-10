@@ -1,0 +1,348 @@
+// Calls that could free what they work on. A method called on an element of an array works on the element where it
+// is (its 'this' points into the array's storage), and so does a 'ref' argument that is an element. If the same call
+// also gets, with 'ref', the variable or struct that holds the array, the callee can replace the array - and the old
+// storage, with the element, is freed while the call still works in it:
+//
+//     _mapObjects[i].Update(ref this);       // Update could assign this._mapObjects
+//     Merge(ref items[0], ref items);        // Merge could assign items
+//     Process(ref _cells[0]);                // the method Process could assign _cells of this
+//
+// Such a call is an error if the callee may change the holder (KeepsThis.cshift: it assigns a field of it, passes it on
+// with 'ref', or calls a method that does so), with the reason; writes to elements and to what the fields refer to
+// (List, Dictionary) do not replace the array and are allowed.
+//
+// The places are compared by their syntax: a variable or 'this', then fields and elements ('[...]' matches any other
+// index). Globals, captured variables and results of calls are not followed.
+
+namespace CShift.CodeGen;
+
+using System;
+using CShift.Syntax;
+
+struct RefPlace
+{
+    int Type;              // the type of the place, -1: not a place this check follows
+    List<string> Steps;    // "this" or "local:<name>:<index>", then ".<field>" and "[]"
+    List<string> Texts;    // the source text up to each step: "_mapObjects", "_mapObjects[i]"
+    List<int> ArrayAt;     // the steps that are elements of an array or a slice: the storage that can be freed
+}
+
+RefPlace NoPlace()
+{
+    return RefPlace { Type = -1, Steps = List<string>.Create(), Texts = List<string>.Create(), ArrayAt = List<int>.Create() };
+}
+
+// The place an expression names: a local variable, 'this' or a field of it, and fields and elements below them.
+RefPlace PlaceOf(const ref Compiler cg, Expr e)
+{
+    var place = NoPlace();
+    place.Type = PlaceSteps(cg, e, ref place);
+    return place;
+}
+
+int PlaceSteps(const ref Compiler cg, Expr e, ref RefPlace place)
+{
+    var tree = cg.Tree;
+    var types = cg.Types;
+    switch (e.Kind)
+    {
+    case ExprKind.This:
+    {
+        int owner = CurrentOwner(cg);
+        if (owner == 0 || !(types.IsStruct(owner) || IsUnionType(cg, owner)))
+            return -1;
+        AddPlaceStep(ref place, "this", "this");
+        return owner;
+    }
+    case ExprKind.Name:
+    {
+        string name = tree.GetName(e).Name;
+        int local = FindLocal(cg, name);
+        if (local >= 0)
+        {
+            AddPlaceStep(ref place, "local:" + name + ":" + local.ToString(), name);
+            return cg.Fn[0].Vars.Get(local).Type;
+        }
+        if (IsOuterName(cg, name))
+            return -1;
+        int owner = CurrentOwner(cg);
+        if (owner == 0 || !types.IsStruct(owner))
+            return -1;
+        var field = FindField(cg, owner, name);
+        if (!field.Found)
+            return -1;
+        AddPlaceStep(ref place, "this", "this");
+        AddPlaceStep(ref place, "." + name, name);
+        return field.Type;
+    }
+    case ExprKind.Member:
+    {
+        var m = tree.GetMember(e);
+        if (m.ViaArrow)
+            return -1;
+        int t = PlaceSteps(cg, m.Object, ref place);
+        if (t < 0 || !types.IsStruct(t))
+            return -1;
+        var field = FindField(cg, t, m.Name);
+        if (!field.Found)
+            return -1;
+        AddPlaceStep(ref place, "." + m.Name, place.Texts.Get(place.Texts.Count() - 1) + "." + m.Name);
+        return field.Type;
+    }
+    case ExprKind.Index:
+    {
+        var n = tree.GetIndex(e);
+        int t = PlaceSteps(cg, n.Object, ref place);
+        if (t < 0)
+            return -1;
+        bool heap = types.IsArray(t) || types.IsSlice(t);
+        if (!heap && !types.IsFixed(t))
+            return -1; // an indexer of a struct gives a copy; strings and pointers are not followed
+        if (heap)
+            place.ArrayAt.Add(place.Steps.Count());
+        string index = "...";
+        if (n.Index.Kind == ExprKind.Name)
+            index = tree.GetName(n.Index).Name;
+        else if (n.Index.Kind == ExprKind.IntLit)
+            index = tree.GetIntLit(n.Index).Value.ToString();
+        AddPlaceStep(ref place, "[]", place.Texts.Get(place.Texts.Count() - 1) + "[" + (n.FromEnd ? "^" : "") + index + "]");
+        return types.IsSlice(t) ? SliceElemType(cg, t) : types.Elem(t);
+    }
+    case ExprKind.Unchecked:
+        return PlaceSteps(cg, tree.GetUnchecked(e).Operand, ref place);
+    default:
+        return -1;
+    }
+}
+
+void AddPlaceStep(ref RefPlace place, string step, string text)
+{
+    place.Steps.Add(step);
+    place.Texts.Add(text);
+}
+
+// The step of 'part' that is an element of an array inside 'holder' (holder is the array or a place around it), or -1.
+int ArrayInside(const ref RefPlace holder, const ref RefPlace part)
+{
+    if (holder.Type < 0 || part.Type < 0)
+        return -1;
+    foreach (var at in part.ArrayAt)
+    {
+        if (holder.Steps.Count() > at)
+            continue;
+        bool prefix = true;
+        for (var i = 0; i < holder.Steps.Count() && prefix; i += 1)
+            prefix = holder.Steps.Get(i) == part.Steps.Get(i);
+        if (prefix)
+            return at;
+    }
+    return -1;
+}
+
+// The methods or functions a call may go to, with the type of the object it is called on (0: none).
+struct RefCallee
+{
+    Candidate[] Cands;
+    bool OnObject;         // a method called on 'receiver' (or on 'this' without a name before it)
+    RefPlace Receiver;
+    string Name;
+    bool ViaUnion;         // the object is a union: the method of each member
+}
+
+RefCallee RefCalleeOf(const ref Compiler cg, CallExpr call)
+{
+    var tree = cg.Tree;
+    var types = cg.Types;
+    var callee = RefCallee { Cands = new Candidate[0], OnObject = false, Receiver = NoPlace(), Name = "", ViaUnion = false };
+    if (call.Callee.Kind == ExprKind.Member)
+    {
+        var m = tree.GetMember(call.Callee);
+        callee.Name = m.Name;
+        if (m.ViaArrow)
+            return callee;
+        var receiver = PlaceOf(cg, m.Object);
+        if (receiver.Type < 0)
+            return callee;
+        var found = List<Candidate>.Create();
+        if (types.IsStruct(receiver.Type))
+            found.AddRange(MethodCandidates(cg, receiver.Type, m.Name));
+        else if (IsUnionType(cg, receiver.Type))
+        {
+            callee.ViaUnion = true;
+            foreach (var member in GetUnionInfo(cg, receiver.Type).Members)
+            {
+                if (types.IsStruct(member))
+                    found.AddRange(MethodCandidates(cg, member, m.Name));
+            }
+        }
+        callee.Cands = found.ToArray();
+        callee.OnObject = true;
+        callee.Receiver = receiver;
+        return callee;
+    }
+    if (call.Callee.Kind == ExprKind.Name)
+    {
+        string name = tree.GetName(call.Callee).Name;
+        callee.Name = name;
+        if (IsLocalName(cg, name))
+            return callee; // a variable with a function type
+        var found = List<Candidate>.Create();
+        int owner = CurrentOwner(cg);
+        if (owner != 0 && types.IsStruct(owner))
+        {
+            var field = FindField(cg, owner, name);
+            if (field.Found)
+                return callee; // a field with a function type
+            var methods = MethodCandidates(cg, owner, name);
+            if (methods.Length > 0)
+            {
+                // Method(...) on 'this'
+                found.AddRange(methods);
+                callee.OnObject = true;
+                callee.Receiver = NoPlace();
+                callee.Receiver.Type = owner;
+                AddPlaceStep(ref callee.Receiver, "this", "this");
+            }
+        }
+        found.AddRange(FreeCandidates(cg, cg.Fn[0].File, name));
+        callee.Cands = found.ToArray();
+    }
+    return callee;
+}
+
+// The error for a call that gets an element of an array and, with 'ref', what holds the array, when the callee may
+// replace the array; "" if there is none.
+string RefOverlapError(const ref Compiler cg, CallExpr call)
+{
+    var tree = cg.Tree;
+    // the 'ref' arguments
+    var refArgs = List<int>.Create();
+    for (var i = 0; i < call.Args.Length; i += 1)
+    {
+        if (call.Args[i].Kind == ExprKind.RefArg)
+            refArgs.Add(i);
+    }
+    if (refArgs.Count() == 0)
+        return "";
+    var places = new RefPlace[call.Args.Length];
+    bool anyArray = false;
+    foreach (var i in refArgs)
+    {
+        places[i] = PlaceOf(cg, tree.GetRefArg(call.Args[i]).Operand);
+        anyArray = anyArray || places[i].ArrayAt.Count() > 0;
+    }
+    var callee = RefCalleeOf(cg, call);
+    if (!anyArray && callee.Receiver.ArrayAt.Count() == 0)
+        return "";
+    if (callee.Cands.Length == 0)
+        return "";
+
+    // a 'ref' argument holds the array of the object or of another 'ref' argument
+    foreach (var i in refArgs)
+    {
+        string holder = places[i].Texts.Count() > 0 ? places[i].Texts.Get(places[i].Texts.Count() - 1) : "";
+        if (callee.OnObject)
+        {
+            int at = ArrayInside(places[i], callee.Receiver);
+            if (at >= 0)
+            {
+                string why = ParamChangeReason(cg, callee, i, call.Args.Length, places[i].Type);
+                if (why.Length > 0)
+                    return RefOverlapMessage(cg, callee, "'" + callee.Name + "' is called on '" + LastText(callee.Receiver) + "'",
+                                             LastText(callee.Receiver), callee.Receiver.Texts.Get(at - 1), "gets '" + holder + "' with 'ref'", why, true);
+            }
+        }
+        foreach (var j in refArgs)
+        {
+            if (j == i)
+                continue;
+            int at = ArrayInside(places[i], places[j]);
+            if (at >= 0)
+            {
+                string why = ParamChangeReason(cg, callee, i, call.Args.Length, places[i].Type);
+                if (why.Length > 0)
+                    return RefOverlapMessage(cg, callee, "'" + callee.Name + "' gets '" + LastText(places[j]) + "' with 'ref'",
+                                             LastText(places[j]), places[j].Texts.Get(at - 1), "also '" + holder + "'", why, false);
+            }
+        }
+    }
+
+    // the object holds the array of a 'ref' argument
+    if (callee.OnObject)
+    {
+        foreach (var j in refArgs)
+        {
+            int at = ArrayInside(callee.Receiver, places[j]);
+            if (at < 0)
+                continue;
+            foreach (var c in callee.Cands)
+            {
+                if (!TakesRefAt(cg, c, j, call.Args.Length))
+                    continue;
+                string inner = MethodChangeReason(cg, c.Entry, c.Owner);
+                if (inner.Length > 0)
+                    return RefOverlapMessage(cg, callee, "'" + callee.Name + "' gets '" + LastText(places[j]) + "' with 'ref'",
+                                             LastText(places[j]), places[j].Texts.Get(at - 1), "is called on '" + LastText(callee.Receiver) + "'",
+                                             CalleeText(cg, callee, c) + " " + inner, false);
+            }
+        }
+    }
+    return "";
+}
+
+// Where the errors of a call point: the name of the function or method ('(' for other calls).
+SourceLoc CallNameLoc(const ref Compiler cg, Expr e, CallExpr call)
+{
+    if (call.Callee.Kind == ExprKind.Name)
+        return call.Callee.Loc;
+    if (call.Callee.Kind == ExprKind.Member && cg.Tree.GetMember(call.Callee).NameLoc.Line > 0)
+        return cg.Tree.GetMember(call.Callee).NameLoc;
+    return e.Loc;
+}
+
+string LastText(const ref RefPlace place)
+{
+    return place.Texts.Count() > 0 ? place.Texts.Get(place.Texts.Count() - 1) : "";
+}
+
+// "'Update'" or, for the method of a member of a union, "Cactus.Update".
+string CalleeText(const ref Compiler cg, const ref RefCallee callee, Candidate c)
+{
+    string name = cg.Funcs.Get(c.Entry).Decl.Name;
+    if (callee.ViaUnion && c.Owner != 0)
+        return cg.Types.Name(c.Owner) + "." + name;
+    return "'" + name + "'";
+}
+
+// Whether the candidate has 'count' parameters and the one at 'index' is 'ref' (the argument is written with 'ref').
+bool TakesRefAt(const ref Compiler cg, Candidate c, int index, int count)
+{
+    var d = cg.Funcs.Get(c.Entry).Decl;
+    return d.Params.Length == count && d.Params[index].Ref == RefKind.Ref;
+}
+
+// What one of the callees may do to its 'ref' parameter 'index' (of type t), "" if none of them changes it.
+string ParamChangeReason(const ref Compiler cg, const ref RefCallee callee, int index, int count, int t)
+{
+    foreach (var c in callee.Cands)
+    {
+        if (!TakesRefAt(cg, c, index, count))
+            continue;
+        var d = cg.Funcs.Get(c.Entry).Decl;
+        if (d.Body.Kind != StmtKind.Block)
+            return CalleeText(cg, callee, c) + " has no body that shows what it does";
+        var scan = KeepScan { Owner = t, Depth = 0, Lowest = 1000000, Locals = List<string>.Create(), Why = "", RootLocal = d.Params[index].Name };
+        if (!StmtKeepsThis(cg, ref scan, d.Body))
+            return CalleeText(cg, callee, c) + " " + (scan.Why.Length > 0 ? scan.Why : "changes it");
+    }
+    return "";
+}
+
+string RefOverlapMessage(const ref Compiler cg, const ref RefCallee callee, string call, string part, string array, string also, string why, bool onObject)
+{
+    string copy = onObject ? "'var item = " + part + "; item." + callee.Name + "(...); " + part + " = item;'"
+                           : "'var item = " + part + "; " + callee.Name + "(ref item, ...); " + part + " = item;'";
+    return call + ", an element of '" + array + "', and " + also + ", which holds that array; " + why +
+           ". The array could be replaced and freed while the call still works on the element. Change the array after " +
+           "the call (collect new items in a list first), or work on a copy: " + copy;
+}

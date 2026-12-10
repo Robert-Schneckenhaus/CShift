@@ -1,0 +1,85 @@
+// A call that works on an element of an array and gets, with 'ref', what holds the array: an error when the callee may
+// replace the array (it would free the element while the call works on it).
+// expect-error: err_ref_overlap.cshift:66:22: error: 'Update' is called on 'Items[i]', an element of 'Items', and gets 'this' with 'ref', which holds that array; 'Update' calls 'Add', which assigns 'Items'.
+// expect-error: The array could be replaced and freed while the call still works on the element. Change the array after the call (collect new items in a list first), or work on a copy: 'var item = Items[i]; item.Update(...); Items[i] = item;'
+// expect-error: err_ref_overlap.cshift:71:9: error: 'Grow' gets 'Items[0]' with 'ref', an element of 'Items', and is called on 'this', which holds that array; 'Grow' assigns 'Items'.
+// expect-error: err_ref_overlap.cshift:77:5: error: 'Merge' gets 'items[0]' with 'ref', an element of 'items', and also 'items', which holds that array; 'Merge' assigns 'items'.
+// expect-error: err_ref_overlap.cshift:79:21: error: 'Tick' is called on 'world.Shapes[1]', an element of 'world.Shapes', and gets 'world' with 'ref', which holds that array; Square.Tick assigns 'world.Shapes'.
+
+using System;
+
+struct Item
+{
+    bool Shot;
+
+    void Update(ref Holder h)
+    {
+        h.Add(Item { });
+        Shot = true;
+    }
+}
+
+struct Circle : ITick
+{
+    void Tick(ref World world) { }
+}
+
+struct Square : ITick
+{
+    void Tick(ref World world)
+    {
+        world.Shapes = [];
+    }
+}
+
+interface ITick
+{
+    void Tick(ref World world);
+}
+
+union Shape : ITick { Circle, Square }
+
+struct World
+{
+    Shape[] Shapes;
+}
+
+void Merge(ref Item first, ref Item[] items)
+{
+    items = [..items, first];
+}
+
+struct Holder
+{
+    Item[] Items;
+
+    void Add(Item item) { Items = [..Items, item]; }
+
+    void Grow(ref Item item)
+    {
+        Items = [..Items, item];
+    }
+
+    void Update()
+    {
+        for (int i = 0; i < Items.Length; i += 1)
+            Items[i].Update(ref this);
+    }
+
+    void GrowFirst()
+    {
+        Grow(ref Items[0]);
+    }
+}
+
+void Run(ref Item[] items, ref World world)
+{
+    Merge(ref items[0], ref items);
+    world.Shapes = [Circle { }, Square { }];
+    world.Shapes[1].Tick(ref world);
+}
+
+int Main()
+{
+    return 0;
+}
