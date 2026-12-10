@@ -93,7 +93,8 @@ cshiftc hello.cshift --run -- a b      single files, built and run with the argu
 ```
 
 The output is `bin/<name>` (`output` in `cshift.json`, `-o` on the command line). `run` passes the exit code of the
-program on.
+program on. A program that crashes is reported with what happened (`error: 'bin\game.exe' crashed: access violation
+(0xC0000005)`; a stack overflow, heap corruption, a segmentation fault, ...), and `run` then ends with exit code 1.
 
 The target decides what is built:
 

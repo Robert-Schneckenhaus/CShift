@@ -6,6 +6,19 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+### Compiler
+- An error for a call that works on an array element and gets, with `ref`, what holds the array, when the callee may
+  replace the array: `_objects[i].Update(ref this)` where an `Update` assigns `_objects` (directly or through a method
+  it calls). The array's old storage, with the element, was freed while the call still worked on it, which damaged
+  memory and crashed the program much later. The error names the cause and the ways out
+  ([expressions.md](docs/spec/expressions.md#member-access-and-calls)).
+- `cshiftc run` says when the program crashed, instead of ending without a word: `error: 'bin\game.exe' crashed:
+  access violation (0xC0000005)` (also a stack overflow, heap corruption, a segmentation fault, ...).
+
+### Standard library
+- `Process.Run` gives 128 + the signal for a program that a signal ended on Linux and macOS (139 for a segmentation
+  fault), like the shell, instead of the signal's number.
+
 ## [0.58] - 2026-12-09
 
 ### Compiler

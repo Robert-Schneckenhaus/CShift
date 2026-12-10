@@ -1,0 +1,70 @@
+// A method called on an element of an array may get, with 'ref', the struct that holds the array, as long as it does
+// not replace the array: it may read the struct, write other elements and add to a List of it (err_ref_overlap.cshift
+// shows the calls that are errors). New elements wait in a List and join the array after the loop.
+// expect-stdout: shots: 1 1
+// expect-stdout: objects: 4
+// expect-stdout: hits: 1
+// expect-stdout: first: 7
+
+using System;
+
+struct Thing
+{
+    int Shots;
+    int Hits;
+
+    bool Update(ref Level level)
+    {
+        if (Shots == 0)
+        {
+            level.Spawn(Thing { Shots = 1 });
+            Shots += 1;
+        }
+        if (level.Objects.Length > 1)
+            level.Objects[level.Objects.Length - 1].Hits = 1; // another element: the array stays
+        return true;
+    }
+}
+
+struct Level
+{
+    Thing[] Objects;
+    List<Thing> NewObjects;
+
+    void Spawn(Thing thing)
+    {
+        NewObjects.Add(thing);
+    }
+
+    void Update()
+    {
+        for (int i = 0; i < Objects.Length; i += 1)
+            Objects[i].Update(ref this);
+        if (NewObjects.Count() > 0)
+        {
+            Objects = [..Objects, ..NewObjects.ToArray()];
+            NewObjects.Clear();
+        }
+    }
+}
+
+void SetFirst(ref int first, ref int[] numbers)
+{
+    first = 7;
+    numbers[1] = first; // an element, not the array
+}
+
+int Main()
+{
+    var level = Level { Objects = [Thing { }, Thing { }], NewObjects = List<Thing>.Create() };
+    level.Update();
+    Console.WriteLine("shots: " + level.Objects[0].Shots.ToString() + " " + level.Objects[1].Shots.ToString());
+    Console.WriteLine("objects: " + level.Objects.Length.ToString());
+    level.Update();
+    Console.WriteLine("hits: " + level.Objects[3].Hits.ToString());
+
+    var numbers = new int[3];
+    SetFirst(ref numbers[0], ref numbers);
+    Console.WriteLine("first: " + numbers[0].ToString());
+    return 0;
+}

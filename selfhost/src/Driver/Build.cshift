@@ -1153,9 +1153,68 @@ int Build(BuildOptions o)
         command.Append("\"" + runPath + "\"");
         foreach (var arg in o.RunArgs)
             command.Append(" " + ShellArgument(arg, windows));
-        return Process.Run(command.ToString());
+        int code = Process.Run(command.ToString());
+        string crash = CrashDescription(code, windows);
+        if (crash.Length > 0)
+        {
+            Console.WriteErrorLine("error: '" + runPath + "' crashed: " + crash);
+            // the code of the exception would look as if cshiftc itself had crashed
+            if (code < 0)
+                return 1;
+        }
+        return code;
     }
     return 0;
+}
+
+// What an exit code of a program says about its end, if it crashed: "access violation (0xC0000005)"; "" for a normal
+// end (also a panic, code 101, which explains itself). On Windows the code of an exception (NTSTATUS, negative as an
+// int), elsewhere 128 + the signal (Process.Run).
+string CrashDescription(int code, bool windows)
+{
+    if (windows)
+    {
+        if (code >= 0)
+            return "";
+        int64 status = (int64)code + 4294967296L;
+        string hex = "0x" + HexDigits(status);
+        switch (hex)
+        {
+            case "0xC0000005": return "access violation (" + hex + "): it read or wrote memory that is not its own";
+            case "0xC00000FD": return "stack overflow (" + hex + "): probably a recursion that does not end";
+            case "0xC0000374": return "heap corruption (" + hex + "): memory was written after it was freed or past its end";
+            case "0xC0000409": return "fast fail (" + hex + "): the C runtime stopped it (abort, a damaged stack or heap)";
+            case "0xC000001D": return "illegal instruction (" + hex + ")";
+            case "0xC0000094": return "integer division by zero (" + hex + ")";
+            case "0xC0000096": return "privileged instruction (" + hex + ")";
+            case "0x80000003": return "breakpoint (" + hex + ")";
+            default: return "exception " + hex;
+        }
+    }
+    switch (code)
+    {
+        case 132: return "illegal instruction (SIGILL)";
+        case 134: return "aborted (SIGABRT)";
+        case 135: return "bus error (SIGBUS)";
+        case 136: return "arithmetic error (SIGFPE)";
+        case 137: return "killed (SIGKILL)";
+        case 139: return "segmentation fault (SIGSEGV): it read or wrote memory that is not its own, or the stack overflowed";
+        default: return "";
+    }
+}
+
+// The upper-case hexadecimal digits of a number (at least one).
+string HexDigits(int64 value)
+{
+    const string digits = "0123456789ABCDEF";
+    string text = digits.Substring((int)(value % 16L), 1);
+    int64 v = value / 16L;
+    while (v > 0L)
+    {
+        text = digits.Substring((int)(v % 16L), 1) + text;
+        v = v / 16L;
+    }
+    return text;
 }
 
 // An argument for the command line of Process.Run (system()): on Windows in double quotes by the rules of the C
