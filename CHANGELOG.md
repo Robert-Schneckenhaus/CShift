@@ -6,6 +6,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 
 ## [Unreleased]
 
+## [0.59] - 2026-12-13
+
 ### Language
 - Function types can have `ref` and `const ref` parameters: `Action<ref Player>`, `Func<const ref Player, int>`. The
   function gets the caller's variable while it runs (`action(ref this)`), so a timed action can change the struct that
