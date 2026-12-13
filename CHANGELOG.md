@@ -31,6 +31,9 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
   (`struct Menu : IScreen<Screens>` with `union Screens : IScreen<Screens> { Menu, Level }`), in any order of the
   declarations. It was reported as "struct 'Menu' contains itself by value", although an interface adds nothing to the
   layout.
+- A constraint on a type whose interfaces are still being resolved waits for them: `struct Menu : IScreen<Menu>,
+  IKeeper<Slot<Menu>>` with `struct Slot<T> where T : IScreen<T>` was reported as "type 'Menu' does not satisfy the
+  constraint", because `Slot<Menu>` was checked before `Menu` had its interfaces (the same with a union).
 
 ### Standard library
 - `Process.Run` gives 128 + the signal for a program that a signal ended on Linux and macOS (139 for a segmentation
@@ -40,6 +43,8 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 - Building the compiler from source starts from cshiftc 0.58 (`selfhost/stage0.txt`), and its own sources name the
   namespaces of the split standard library (`using System.IO;`, `System.Diagnostics`, `System.Text`,
   `System.Threading`), which 0.32 did not have. Without them, 0.60 would no longer build the compiler.
+- `selfhost/build-release.sh` puts `selfhost/version/version.txt` back byte for byte; on Windows the file showed up as
+  changed after every build (its line break had become LF).
 
 ## [0.58] - 2026-12-09
 

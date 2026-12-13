@@ -23,8 +23,11 @@ case "$STAGE0" in *.exe) EXE=".exe" ;; esac
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 version_file="$ROOT/selfhost/version/version.txt"
-saved="$(cat "$version_file")"
-trap 'printf "%s\n" "$saved" > "$version_file"' EXIT
+# a copy, not the text: the file comes back byte for byte (with the CRLF of a Windows checkout) and with its time, so
+# that git does not see it as changed
+saved="$(mktemp)"
+cp -p "$version_file" "$saved"
+trap 'cp -p "$saved" "$version_file"; rm -f "$saved"' EXIT
 printf '%s\n' "$VERSION" > "$version_file"
 
 echo "stage 1: cshc built by $STAGE0"

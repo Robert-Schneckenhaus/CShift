@@ -133,9 +133,38 @@ bool SatisfiesInterface(const ref Compiler cg, int t, int iface)
     return false;
 }
 
+// A check of constraints that waits until the interfaces of its types are known.
+struct PendingConstraints
+{
+    Constraint[] Constraints;
+    Dictionary<string, int> Env;
+    int File;
+    SourceLoc Loc;
+}
+
+// Whether `t` is a struct or union whose interfaces are still being resolved (the interfaces of a base list are
+// resolved after the layout, and may make types whose constraints name `t`: 'struct Menu : IScreen<Menu>,
+// IKeeper<Slot<Menu>>' with 'struct Slot<T> where T : IScreen<T>').
+bool InterfacesPending(const ref Compiler cg, int t)
+{
+    if (cg.Types.IsStruct(t))
+        return GetStructInfo(cg, t).InterfacesPending;
+    if (IsUnionType(cg, t))
+        return GetUnionInfo(cg, t).InterfacesPending;
+    return false;
+}
+
 void CheckConstraints(const ref Compiler cg, Constraint[] constraints, Dictionary<string, int> env, int file, SourceLoc loc)
 {
     var types = cg.Types;
+    foreach (var c in constraints)
+    {
+        if (env.TryGet(c.Param) is int waiting && InterfacesPending(cg, waiting))
+        {
+            cg.PendingConstraints.Add(PendingConstraints { Constraints = constraints, Env = env, File = file, Loc = loc });
+            return;
+        }
+    }
     foreach (var c in constraints)
     {
         var bound = env.TryGet(c.Param);
@@ -154,6 +183,25 @@ void CheckConstraints(const ref Compiler cg, Constraint[] constraints, Dictionar
             if (!SatisfiesInterface(cg, actual, iface))
                 Fail(cg, loc, "type '" + types.Name(actual) + "' does not satisfy the constraint '" + c.Param + " : " + types.Name(iface) + "'");
         }
+    }
+}
+
+// Checks the constraints that waited for interfaces which are known now.
+void RecheckPendingConstraints(const ref Compiler cg)
+{
+    for (var i = cg.PendingConstraints.Count() - 1; i >= 0; i -= 1)
+    {
+        var p = cg.PendingConstraints.Get(i);
+        bool ready = true;
+        foreach (var c in p.Constraints)
+        {
+            if (p.Env.TryGet(c.Param) is int t && InterfacesPending(cg, t))
+                ready = false;
+        }
+        if (!ready)
+            continue;
+        cg.PendingConstraints.RemoveAt(i);
+        CheckConstraints(cg, p.Constraints, p.Env, p.File, p.Loc);
     }
 }
 

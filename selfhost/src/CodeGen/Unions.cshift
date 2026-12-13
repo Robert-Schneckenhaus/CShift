@@ -32,6 +32,7 @@ struct UnionInfo
     int64 Size;
     int64 Align;
     bool InProgress;
+    bool InterfacesPending; // the layout is done, the interfaces of the declaration are being resolved
 }
 
 UnionInfo GetUnionInfo(const ref Compiler cg, int t)
@@ -109,6 +110,7 @@ int GetUnionType(const ref Compiler cg, int index, SourceLoc loc)
     info.Align = outer;
     // the layout is done: the interfaces may name the union itself ('union Screens : IScreen<Screens>')
     info.InProgress = false;
+    info.InterfacesPending = true;
     cg.UnionInfos.Set(infoIndex, info);
 
     // the interfaces: every member has to implement them
@@ -126,7 +128,9 @@ int GetUnionType(const ref Compiler cg, int index, SourceLoc loc)
     }
     info = cg.UnionInfos.Get(infoIndex);
     info.Interfaces = interfaces;
+    info.InterfacesPending = false;
     cg.UnionInfos.Set(infoIndex, info);
+    RecheckPendingConstraints(cg);
 
     // a member that is still resolving its interfaces (this union was made from one of them) is checked once it is done
     if (MembersReady(cg, t))
