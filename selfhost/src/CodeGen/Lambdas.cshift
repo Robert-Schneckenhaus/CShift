@@ -6,7 +6,9 @@
 // A lambda has no type of its own: it is compiled when it is converted to an Action/Func type, which gives the types of
 // its parameters and result. Its body becomes a function of its own; the variables of the enclosing functions that it
 // uses are captured *by value* when the lambda is created (a copy, like C++'s [=]) and are read-only inside it. In a
-// method, the lambda works on a copy of the struct ('this').
+// method, the lambda works on a copy of the struct ('this'), read-only as well (ThisIsLambdaCopy); a lambda that
+// changes the struct gets it as a 'ref' parameter instead (Action<ref Player>), which is an alias like the 'ref'
+// parameter of a function.
 //
 // The body is compiled right away, into an IR writer of its own; the enclosing variables it needs are found while it is
 // compiled (LookupVariable asks CaptureVariable). Only then the environment is known: the block
@@ -29,11 +31,14 @@ int LambdaConversionCost(const ref Compiler cg, Value v, int to)
         return -1;
     var n = cg.Tree.GetLambda(v.LambdaNode);
     var ptypes = types.Params(target);
+    var prefs = types.ParamRefs(target);
     if (n.Params.Length != ptypes.Length)
         return -1;
     for (var i = 0; i < n.Params.Length; i += 1)
     {
         if (!n.Params[i].Type.IsNull() && ResolveValueType(cg, n.Params[i].Type.Id, cg.Fn[0].File, cg.Fn[0].Env) != ptypes[i])
+            return -1;
+        if ((n.Params[i].Ref != RefKind.None || !n.Params[i].Type.IsNull()) && (int)n.Params[i].Ref != prefs[i])
             return -1;
     }
     return 1;
@@ -92,11 +97,20 @@ string LambdaSignatureError(const ref Compiler cg, Expr e, int ft, ref SourceLoc
     var types = cg.Types;
     var n = cg.Tree.GetLambda(e);
     var ptypes = types.Params(ft);
+    var prefs = types.ParamRefs(ft);
     if (n.Params.Length != ptypes.Length)
         return "the lambda has " + n.Params.Length.ToString() + " parameter(s), '" + types.Name(ft) + "' needs " +
                ptypes.Length.ToString();
     for (var i = 0; i < n.Params.Length; i += 1)
     {
+        // 'ref' as written: '(ref Player p) =>' or 'p =>' for Action<ref Player>, not '(Player p) =>'
+        if ((n.Params[i].Ref != RefKind.None || !n.Params[i].Type.IsNull()) && (int)n.Params[i].Ref != prefs[i])
+        {
+            loc = n.Params[i].Loc;
+            string refText = prefs[i] == 1 ? "ref " : prefs[i] == 2 ? "const ref " : "";
+            return "parameter '" + n.Params[i].Name + "' of the lambda must be written '" + refText + types.Name(ptypes[i]) + " " +
+                   n.Params[i].Name + "' for '" + types.Name(ft) + "' (or as '" + n.Params[i].Name + "' alone)";
+        }
         if (n.Params[i].Type.IsNull())
             continue;
         int written = ResolveValueType(cg, n.Params[i].Type.Id, cg.Fn[0].File, cg.Fn[0].Env);
@@ -116,6 +130,7 @@ Value EmitLambda(const ref Compiler cg, Expr e, int ft, SourceLoc loc)
     var types = cg.Types;
     var n = cg.Tree.GetLambda(e);
     var ptypes = types.Params(ft);
+    var prefs = types.ParamRefs(ft);
     int ret = types.Elem(ft);
     SourceLoc whereWrong = loc;
     string wrong = LambdaSignatureError(cg, e, ft, ref whereWrong);
@@ -134,7 +149,7 @@ Value EmitLambda(const ref Compiler cg, Expr e, int ft, SourceLoc loc)
                         Name = outerFi.Name + ".lambda" + id, Ret = ret, HasThis = false, LlvmName = fnName,
                         SignatureResolved = true, Queued = true };
     fi.ParamTypes = ptypes;
-    fi.ParamRefs = new int[ptypes.Length];
+    fi.ParamRefs = prefs;
     cg.Instances.Add(fi);
     int instance = cg.Instances.Count() - 1;
 
@@ -178,7 +193,7 @@ Value EmitLambda(const ref Compiler cg, Expr e, int ft, SourceLoc loc)
     var header = StringBuilder.Create();
     header.Append("ptr %lambda.env");
     for (var i = 0; i < ptypes.Length; i += 1)
-        header.Append(", " + AbiParam(lcg, ptypes[i]) + " %arg$" + i.ToString());
+        header.Append(", " + (prefs[i] != 0 ? "ptr" : AbiParam(lcg, ptypes[i])) + " %arg$" + i.ToString());
     if (sub.Debug)
         sub.DebugFunction("lambda in " + outerFi.Name, DebugFileOf(cg, outerState.File), DebugUnitOf(cg), loc.Line);
     sub.BeginFunction("define internal " + AbiReturn(lcg, ret) + " " + fnName + "(" + header.ToString() + ")");
@@ -190,6 +205,16 @@ Value EmitLambda(const ref Compiler cg, Expr e, int ft, SourceLoc loc)
     PushScope(lcg);
     for (var i = 0; i < ptypes.Length; i += 1)
     {
+        if (prefs[i] != 0)
+        {
+            // 'ref'/'const ref': an alias of the caller's variable, like the parameter of a function (EmitFunction)
+            string refSlot = sub.Alloca("ptr", n.Params[i].Name);
+            sub.Store("ptr", "%arg$" + i.ToString(), refSlot);
+            lcg.Fn[0].Vars.Add(ScopeVar { Name = n.Params[i].Name, Type = ptypes[i], Slot = refSlot, IsRef = true, IsConst = prefs[i] == 2 });
+            if (sub.Debug)
+                DebugDeclare(lcg, n.Params[i].Name, ptypes[i], refSlot, true, 0);
+            continue;
+        }
         string slot = sub.Alloca(LlvmType(lcg, ptypes[i]), n.Params[i].Name);
         sub.Store(LlvmType(lcg, ptypes[i]), "%arg$" + i.ToString(), slot);
         EmitRetain(lcg, ptypes[i], "%arg$" + i.ToString()); // the callee owns its copy of the parameter

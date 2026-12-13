@@ -100,6 +100,7 @@ struct TypeRefNode
     TypeRef[] Args;  // Named: type arguments
     TypeRef Elem;    // Pointer, Array
     string[] Names;  // a tuple type with names, (int Count, string Name): one per value, "" for a value without one
+    RefKind Ref;     // a type argument written 'ref T' or 'const ref T' (the parameters of Action/Func<ref T>)
 }
 
 // ---------------------------------------------------------------------------
@@ -705,6 +706,11 @@ struct Ast
         return Types.Get(t.Id - 1);
     }
 
+    void SetType(TypeRef t, TypeRefNode node)
+    {
+        Types.Set(t.Id - 1, node);
+    }
+
     // The type as text: a.b.C<x, y>*[]
     string TypeToString(TypeRef t)
     {
@@ -732,6 +738,8 @@ struct Ast
                 {
                     if (i > 0)
                         sb.Append(", ");
+                    var arg = GetType(node.Args[i]);
+                    sb.Append(arg.Ref == RefKind.Ref ? "ref " : arg.Ref == RefKind.ConstRef ? "const ref " : "");
                     sb.Append(TypeToString(node.Args[i]));
                 }
                 sb.Append('>');

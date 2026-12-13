@@ -6,7 +6,8 @@
 // an extra first parameter. 'drop' releases the captured values when the last reference goes away.
 //
 // A function name used as a value has the type "function" (a method group). It becomes a function value when it is
-// converted to an Action/Func type; the signature must match exactly.
+// converted to an Action/Func type; the signature must match exactly ('ref' and 'const ref' parameters too: such a
+// parameter is a pointer in both).
 
 namespace CShift.CodeGen;
 
@@ -27,7 +28,7 @@ Value GroupValue(const ref Compiler cg, Candidate[] cands, int[] typeArgs, strin
 
 string FunctionSignature(const ref Compiler cg, FuncInfo fi)
 {
-    return cg.Types.Name(cg.Types.FunctionOf(fi.ParamTypes, fi.Ret));
+    return cg.Types.Name(cg.Types.FunctionWithRefs(fi.ParamTypes, fi.ParamRefs, fi.Ret));
 }
 
 // Finds the function that a function name refers to when it is converted to the function type 'to'. Returns the
@@ -37,6 +38,7 @@ int ResolveGroup(const ref Compiler cg, Value g, int to, ref string why)
     var types = cg.Types;
     string reason = "no function with this name matches";
     var ptypes = types.Params(to);
+    var prefs = types.ParamRefs(to);
     foreach (var c in g.Group)
     {
         var fe = cg.Funcs.Get(c.Entry);
@@ -90,15 +92,15 @@ int ResolveGroup(const ref Compiler cg, Value g, int to, ref string why)
         }
         bool plain = !d.IsVariadic && !d.RetOut && !d.RetCString;
         for (var i = 0; i < fi.ParamTypes.Length; i += 1)
-            plain = plain && fi.ParamRefs[i] == 0 && !d.Params[i].CString;
+            plain = plain && !IsInterfaceType(cg, fi.ParamTypes[i]) && !d.Params[i].CString;
         if (!plain)
         {
-            reason = "'" + g.GroupName + "' has ref parameters or C conversions (string/struct marshalling) and cannot be used as a function pointer";
+            reason = "'" + g.GroupName + "' has interface parameters or C conversions (string/struct marshalling) and cannot be used as a function pointer";
             continue;
         }
         bool same = fi.ParamTypes.Length == ptypes.Length && fi.Ret == types.Elem(to);
         for (var i = 0; same && i < ptypes.Length; i += 1)
-            same = fi.ParamTypes[i] == ptypes[i];
+            same = fi.ParamTypes[i] == ptypes[i] && fi.ParamRefs[i] == prefs[i];
         if (!same)
         {
             reason = "'" + g.GroupName + "' has the signature " + FunctionSignature(cg, fi);
@@ -126,12 +128,12 @@ int GroupFunctionType(const ref Compiler cg, Value g)
         return 0;
     for (var i = 0; i < fi.ParamTypes.Length; i += 1)
     {
-        if (fi.ParamRefs[i] != 0 || d.Params[i].CString)
+        if (IsInterfaceType(cg, fi.ParamTypes[i]) || d.Params[i].CString)
             return 0;
     }
     if (fi.ParamTypes.Length > 16)
         return 0;
-    return cg.Types.FunctionOf(fi.ParamTypes, fi.Ret);
+    return cg.Types.FunctionWithRefs(fi.ParamTypes, fi.ParamRefs, fi.Ret);
 }
 
 // The value of a function name converted to a function type: the address of the function.
@@ -203,20 +205,32 @@ Value EmitIndirectCall(const ref Compiler cg, Value callee, Arg[] args, SourceLo
     if (args.Length != ptypes.Length)
         Fail(cg, loc, "a call of '" + types.Name(ft) + "' needs " + ptypes.Length.ToString() + " argument(s), got " + args.Length.ToString());
 
+    var prefs = types.ParamRefs(ft);
+    bool anyRef = false;
     var callArgs = StringBuilder.Create();
     for (var i = 0; i < args.Length; i += 1)
     {
         SourceLoc aloc = args[i].Source.IsNull() ? loc : args[i].Source.Loc;
-        if (args[i].V.IsRefArg)
-            Fail(cg, aloc, "function values (Action/Func) have no 'ref' parameters");
-        Value cv = ConvertValue(cg, args[i].V, ptypes[i], aloc);
-        HoldTemp(cg, cv);
         if (i > 0)
             callArgs.Append(", ");
+        if (prefs[i] != 0)
+        {
+            anyRef = true;
+            callArgs.Append("ptr " + FunctionRefArgument(cg, args[i].V, ft, i, aloc));
+            continue;
+        }
+        if (args[i].V.IsRefArg)
+            Fail(cg, aloc, FunctionValueArgError(cg, ft, i, args[i].V));
+        Value cv = ConvertValue(cg, args[i].V, ptypes[i], aloc);
+        HoldTemp(cg, cv);
         callArgs.Append(AbiParam(cg, ptypes[i]) + " " + cv.V);
     }
 
-    // fn(args) for a plain function, fn(env, args) for a closure
+    // fn(args) for a plain function, fn(env, args) for a closure. With a 'ref' parameter the call holds a reference of
+    // its own: the function could replace the field it was read from (through the struct it got with 'ref') and so
+    // free its own environment while it runs.
+    if (anyRef && !f.Owned)
+        f = Rvalue(ft, Consume(cg, f), true);
     HoldTemp(cg, f);
     string fn = ir.ExtractValue("{ ptr, ptr }", f.V, "0");
     string env = ir.ExtractValue("{ ptr, ptr }", f.V, "1");
@@ -238,6 +252,45 @@ Value EmitIndirectCall(const ref Compiler cg, Value callee, Arg[] args, SourceLo
         return Rvalue(types.Void, "", false);
     string result = ir.Phi(LlvmType(cg, ret), "[ " + plainResult + ", %" + plainLabel + " ], [ " + closureResult + ", %" + closureLabel + " ]");
     return Rvalue(ret, result, NeedsArc(cg, ret));
+}
+
+// The address passed for the 'ref'/'const ref' parameter 'i' of the function type 'ft' (see EmitDirectCall): a
+// variable of the parameter type itself; for 'const ref' any value that converts, in a temporary slot.
+string FunctionRefArgument(const ref Compiler cg, Value v, int ft, int i, SourceLoc loc)
+{
+    int pt = cg.Types.Params(ft)[i];
+    string why = FunctionValueArgError(cg, ft, i, v);
+    if (why.Length > 0)
+        Fail(cg, loc, why);
+    if (v.IsLValue && v.Type == pt)
+        return v.V;
+    Value cv = ConvertValue(cg, v, pt, loc);
+    HoldTemp(cg, cv);
+    string slot = cg.Ir.Alloca(LlvmType(cg, pt), "tmp");
+    cg.Ir.Store(LlvmType(cg, pt), cv.V, slot);
+    return slot;
+}
+
+// "" if the argument 'v' fits the parameter 'i' of the function type 'ft' as far as 'ref' goes, otherwise the error
+// (the conversion of a value is checked on its own). Shared with the checker.
+string FunctionValueArgError(const ref Compiler cg, int ft, int i, Value v)
+{
+    var types = cg.Types;
+    int pt = types.Params(ft)[i];
+    int kind = types.ParamRefs(ft)[i];
+    string what = "parameter " + (i + 1).ToString() + " of '" + types.Name(ft) + "'";
+    if (kind == 0)
+        return v.IsRefArg ? what + " is passed by value: leave out 'ref'" : "";
+    if (kind == 2)
+        return "";
+    if (!v.IsRefArg)
+        return what + " is 'ref " + types.Name(pt) + "': pass a variable with 'ref' ('ref x')";
+    if (v.IsConst)
+        return what + " is 'ref " + types.Name(pt) + "', but the value is read-only (a 'const ref' parameter, a constant or " +
+               "a captured variable)";
+    if (v.Type != pt)
+        return what + " is 'ref " + types.Name(pt) + "', not 'ref " + types.Name(v.Type) + "'";
+    return "";
 }
 
 // Values that can be called: Action/Func and the function pointer fields of C structs.

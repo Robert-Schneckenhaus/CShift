@@ -68,7 +68,8 @@ Type      = NamedType { '*' | '[' ']' } ;
 NamedType = QualifiedName [ '<' TypeArg { ',' TypeArg } '>' ]
           | '(' TupleItem ',' TupleItem { ',' TupleItem } ')' ;   (* a tuple type: 2 to 7 types *)
 TupleItem = Type [ Identifier ] ;   (* the value's name: (int Count, string Name) *)
-TypeArg   = Type | IntegerLiteral ;       (* a number only for the size of Fixed<T, N> *)
+TypeArg   = Type | IntegerLiteral       (* a number only for the size of Fixed<T, N> *)
+          | [ 'const' ] 'ref' Type ;    (* only a parameter of Action/Func *)
 ```
 
 ## Declarations
@@ -217,7 +218,8 @@ Element    = Expression | '..' Expression ;
 ErrorValue = 'error' '(' Expression [ ',' Expression ] ')' ;
 
 Lambda       = LambdaParams '=>' ( Expression | Block ) ;
-LambdaParams = Identifier | '(' [ Identifier { ',' Identifier } | Param { ',' Param } ] ')' ;
+LambdaParams = Identifier | '(' [ LambdaParam { ',' LambdaParam } | Param { ',' Param } ] ')' ;
+LambdaParam  = [ [ 'const' ] 'ref' ] Identifier ;
 ```
 
 **Ambiguities** are resolved like this:
