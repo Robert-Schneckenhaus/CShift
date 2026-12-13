@@ -27,6 +27,10 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 - A program that crashes on Windows, Linux or macOS writes `crash: <what>` and the stack trace of the crash, like a
   panic: `crash: access violation (0xC0000005)`, `  called from src/Level.cshift:291:32 in Level.Update`, ... Also
   for a stack overflow ([runtime.md](docs/spec/runtime.md#crashes)).
+- A struct can implement an interface whose type argument is a union that has the struct as a member
+  (`struct Menu : IScreen<Screens>` with `union Screens : IScreen<Screens> { Menu, Level }`), in any order of the
+  declarations. It was reported as "struct 'Menu' contains itself by value", although an interface adds nothing to the
+  layout.
 
 ### Standard library
 - `Process.Run` gives 128 + the signal for a program that a signal ended on Linux and macOS (139 for a segmentation

@@ -1,0 +1,89 @@
+// A union whose members implement an interface with the union as its type argument ('struct Menu : IScreen<Screens>'
+// with 'union Screens : IScreen<Screens> { Menu, Level }'): the interface needs only the type, not the layout, so the
+// struct does not contain itself. Both orders: the members first (Screens), the union first (Tools).
+// expect-exit: 0
+// expect-stdout: menu 1
+// expect-stdout: menu 2
+// expect-stdout: level L1
+// expect-stdout: hammer
+// expect-stdout: saw 3
+
+using System;
+
+struct Frame<T>
+{
+    Optional<T> Next;
+    void SwitchTo(T next) { Next = next; }
+}
+
+interface IScreen<T>
+{
+    void Update(ref Frame<T> frame);
+}
+
+struct Menu : IScreen<Screens>
+{
+    int Count;
+    void Update(ref Frame<Screens> frame)
+    {
+        Count += 1;
+        Console.WriteLine("menu " + Count.ToString());
+        if (Count == 2)
+            frame.SwitchTo(Level { Name = "L1" });
+    }
+}
+
+struct Level : IScreen<Screens>
+{
+    string Name;
+    void Update(ref Frame<Screens> frame) { Console.WriteLine("level " + Name); }
+}
+
+union Screens : IScreen<Screens> { Menu, Level }
+
+void Run<T>(T first, int frames) where T : IScreen<T>
+{
+    var current = first;
+    for (var i = 0; i < frames; i += 1)
+    {
+        var frame = new Frame<T>();
+        current.Update(ref frame);
+        if (frame.Next is T next)
+            current = next;
+    }
+}
+
+union Tools : IUse<Tools> { Hammer, Saw }
+
+interface IUse<T>
+{
+    Optional<T> Use();
+}
+
+struct Hammer : IUse<Tools>
+{
+    Optional<Tools> Use()
+    {
+        Console.WriteLine("hammer");
+        return Saw { Teeth = 3 };
+    }
+}
+
+struct Saw : IUse<Tools>
+{
+    int Teeth;
+    Optional<Tools> Use()
+    {
+        Console.WriteLine("saw " + Teeth.ToString());
+        return null;
+    }
+}
+
+int Main()
+{
+    Run<Screens>(Menu { }, 3);
+    Tools tool = Hammer { };
+    while (tool.Use() is Tools next)
+        tool = next;
+    return 0;
+}
