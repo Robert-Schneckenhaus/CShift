@@ -126,6 +126,7 @@ string CompileProgram(const ref Compiler cg, string triple)
     sb.Append(cg.Ir.Functions.ToString());
     sb.Append(cg.Ir.Helpers.ToString());
     sb.Append(RuntimeFunctions(windows, triple, cg.St[0].ArcStats, cg.Ir));
+    sb.Append(CrashHandlerText(cg.St[0].CrashOs, cg.Ir));
     sb.Append(cg.Ir.Declares.ToString());
     sb.Append(cg.Ir.DebugModuleText());
     if (cg.Ir.Debug && !windows && cg.Ir.MetaIds.ContainsKey("unit"))
@@ -156,6 +157,9 @@ void EmitEntryPoint(const ref Compiler cg)
     // a program of the GUI subsystem has no console: started from one, its output goes there (stdlib/os/windows/os.cshift)
     if (cg.St[0].Gui)
         prepare = "  call void @__cs_gui_console()\n" + prepare;
+    // first of all: a crash reports where it happened (Runtime.cshift, CrashHandlerText)
+    if (cg.St[0].CrashOs != 0)
+        prepare = "  call void @__cs_crash_init()\n" + prepare;
     string argument = "";
     string cleanup = "";
     // the values of the globals are released when Main has returned (before the balance of heap blocks is printed)

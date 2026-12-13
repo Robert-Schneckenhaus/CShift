@@ -338,13 +338,26 @@ else
         report_ok "cshiftc --checked"
     fi
 
-    # a program that crashes: cshiftc run says how it ended
+    # a program that crashes: it writes where and how it got there (the crash handler of the runtime), cshiftc run says
+    # how it ended; the same for a stack overflow (the handler then runs on a stack of its own, or in the room that
+    # Windows keeps for it)
     if "$COMPILER" run "$DIR/projects/crash" $OPT "${CC_ARGS[@]}" -o "$TMP/crash" > /dev/null 2> "$TMP/proj.err"; then
         report_fail "cshiftc run (crash)" "the run succeeded"
-    elif ! grep -qE "crashed: (access violation|segmentation fault|bus error)" "$TMP/proj.err"; then
-        report_fail "cshiftc run (crash)" "expected a crash message, got: $(head -n 3 "$TMP/proj.err" | tr '\n' ' ')"
+    elif ! grep -qE "^crash: (access violation|segmentation fault|bus error)" "$TMP/proj.err" ||
+         ! grep -qE "^  called from .*main\.cshift:11:[0-9]+ in Main" "$TMP/proj.err" ||
+         ! grep -qE "crashed: (access violation|segmentation fault|bus error)" "$TMP/proj.err"; then
+        report_fail "cshiftc run (crash)" "expected the crash and its stack trace, got: $(head -n 4 "$TMP/proj.err" | tr '\n' ' ')"
     else
         report_ok "cshiftc run (crash)"
+    fi
+    if "$COMPILER" run "$DIR/projects/crash" $OPT "${CC_ARGS[@]}" -o "$TMP/crash" -- overflow > /dev/null 2> "$TMP/proj.err"; then
+        report_fail "cshiftc run (stack overflow)" "the run succeeded"
+    elif ! grep -qE "^crash: (stack overflow|segmentation fault)" "$TMP/proj.err" ||
+         ! grep -qE "^  called from .*main\.cshift:27:[0-9]+ in Deeper" "$TMP/proj.err" ||
+         ! grep -q "^  \.\.\." "$TMP/proj.err"; then
+        report_fail "cshiftc run (stack overflow)" "expected the crash and its stack trace, got: $(head -n 4 "$TMP/proj.err" | tr '\n' ' ')"
+    else
+        report_ok "cshiftc run (stack overflow)"
     fi
 
     # cshiftc new creates a working project

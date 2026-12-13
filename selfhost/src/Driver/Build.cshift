@@ -802,6 +802,8 @@ int Build(BuildOptions o)
         Console.WriteErrorLine("warning: -g has no effect with the wasm backend");
     cg.St[0].Unchecked = o.Unchecked;
     cg.St[0].NoStackTrace = o.NoStackTrace;
+    // a crash shows where it happened (not with the backends of CShift: WebAssembly and AmigaOS have no handler)
+    cg.St[0].CrashOs = CrashHandlerOs(o.Target);
     // a program of the GUI subsystem writes into the console it was started from (if there is one)
     cg.St[0].Gui = o.Gui && windows && !o.ObjectOnly;
     if (o.FromProject)

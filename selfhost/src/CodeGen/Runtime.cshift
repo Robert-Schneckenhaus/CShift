@@ -418,6 +418,140 @@ string RuntimeFunctions(bool windows, string triple, bool arcStats, IrWriter ir)
     return Sized(text, ir);
 }
 
+// The operating system whose crash handler a program for the target gets (CrashHandlerText): 1 Windows (64 bits),
+// 2 Linux, 3 macOS, 0 none (WebAssembly, AmigaOS, Android, 32-bit Windows, others). "" is the host.
+int CrashHandlerOs(string triple)
+{
+    string lower = triple.ToLower();
+    if (lower.Length == 0)
+        return Process.IsWindows() ? 1 : (Process.IsMacOS() ? 3 : 2);
+    if (lower.Contains("android"))
+        return 0;
+    if (lower.Contains("windows") || lower.Contains("mingw"))
+        return lower.StartsWith("x86_64") || lower.StartsWith("aarch64") ? 1 : 0;
+    if (lower.Contains("linux"))
+        return 2;
+    if (lower.Contains("apple") || lower.Contains("darwin") || lower.Contains("macos"))
+        return 3;
+    return 0;
+}
+
+// The crash handler of a program (EmitEntryPoint installs it with __cs_crash_init before Main): when the program
+// crashes (an access violation, a stack overflow, a segmentation fault, ...), it writes "crash: <what>" and the stack
+// trace of the thread to stderr, flushes stdout and lets the program end as it would without the handler: with the
+// exception code or the signal, which 'cshiftc run' reports. The frames are the ones of a panic (IrWriter.BeginFrame);
+// the newest one shows the last call that its function made, so the crash was in that call or after it.
+// os: CrashHandlerOs.
+string CrashHandlerText(int os, IrWriter ir)
+{
+    if (os == 0)
+        return "";
+    string text = CrashConstant("@.cs.crash", "crash: ") + CDeclare(ir, "fflush", "declare i32 @fflush(ptr)") + "\n";
+    // report(description): the line, the frames of the thread, then what stdout still holds
+    text += "define internal void @__cs_crash_report(ptr %what) {\nentry:\n" +
+            "  call void @__cs_report(ptr @.cs.crash, ptr %what)\n" +
+            "  %top = load ptr, ptr @__cs_frames\n  call void @__cs_trace(ptr %top)\n" +
+            "  %flushed = call i32 @fflush(ptr null)\n  ret void\n}\n\n";
+    if (os == 1)
+        return Sized(text + WindowsCrashHandler(ir), ir);
+    return Sized(text + PosixCrashHandler(os == 3, ir), ir);
+}
+
+// Windows: a filter for the exceptions that nothing handles, with room on the main thread's stack to run after a stack
+// overflow.
+string WindowsCrashHandler(IrWriter ir)
+{
+    string text = CDeclare(ir, "SetUnhandledExceptionFilter", "declare ptr @SetUnhandledExceptionFilter(ptr)") +
+                  CDeclare(ir, "SetThreadStackGuarantee", "declare i32 @SetThreadStackGuarantee(ptr)") +
+                  CrashConstant("@.cs.crash.format", "%s (0x%08X)") +
+                  CrashConstant("@.cs.crash.other", "exception") +
+                  CrashConstant("@.cs.crash.access", "access violation") +
+                  CrashConstant("@.cs.crash.overflow", "stack overflow") +
+                  CrashConstant("@.cs.crash.illegal", "illegal instruction") +
+                  CrashConstant("@.cs.crash.divide", "integer division by zero") +
+                  CrashConstant("@.cs.crash.intoverflow", "integer overflow") +
+                  CrashConstant("@.cs.crash.privileged", "privileged instruction") +
+                  CrashConstant("@.cs.crash.inpage", "in-page error") +
+                  CrashConstant("@.cs.crash.breakpoint", "breakpoint") + "\n";
+    // init: 32 KB of the stack stay for the filter when the stack overflows
+    text += "define internal void @__cs_crash_init() {\nentry:\n  %room = alloca i32\n  store i32 32768, ptr %room\n" +
+            "  %guaranteed = call i32 @SetThreadStackGuarantee(ptr %room)\n" +
+            "  %old = call ptr @SetUnhandledExceptionFilter(ptr @__cs_crash_filter)\n  ret void\n}\n\n";
+    // filter(EXCEPTION_POINTERS*): its first field points to the EXCEPTION_RECORD, which starts with the code. It
+    // returns EXCEPTION_EXECUTE_HANDLER: the process ends with the exception code, without Windows Error Reporting.
+    text += "define internal i32 @__cs_crash_filter(ptr %info) {\nentry:\n  %buf = alloca [96 x i8]\n" +
+            "  %record = load ptr, ptr %info\n  %code = load i32, ptr %record\n" +
+            CrashPick(0, "-1073741819", "@.cs.crash.access", "@.cs.crash.other") + // 0xC0000005
+            CrashPick(1, "-1073741571", "@.cs.crash.overflow", "%name0") +        // 0xC00000FD
+            CrashPick(2, "-1073741795", "@.cs.crash.illegal", "%name1") +         // 0xC000001D
+            CrashPick(3, "-1073741676", "@.cs.crash.divide", "%name2") +          // 0xC0000094
+            CrashPick(4, "-1073741675", "@.cs.crash.intoverflow", "%name3") +     // 0xC0000095
+            CrashPick(5, "-1073741674", "@.cs.crash.privileged", "%name4") +      // 0xC0000096
+            CrashPick(6, "-1073741818", "@.cs.crash.inpage", "%name5") +          // 0xC0000006
+            CrashPick(7, "-2147483645", "@.cs.crash.breakpoint", "%name6") +      // 0x80000003
+            "  %n = call i32 (ptr, $S, ptr, ...) @snprintf(ptr %buf, $S 96, ptr @.cs.crash.format, ptr %name7, i32 %code)\n" +
+            "  call void @__cs_crash_report(ptr %buf)\n  ret i32 1\n}\n\n";
+    return text;
+}
+
+// Linux and macOS: a handler for the signals of a crash, on a stack of its own (so that it also runs when the stack
+// has overflowed). SA_RESETHAND: the signal, sent again, then ends the program as before.
+string PosixCrashHandler(bool apple, IrWriter ir)
+{
+    // struct sigaction: glibc and musl { handler, sigset_t mask (128 bytes), int flags, restorer }, macOS
+    // { handler, sigset_t mask (4 bytes), int flags }; stack_t: Linux { sp, int flags, size }, macOS { sp, size, int flags }
+    string action = apple ? "{ ptr, i32, i32 }" : "{ ptr, [128 x i8], i32, ptr }";
+    string stack = apple ? "{ ptr, $S, i32 }" : "{ ptr, i32, $S }";
+    string sizeField = apple ? "1" : "2";
+    string flags = apple ? "5" : "-2013265920"; // SA_ONSTACK | SA_RESETHAND: 0x1 | 0x4, 0x08000000 | 0x80000000
+    string bus = apple ? "10" : "7";
+    string text = CDeclare(ir, "sigaction", "declare i32 @sigaction(i32, ptr, ptr)") +
+                  CDeclare(ir, "sigaltstack", "declare i32 @sigaltstack(ptr, ptr)") +
+                  CDeclare(ir, "raise", "declare i32 @raise(i32)") +
+                  "@__cs_crash_stack = internal global [65536 x i8] zeroinitializer, align 16\n" +
+                  CrashConstant("@.cs.crash.other", "signal") +
+                  CrashConstant("@.cs.crash.segv", "segmentation fault (SIGSEGV)") +
+                  CrashConstant("@.cs.crash.bus", "bus error (SIGBUS)") +
+                  CrashConstant("@.cs.crash.fpe", "arithmetic error (SIGFPE)") +
+                  CrashConstant("@.cs.crash.ill", "illegal instruction (SIGILL)") +
+                  CrashConstant("@.cs.crash.abrt", "aborted (SIGABRT)") + "\n";
+    text += "define internal void @__cs_crash_init() {\nentry:\n" +
+            "  %ss = alloca " + stack + "\n  store " + stack + " zeroinitializer, ptr %ss\n" +
+            "  store ptr @__cs_crash_stack, ptr %ss\n" +
+            "  %sizep = getelementptr " + stack + ", ptr %ss, i32 0, i32 " + sizeField + "\n  store $S 65536, ptr %sizep\n" +
+            "  %alt = call i32 @sigaltstack(ptr %ss, ptr null)\n" +
+            "  %sa = alloca " + action + "\n  store " + action + " zeroinitializer, ptr %sa\n" +
+            "  store ptr @__cs_crash_signal, ptr %sa\n" +
+            "  %flagsp = getelementptr " + action + ", ptr %sa, i32 0, i32 2\n  store i32 " + flags + ", ptr %flagsp\n" +
+            "  %r0 = call i32 @sigaction(i32 11, ptr %sa, ptr null)\n" +
+            "  %r1 = call i32 @sigaction(i32 " + bus + ", ptr %sa, ptr null)\n" +
+            "  %r2 = call i32 @sigaction(i32 8, ptr %sa, ptr null)\n" +
+            "  %r3 = call i32 @sigaction(i32 4, ptr %sa, ptr null)\n" +
+            "  %r4 = call i32 @sigaction(i32 6, ptr %sa, ptr null)\n  ret void\n}\n\n";
+    text += "define internal void @__cs_crash_signal(i32 %code) {\nentry:\n" +
+            CrashPick(0, "11", "@.cs.crash.segv", "@.cs.crash.other") +
+            CrashPick(1, bus, "@.cs.crash.bus", "%name0") +
+            CrashPick(2, "8", "@.cs.crash.fpe", "%name1") +
+            CrashPick(3, "4", "@.cs.crash.ill", "%name2") +
+            CrashPick(4, "6", "@.cs.crash.abrt", "%name3") +
+            "  call void @__cs_crash_report(ptr %name4)\n  %again = call i32 @raise(i32 %code)\n  ret void\n}\n\n";
+    return text;
+}
+
+// A C string constant (of ASCII text) of the crash handler.
+string CrashConstant(string name, string text)
+{
+    return name + " = private constant [" + (text.Length + 1).ToString() + " x i8] c\"" + text + "\\00\"\n";
+}
+
+// "%name<i>": the description 'name' if %code is 'value', otherwise the one before ('previous').
+string CrashPick(int i, string value, string name, string previous)
+{
+    string n = i.ToString();
+    return "  %is" + n + " = icmp eq i32 %code, " + value + "\n" +
+           "  %name" + n + " = select i1 %is" + n + ", ptr " + name + ", ptr " + previous + "\n";
+}
+
 // The runtime's text for the target: $S is the type of sizes (i64 or i32), $P the size of a pointer, $H the size of a
 // block header, $I the reference count of an immortal block.
 string Sized(string text, IrWriter ir)
