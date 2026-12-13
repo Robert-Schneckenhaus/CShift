@@ -25,6 +25,7 @@ struct StructInfo
     FieldInfo[] Fields;               // own fields only
     int[] Interfaces;                 // interface types the struct lists in its base list
     bool LayoutInProgress;
+    bool InterfacesPending;           // the interfaces of the base list are resolved after the fields (LayoutStruct)
     int LayoutContext;                // ... in this layout context (CgState.LayoutContext)
     bool Opaque;                      // an incomplete C type: only usable through pointers
     string IrName;                    // %"Name"
@@ -249,8 +250,16 @@ void LayoutStruct(const ref Compiler cg, int index)
     }
 
     var elems = List<string>.Create();
+    var laterBases = List<int>.Create();
     for (var i = 0; i < decl.Bases.Length; i += 1)
     {
+        // an interface adds nothing to the layout: it is resolved once the fields are laid out, since its type
+        // arguments may need the size of this struct ('struct Menu : IScreen<Screens>' with 'union Screens { Menu }')
+        if (NamesInterface(cg, decl.Bases[i], se.File, si.Env))
+        {
+            laterBases.Add(i);
+            continue;
+        }
         int b = ResolveType(cg, decl.Bases[i].Id, se.File, si.Env);
         var bnode = cg.Tree.GetType(decl.Bases[i]);
         if (types.IsStruct(b))
@@ -266,11 +275,7 @@ void LayoutStruct(const ref Compiler cg, int index)
         }
         else if (types.Kind(b) == TypeKind.Interface)
         {
-            var grown = new int[si.Interfaces.Length + 1];
-            for (var k = 0; k < si.Interfaces.Length; k += 1)
-                grown[k] = si.Interfaces[k];
-            grown[si.Interfaces.Length] = b;
-            si.Interfaces = grown;
+            si.Interfaces = WithInterface(si.Interfaces, b);
         }
         else if (types.IsUnknown(b))
         {
@@ -326,6 +331,7 @@ void LayoutStruct(const ref Compiler cg, int index)
     }
     si.Fields = fields.ToArray();
     si.LayoutInProgress = false;
+    si.InterfacesPending = laterBases.Count() > 0;
     cg.StructInfos.Set(index, si);
 
     var body = StringBuilder.Create();
@@ -336,6 +342,51 @@ void LayoutStruct(const ref Compiler cg, int index)
         body.Append(elems.Get(i));
     }
     cg.Ir.Globals.Append(si.IrName + " = type { " + body.ToString() + " }\n");
+
+    if (laterBases.Count() > 0)
+    {
+        var interfaces = List<int>.Create();
+        foreach (var i in laterBases)
+            interfaces.Add(ResolveType(cg, decl.Bases[i].Id, se.File, si.Env));
+        // resolving may have laid out other structs: change the current entry
+        si = cg.StructInfos.Get(index);
+        foreach (var iface in interfaces)
+        {
+            if (types.Kind(iface) == TypeKind.Interface)
+                si.Interfaces = WithInterface(si.Interfaces, iface);
+        }
+        si.InterfacesPending = false;
+        cg.StructInfos.Set(index, si);
+        // a union that has this struct as a member and was made while its interfaces were resolved checks them now
+        VerifyPendingUnions(cg);
+    }
+}
+
+// Whether a type in the base list of a struct names an interface, looked up by its name alone (its type arguments are
+// not resolved).
+bool NamesInterface(const ref Compiler cg, TypeRef baseType, int file, Dictionary<string, int> env)
+{
+    var node = cg.Tree.GetType(baseType);
+    if (node.Kind != TypeRefKind.Named || node.Names != null)
+        return false;
+    string dotted = "";
+    for (var i = 0; i < node.Path.Length; i += 1)
+        dotted += (i > 0 ? "." : "") + node.Path[i];
+    if (node.Path.Length == 1 && env.TryGet(dotted) != null)
+        return false; // a type parameter
+    var entry = TypeDeclEntry { };
+    return LookupTypeDecl(cg, file, dotted, ref entry) && entry.Kind == DeclKind.Interface &&
+           AmbiguousTypeName(cg, file, dotted).Length == 0;
+}
+
+// The list of interfaces with one more at the end.
+int[] WithInterface(int[] interfaces, int iface)
+{
+    var grown = new int[interfaces.Length + 1];
+    for (var k = 0; k < interfaces.Length; k += 1)
+        grown[k] = interfaces[k];
+    grown[interfaces.Length] = iface;
+    return grown;
 }
 
 bool StructNeedsArc(const ref Compiler cg, int t)

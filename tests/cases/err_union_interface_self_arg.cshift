@@ -1,0 +1,27 @@
+// A member that does not implement the union's interface is reported also when the interface names the union and the
+// union was made while the other member resolved its interfaces.
+// expect-error: 'Level' does not implement 'IScreen<Screens>', so union 'Screens' cannot list it
+
+interface IScreen<T>
+{
+    void Update(T other);
+}
+
+struct Menu : IScreen<Screens>
+{
+    int Count;
+    void Update(Screens other) { }
+}
+
+struct Level
+{
+    string Name;
+}
+
+union Screens : IScreen<Screens> { Menu, Level }
+
+int Main()
+{
+    Screens s = Menu { };
+    return 0;
+}

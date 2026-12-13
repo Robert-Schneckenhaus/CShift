@@ -107,6 +107,9 @@ int GetUnionType(const ref Compiler cg, int index, SourceLoc loc)
     info.Members = members;
     info.Size = AlignUp(total, outer);
     info.Align = outer;
+    // the layout is done: the interfaces may name the union itself ('union Screens : IScreen<Screens>')
+    info.InProgress = false;
+    cg.UnionInfos.Set(infoIndex, info);
 
     // the interfaces: every member has to implement them
     var interfaces = new int[decl.Interfaces.Length];
@@ -119,16 +122,79 @@ int GetUnionType(const ref Compiler cg, int index, SourceLoc loc)
             Recover(cg, iloc, "'" + types.Name(iface) + "' is not an interface");
             iface = types.Unknown;
         }
-        foreach (var m in members)
+        interfaces[i] = iface;
+    }
+    info = cg.UnionInfos.Get(infoIndex);
+    info.Interfaces = interfaces;
+    cg.UnionInfos.Set(infoIndex, info);
+
+    // a member that is still resolving its interfaces (this union was made from one of them) is checked once it is done
+    if (MembersReady(cg, t))
+        VerifyUnionMembers(cg, t);
+    else
+        cg.PendingUnionVerify.Add(t);
+    return t;
+}
+
+// Whether no member of the union is a struct that is still resolving the interfaces of its base list.
+bool MembersReady(const ref Compiler cg, int union)
+{
+    foreach (var m in GetUnionInfo(cg, union).Members)
+    {
+        if (cg.Types.IsStruct(m) && GetStructInfo(cg, m).InterfacesPending)
+            return false;
+    }
+    return true;
+}
+
+// Reports the members of the union that do not implement one of its interfaces.
+void VerifyUnionMembers(const ref Compiler cg, int union)
+{
+    var types = cg.Types;
+    var info = GetUnionInfo(cg, union);
+    var decl = cg.Unions.Get(info.Entry).Decl;
+    for (var i = 0; i < info.Interfaces.Length; i += 1)
+    {
+        int iface = info.Interfaces[i];
+        var iloc = cg.Tree.GetType(decl.Interfaces[i]).Loc;
+        foreach (var m in info.Members)
         {
             if (!types.IsUnknown(iface) && !types.IsUnknown(m) && (!types.IsStruct(m) || !StructImplements(cg, m, iface)))
                 Recover(cg, iloc, "'" + types.Name(m) + "' does not implement '" + types.Name(iface) + "', so union '" + decl.Name + "' cannot list it");
         }
-        interfaces[i] = iface;
     }
-    info.Interfaces = interfaces;
-    info.InProgress = false;
-    cg.UnionInfos.Set(infoIndex, info);
+}
+
+// Checks the unions of PendingUnionVerify whose members are done now.
+void VerifyPendingUnions(const ref Compiler cg)
+{
+    for (var i = cg.PendingUnionVerify.Count() - 1; i >= 0; i -= 1)
+    {
+        int union = cg.PendingUnionVerify.Get(i);
+        if (!MembersReady(cg, union))
+            continue;
+        cg.PendingUnionVerify.RemoveAt(i);
+        VerifyUnionMembers(cg, union);
+    }
+}
+
+// The type of the union that `typeRef` names when its layout is still running (it is laying out its members), else 0.
+int UnionInProgress(const ref Compiler cg, TypeRef typeRef, int file, Dictionary<string, int> env)
+{
+    var node = cg.Tree.GetType(typeRef);
+    if (node.Kind != TypeRefKind.Named || node.Names != null || node.Args.Length > 0)
+        return 0;
+    string dotted = "";
+    for (var i = 0; i < node.Path.Length; i += 1)
+        dotted += (i > 0 ? "." : "") + node.Path[i];
+    if (node.Path.Length == 1 && env.TryGet(dotted) != null)
+        return 0; // a type parameter
+    var entry = TypeDeclEntry { };
+    if (!LookupTypeDecl(cg, file, dotted, ref entry) || entry.Kind != DeclKind.Union || AmbiguousTypeName(cg, file, dotted).Length > 0)
+        return 0;
+    int t = cg.Unions.Get(entry.Index).Type;
+    if (t == 0 || !GetUnionInfo(cg, t).InProgress)
+        return 0;
     return t;
 }
 

@@ -296,6 +296,7 @@ struct Compiler
     Dictionary<string, int> InterfaceTypes;
     List<int> PendingVerify;   // struct types whose interfaces still have to be checked
     List<int> PendingMethods;  // struct types whose methods are generated once no layout is running
+    List<int> PendingUnionVerify; // union types whose members still resolve their interfaces (VerifyUnionMembers)
     Dictionary<string, int> EnumTypes;
     List<ConstEntry> Consts;
     List<GlobalEntry> Globals;
@@ -351,6 +352,7 @@ struct Compiler
         cg.InterfaceTypes = Dictionary<string, int>.Create();
         cg.PendingVerify = List<int>.Create();
         cg.PendingMethods = List<int>.Create();
+        cg.PendingUnionVerify = List<int>.Create();
         cg.EnumTypes = Dictionary<string, int>.Create();
         cg.Consts = List<ConstEntry>.Create();
         cg.Globals = List<GlobalEntry>.Create();
@@ -1010,7 +1012,12 @@ int ResolveType(const ref Compiler cg, int refType, int file, Dictionary<string,
     }
     var typeArgs = new int[node.Args.Length];
     for (var i = 0; i < node.Args.Length; i += 1)
-        typeArgs[i] = ResolveValueType(cg, node.Args[i].Id, file, env);
+    {
+        // an interface needs only the types of its arguments, not their layout: a union whose layout is running
+        // (a member lists 'IScreen<Screens>' while 'union Screens' lays out its members) is fine there
+        int pending = entry.Kind == DeclKind.Interface ? UnionInProgress(cg, node.Args[i], file, env) : 0;
+        typeArgs[i] = pending != 0 ? pending : ResolveValueType(cg, node.Args[i].Id, file, env);
+    }
     if (entry.Kind == DeclKind.Struct)
         return GetStructType(cg, entry.Index, typeArgs, node.Loc);
     if (entry.Kind == DeclKind.Enum)
