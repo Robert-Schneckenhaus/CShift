@@ -1,0 +1,29 @@
+// A constraint that waited for the interfaces of a type is still checked once they are known: Menu does not
+// implement IScreen<Menu>, so Slot<Menu> in its own base list is an error.
+// expect-error: type 'Menu' does not satisfy the constraint 'T : IScreen<Menu>'
+
+interface IScreen<T>
+{
+    string Name();
+}
+
+struct Slot<T> where T : IScreen<T>
+{
+    int Count;
+}
+
+interface IKeeper<T>
+{
+    int Kept();
+}
+
+struct Menu : IKeeper<Slot<Menu>>
+{
+    int Kept() { return 1; }
+}
+
+int Main()
+{
+    var m = Menu { };
+    return m.Kept() - 1;
+}

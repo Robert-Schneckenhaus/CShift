@@ -160,6 +160,9 @@ SizeAlign TypeLayout(const ref Compiler cg, int t)
     case TypeKind.Union:
     {
         var ui = GetUnionInfo(cg, t);
+        // its size is not known yet (it is 0 until the members are laid out): a value of it would contain the union
+        if (ui.InProgress)
+            Fail(cg, cg.Unions.Get(ui.Entry).Decl.Loc, "union '" + ui.Name + "' contains itself");
         return SizeAlign { Size = ui.Size, Align = ui.Align };
     }
     default:

@@ -297,6 +297,7 @@ struct Compiler
     List<int> PendingVerify;   // struct types whose interfaces still have to be checked
     List<int> PendingMethods;  // struct types whose methods are generated once no layout is running
     List<int> PendingUnionVerify; // union types whose members still resolve their interfaces (VerifyUnionMembers)
+    List<PendingConstraints> PendingConstraints; // constraint checks that wait for the interfaces of a type (CheckConstraints)
     Dictionary<string, int> EnumTypes;
     List<ConstEntry> Consts;
     List<GlobalEntry> Globals;
@@ -353,6 +354,7 @@ struct Compiler
         cg.PendingVerify = List<int>.Create();
         cg.PendingMethods = List<int>.Create();
         cg.PendingUnionVerify = List<int>.Create();
+        cg.PendingConstraints = List<PendingConstraints>.Create();
         cg.EnumTypes = Dictionary<string, int>.Create();
         cg.Consts = List<ConstEntry>.Create();
         cg.Globals = List<GlobalEntry>.Create();

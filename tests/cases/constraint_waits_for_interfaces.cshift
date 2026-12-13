@@ -1,0 +1,69 @@
+// A constraint on a type whose interfaces are still being resolved waits for them: 'struct Menu : IScreen<Menu>,
+// IKeeper<Slot<Menu>>' makes Slot<Menu> (where T : IScreen<T>) while Menu resolves its base list, and the union
+// Screens makes Slot<Screens> while it resolves its own. Also a union inside a struct in an interface's type argument
+// (IFoo<Wrapper<U>> on a member of U), which needs the union's layout, not the struct's.
+// expect-exit: 0
+// expect-stdout: menu 1
+// expect-stdout: screen 2
+// expect-stdout: foo 7
+
+using System;
+
+interface IScreen<T>
+{
+    string Name();
+}
+
+struct Slot<T> where T : IScreen<T>
+{
+    int Count;
+}
+
+interface IKeeper<T>
+{
+    int Kept();
+}
+
+struct Menu : IScreen<Menu>, IKeeper<Slot<Menu>>
+{
+    string Name() { return "menu"; }
+    int Kept() { return 1; }
+}
+
+struct Title : IScreen<Screens>, IKeeper<Slot<Screens>>
+{
+    string Name() { return "screen"; }
+    int Kept() { return 2; }
+}
+
+union Screens : IScreen<Screens>, IKeeper<Slot<Screens>> { Title }
+
+interface IFoo<T>
+{
+    int Foo();
+}
+
+struct Wrapper<T>
+{
+    T Value;
+}
+
+union U { A, int }
+
+struct A : IFoo<Wrapper<U>>
+{
+    int X;
+    int Foo() { return 7; }
+}
+
+int Main()
+{
+    var m = Menu { };
+    Console.WriteLine(m.Name() + " " + m.Kept().ToString());
+    Screens s = Title { };
+    Console.WriteLine(s.Name() + " " + s.Kept().ToString());
+    U u = A { };
+    if (u is A a)
+        Console.WriteLine("foo " + a.Foo().ToString());
+    return 0;
+}

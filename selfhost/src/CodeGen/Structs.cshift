@@ -357,8 +357,10 @@ void LayoutStruct(const ref Compiler cg, int index)
         }
         si.InterfacesPending = false;
         cg.StructInfos.Set(index, si);
-        // a union that has this struct as a member and was made while its interfaces were resolved checks them now
+        // a union that has this struct as a member and was made while its interfaces were resolved checks them now,
+        // and so do the constraints that named this struct meanwhile
         VerifyPendingUnions(cg);
+        RecheckPendingConstraints(cg);
     }
 }
 
