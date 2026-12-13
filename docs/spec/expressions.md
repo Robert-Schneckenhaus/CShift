@@ -54,6 +54,19 @@ types implicitly; for a `ref` parameter the argument is written `ref x` and must
 `ref` parameter of the same type. Overloads are chosen as described in [declarations](declarations.md#functions);
 type arguments are written (`F<int>(x)`) or inferred from the arguments.
 
+A method called on an array element, and a `ref` argument that is an element, work on the element where it is, in the
+storage of the array. A call that also gets, with `ref`, the array or what holds it (a variable, `this`, a struct with
+the array in a field) is an error if the callee may replace the array: it assigns it (or the struct around it), passes
+it on with `ref`, or calls a method that does. The old storage would be freed while the call still works on the
+element. Writes to other elements, and to what a field refers to (adding to a `List`), are allowed:
+
+```csharp
+for (int i = 0; i < _objects.Length; i += 1)
+    _objects[i].Update(ref this);   // error if an Update can assign _objects (add new objects to a List instead,
+                                    // and append them after the loop)
+Merge(ref items[0], ref items);     // error if Merge can assign items
+```
+
 ## Indexing and slicing
 
 | Expression | Of | Result |

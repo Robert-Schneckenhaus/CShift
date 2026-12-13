@@ -338,6 +338,15 @@ else
         report_ok "cshiftc --checked"
     fi
 
+    # a program that crashes: cshiftc run says how it ended
+    if "$COMPILER" run "$DIR/projects/crash" $OPT "${CC_ARGS[@]}" -o "$TMP/crash" > /dev/null 2> "$TMP/proj.err"; then
+        report_fail "cshiftc run (crash)" "the run succeeded"
+    elif ! grep -qE "crashed: (access violation|segmentation fault|bus error)" "$TMP/proj.err"; then
+        report_fail "cshiftc run (crash)" "expected a crash message, got: $(head -n 3 "$TMP/proj.err" | tr '\n' ' ')"
+    else
+        report_ok "cshiftc run (crash)"
+    fi
+
     # cshiftc new creates a working project
     if "$COMPILER" new "$TMP/fresh" > /dev/null 2> "$TMP/proj.err" &&
        "$COMPILER" run "$TMP/fresh" $OPT "${CC_ARGS[@]}" 2> "$TMP/proj.err" | tr -d '\r' | grep -qx "Hello, World!"; then

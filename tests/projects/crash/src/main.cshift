@@ -1,0 +1,14 @@
+// A program that crashes: it writes to an address near 0 (not known to the compiler, which could otherwise drop the
+// write). "cshiftc run" says so, instead of ending without a word (tests/run_tests.sh).
+
+using System;
+
+int Main(string[] args)
+{
+    unsafe
+    {
+        int* p = (int*)(nint)(args.Length * 8);
+        *p = 1;
+    }
+    return 0;
+}

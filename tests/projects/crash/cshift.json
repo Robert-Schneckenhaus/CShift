@@ -1,0 +1,5 @@
+{
+	"name": "crash",
+	"sources": ["src"],
+	"output": "out/crash"
+}

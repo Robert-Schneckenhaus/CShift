@@ -242,6 +242,7 @@ Value CheckCall(const ref Compiler cg, Expr e, bool viaStart)
 {
     var call = cg.Tree.GetCall(e);
     bool known = true;
+    ReportIf(cg, CallNameLoc(cg, e, call), RefOverlapError(cg, call));
     // the errors of a call (no such function, no matching overload, ...) point at the function's name; the node itself
     // has the place of '('
     if (call.Callee.Kind == ExprKind.Name)
