@@ -11,6 +11,7 @@
 namespace CShift.CodeGen;
 
 using System;
+using System.IO;
 using CShift.Syntax;
 using CShift.Sema;
 using CShift.Emit;

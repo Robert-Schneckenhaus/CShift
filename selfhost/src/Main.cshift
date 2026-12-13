@@ -5,6 +5,7 @@
 //     cshiftc --ast file.cshift        the syntax tree of a file (Syntax/AstDump.cshift)
 
 using System;
+using System.IO;
 using CShift.Syntax;
 using CShift.CodeGen;
 using CShift.Driver;

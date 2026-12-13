@@ -36,6 +36,11 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
 - `Process.Run` gives 128 + the signal for a program that a signal ended on Linux and macOS (139 for a segmentation
   fault), like the shell, instead of the signal's number.
 
+### Tools
+- Building the compiler from source starts from cshiftc 0.58 (`selfhost/stage0.txt`), and its own sources name the
+  namespaces of the split standard library (`using System.IO;`, `System.Diagnostics`, `System.Text`,
+  `System.Threading`), which 0.32 did not have. Without them, 0.60 would no longer build the compiler.
+
 ## [0.58] - 2026-12-09
 
 ### Compiler

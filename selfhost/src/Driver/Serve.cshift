@@ -10,7 +10,10 @@
 namespace CShift.Driver;
 
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Net;
+using System.Threading;
 
 // A client that has connected: the bytes of its request so far
 struct ServeClient

@@ -5,6 +5,7 @@
 namespace CShift.Check;
 
 using System;
+using System.IO;
 using CShift.Syntax;
 using CShift.Sema;
 using CShift.Emit;
