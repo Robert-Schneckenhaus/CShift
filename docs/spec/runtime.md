@@ -66,7 +66,7 @@ These checks panic:
 | the message of `Environment.Panic(message)` | always |
 
 `null` strings and arrays are empty, not errors: their `Length` is 0, and indexing them panics with an index out of
-range. Reading a pointer, a stack overflow or an infinite recursion is not checked.
+range. Reading a pointer, a stack overflow or an infinite recursion is not checked: they are [crashes](#crashes).
 
 ### Checked and unchecked arithmetic
 
@@ -81,6 +81,28 @@ wrap around (modulo 2^n), like in C. Unchecked code is:
 Division by zero and index checks are made in unchecked code too. Shifts never panic: the count is masked (see
 [expressions](expressions.md#shifts-and-bitwise-operators)). Floating-point arithmetic follows IEEE 754 and never panics (`1.0 / 0` is
 infinity, `0.0 / 0` NaN).
+
+## Crashes
+
+A **crash** is what the checks do not catch: an access through a bad pointer, a stack overflow (a recursion that does
+not end), memory that was damaged, an instruction that the processor refuses. On Windows, Linux and macOS the program
+then writes `crash: <what>` and the stack trace of its thread to stderr, flushes stdout and ends as the operating
+system ends a crashed program (with the exception code on Windows, by the signal elsewhere):
+
+```text
+crash: access violation (0xC0000005)
+  called from src/Level.cshift:291:32 in Level.Update
+  called from src/main.cshift:40:15 in Main
+```
+
+The trace is the one of a panic, but there is no line `at ...`: the newest line shows the last call that its function
+made, so the crash happened in that call (which has no line of its own when it is a function of the standard library
+or one that calls nothing) or after it in that function. A crash after `--no-stack-trace` shows only the first line.
+`cshiftc run` reports the crash as well (`error: 'bin\game.exe' crashed: access violation (0xC0000005): ...`).
+
+Some crashes end the program before it can write anything: heap corruption that the C runtime of Windows detects
+(`0xC0000374`, `0xC0000409`), and a stack overflow in a thread other than the main thread. There `cshiftc run` still
+says how the program ended. WebAssembly and AmigaOS programs have no crash handler.
 
 ## Targets
 

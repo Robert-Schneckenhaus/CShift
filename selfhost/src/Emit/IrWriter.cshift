@@ -261,7 +261,9 @@ struct IrWriter
     }
 
     // Before a call in a function with a frame: its call site, unless the call goes to the runtime or an intrinsic
-    // (they never come back to the program's functions) or the block has just stored the same site.
+    // (they never come back to the program's functions) or the block has just stored the same site. The store is
+    // volatile: LLVM would drop it when it inlines a callee that reads nothing of it, and a crash in the inlined code
+    // (Runtime.cshift, CrashHandlerText) would then show the call before.
     void RecordSite(string callee)
     {
         if (S[0].Frame.Length == 0 || callee.StartsWith("@__cs_") || callee.StartsWith("@llvm."))
@@ -269,7 +271,7 @@ struct IrWriter
         S[0].FrameUsed = true;
         if (S[0].Site == 0 || (S[0].SiteStored == S[0].Site && S[0].SiteBlock == S[0].Block))
             return;
-        Line("store i32 " + S[0].Site.ToString() + ", ptr %cs.site");
+        Line("store volatile i32 " + S[0].Site.ToString() + ", ptr %cs.site");
         S[0].SiteStored = S[0].Site;
         S[0].SiteBlock = S[0].Block;
     }

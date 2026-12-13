@@ -24,6 +24,9 @@ release is made, that heading becomes the version (`## [0.19] - 2026-10-02`).
   ([expressions.md](docs/spec/expressions.md#member-access-and-calls)).
 - `cshiftc run` says when the program crashed, instead of ending without a word: `error: 'bin\game.exe' crashed:
   access violation (0xC0000005)` (also a stack overflow, heap corruption, a segmentation fault, ...).
+- A program that crashes on Windows, Linux or macOS writes `crash: <what>` and the stack trace of the crash, like a
+  panic: `crash: access violation (0xC0000005)`, `  called from src/Level.cshift:291:32 in Level.Update`, ... Also
+  for a stack overflow ([runtime.md](docs/spec/runtime.md#crashes)).
 
 ### Standard library
 - `Process.Run` gives 128 + the signal for a program that a signal ended on Linux and macOS (139 for a segmentation
