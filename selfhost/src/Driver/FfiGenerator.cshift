@@ -7,6 +7,8 @@
 namespace CShift.Driver;
 
 using System;
+using System.Diagnostics;
+using System.IO;
 using Host from "../../native/host.ffi";
 
 // CXTypeKind

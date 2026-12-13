@@ -6,6 +6,7 @@
 namespace CShift.Driver;
 
 using System;
+using System.IO;
 
 const string GameMain = embed("../../../templates/game2d/project/src/main.cshift");
 const string GameSound = embed("../../../templates/game2d/project/src/Sound.cshift");

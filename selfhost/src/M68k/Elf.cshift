@@ -4,6 +4,7 @@
 namespace CShift.M68k;
 
 using System;
+using System.Text;
 
 void Put8(List<uint8> b, int v)
 {

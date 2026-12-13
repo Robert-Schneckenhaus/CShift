@@ -7,6 +7,7 @@
 namespace CShift.CodeGen;
 
 using System;
+using System.Diagnostics;
 using CShift.Emit;
 
 // stderr comes from the C library in different ways.

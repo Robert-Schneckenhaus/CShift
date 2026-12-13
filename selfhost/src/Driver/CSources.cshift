@@ -5,6 +5,8 @@
 namespace CShift.Driver;
 
 using System;
+using System.Diagnostics;
+using System.IO;
 
 // The time a file was last written, in ticks; 0 if it does not exist.
 int64 WriteTicks(string path)
