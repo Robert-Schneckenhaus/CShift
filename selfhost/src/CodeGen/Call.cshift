@@ -530,6 +530,9 @@ Value EmitNameCall(const ref Compiler cg, Expr e, CallExpr call, NameExpr n, boo
     {
         if (cg.Fn[0].ThisSlot == null || cg.Fn[0].ThisSlot.Length == 0)
             Fail(cg, e.Loc, "cannot call the instance method '" + n.Name + "' from a static context");
+        var callee = cg.Instances.Get(instance);
+        if (ThisIsLambdaCopy(cg) && !MethodKeepsThis(cg, callee.Entry, callee.Owner))
+            Fail(cg, e.Loc, LambdaThisError(cg, "call '" + n.Name + "', which " + MethodChangeReason(cg, callee.Entry, callee.Owner)));
         thisPtr = cg.Ir.Load("ptr", cg.Fn[0].ThisSlot);
     }
     return EmitDirectCall(cg, instance, thisPtr, args, e.Loc);

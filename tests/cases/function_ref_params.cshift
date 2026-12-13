@@ -1,0 +1,104 @@
+// Function types with 'ref' and 'const ref' parameters: the function changes the caller's variable (Action<ref T>).
+// expect-stdout: hidden 1
+// expect-stdout: shown 2 GotWater
+// expect-stdout: 15
+// expect-stdout: 42 42
+// expect-stdout: 7
+// expect-stdout: replaced itself: 2
+// expect-stdout: 3 4
+
+using System;
+
+struct Player
+{
+    bool Visible;
+    int Steps;
+    string State;
+    Optional<Action<ref Player>> Later;
+
+    void Plan()
+    {
+        // the lambda gets the real player when it is called, not a copy taken now
+        Action<ref Player> hide = p =>
+        {
+            p.Visible = false;
+            p.Steps += 1;
+            Action<ref Player> show = (ref Player q) => { q.Visible = true; q.Steps += 1; q.State = "GotWater"; };
+            p.Later = show;
+        };
+        Later = hide;
+    }
+
+    void Tick()
+    {
+        if (Later is Action<ref Player> action)
+        {
+            Later = null;
+            action(ref this);
+        }
+    }
+}
+
+void AddTen(ref int x)
+{
+    x += 10;
+}
+
+int Twice(const ref Player p)
+{
+    return p.Steps * 2;
+}
+
+struct Holder
+{
+    Action<ref Holder> Step;
+    int Count;
+}
+
+void Main()
+{
+    var player = Player { Visible = true, State = "Idle" };
+    player.Plan();
+    player.Tick();
+    Console.WriteLine((player.Visible ? "shown " : "hidden ") + player.Steps.ToString());
+    player.Tick();
+    Console.WriteLine((player.Visible ? "shown " : "hidden ") + player.Steps.ToString() + " " + player.State);
+
+    // a named function with a 'ref' parameter is a value of Action<ref int>
+    Action<ref int> add = AddTen;
+    int n = 5;
+    add(ref n);
+    Console.WriteLine(n.ToString());
+
+    // const ref: no copy, read-only; a value that is not a variable is passed in a temporary
+    int offset = 21;
+    Func<const ref Player, int> twice = Twice;
+    Func<const ref int, int> plus = (const ref int v) => v + offset;
+    Console.WriteLine(plus(21).ToString() + " " + plus(offset).ToString());
+    player.Steps = 3;
+    Console.WriteLine((twice(player) + 1).ToString());
+
+    // the function replaces itself through the struct it gets: the call keeps its environment alive
+    var h = Holder { Count = 0 };
+    string tag = "replaced itself: ";
+    h.Step = (ref Holder self) =>
+    {
+        self.Step = (ref Holder other) => { other.Count += 100; };
+        self.Count += 1;
+        self.Count += 1;
+        Console.WriteLine(tag + self.Count.ToString());
+    };
+    h.Step(ref h);
+
+    // generic code passes the reference on
+    int a = 1;
+    int b = 2;
+    Apply(ref a, x => x += 2);
+    Apply(ref b, (ref int x) => { x *= 2; });
+    Console.WriteLine(a.ToString() + " " + b.ToString());
+}
+
+void Apply<T>(ref T value, Action<ref T> f)
+{
+    f(ref value);
+}

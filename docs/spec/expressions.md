@@ -281,14 +281,16 @@ The elements convert to the element type like in an assignment.
 
 ```ebnf
 Lambda       = LambdaParams '=>' ( Expression | Block ) ;
-LambdaParams = Identifier | '(' [ Identifier { ',' Identifier } | Param { ',' Param } ] ')' ;
+LambdaParams = Identifier | '(' [ LambdaParam { ',' LambdaParam } | Param { ',' Param } ] ')' ;
+LambdaParam  = [ [ 'const' ] 'ref' ] Identifier ;
 ```
 
 A lambda is a function written as an expression. It has no type of its own: it converts to the `Action`/`Func` type
 it is used as, which gives its parameter and result types (written parameter types must match). It **captures a copy**
 of every variable of the enclosing function it uses, when it is created; the copies are read-only in the lambda. In
-a method, it works on a copy of `this`. A lambda without captures is a plain function (also for C); one with captures
-carries a reference-counted block. For generic functions, a lambda's result type can give a type argument
+a method, it works on a read-only copy of `this` (assigning a field or calling a method that changes the struct is an
+error); to change the struct, give the lambda a `ref` parameter (`Action<ref Player>`). A lambda without captures is
+a plain function (also for C); one with captures carries a reference-counted block. For generic functions, a lambda's result type can give a type argument
 (`list.Select(x => x.Name)`). `var f = x => x;` is a compile error.
 
 ## Interpolated strings

@@ -47,6 +47,7 @@ struct TypeInfo
     bool IsNative;     // nint / nuint
     int Elem;          // Pointer, Array, Error, Optional, Enum (base type), Function (result), SharedPtr, Slice
     int[] Params;      // Function: parameter types
+    int[] Refs;        // Function: per parameter 0, or 1 for 'ref', 2 for 'const ref' (RefKind); null: none is a ref
     int Decl;          // Struct / Enum / Interface: index of its info in the compiler
     int Code;          // Error: the error enum of Error<T, E> (0: plain int codes); ErrorLit: see ErrorLitOf
     int Count;         // Fixed: the number of elements
@@ -156,6 +157,13 @@ struct TypeContext
     int Elem(int t) { return Infos.Get(t - 1).Elem; }
     int Decl(int t) { return Infos.Get(t - 1).Decl; }
     int[] Params(int t) { return Infos.Get(t - 1).Params; }
+
+    // Function: how each parameter is passed (0, or RefKind.Ref/ConstRef as int).
+    int[] ParamRefs(int t)
+    {
+        var refs = Infos.Get(t - 1).Refs;
+        return refs != null ? refs : new int[Infos.Get(t - 1).Params.Length];
+    }
     int Code(int t) { return Infos.Get(t - 1).Code; }
     int Count(int t) { return Infos.Get(t - 1).Count; }
     bool IsFixed(int t) { return Kind(t) == TypeKind.Fixed; }
@@ -275,12 +283,24 @@ struct TypeContext
     // Action<params> for a void result, Func<params, ret> otherwise.
     int FunctionOf(int[] parameters, int ret)
     {
+        return FunctionWithRefs(parameters, null, ret);
+    }
+
+    // Like FunctionOf, with parameters passed by reference: Action<ref Player> ('refs': RefKind as int, or null).
+    int FunctionWithRefs(int[] parameters, int[] refs, int ret)
+    {
         if (ret == Unknown)
             return Unknown;
         foreach (var p in parameters)
         {
             if (p == Unknown)
                 return Unknown;
+        }
+        bool anyRef = false;
+        if (refs != null)
+        {
+            foreach (var r in refs)
+                anyRef = anyRef || r != 0;
         }
         string name = IsVoid(ret) ? "Action" : "Func";
         if (parameters.Length > 0 || !IsVoid(ret))
@@ -292,6 +312,8 @@ struct TypeContext
             {
                 if (i > 0)
                     sb.Append(", ");
+                if (anyRef)
+                    sb.Append(refs[i] == 1 ? "ref " : refs[i] == 2 ? "const ref " : "");
                 sb.Append(Name(parameters[i]));
             }
             if (!IsVoid(ret))
@@ -310,6 +332,7 @@ struct TypeContext
         var info = Infos.Get(t - 1);
         info.Elem = ret;
         info.Params = parameters;
+        info.Refs = anyRef ? refs : null;
         Infos.Set(t - 1, info);
         Interned.Set(name, t);
         return t;

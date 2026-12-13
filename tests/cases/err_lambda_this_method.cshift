@@ -1,0 +1,25 @@
+// A lambda cannot call a method that changes 'this' either: it would change the lambda's copy.
+// expect-error: a lambda works on a read-only copy of 'this', so it cannot call 'Reset', which assigns 'Count': the change would be lost. Give the lambda a 'ref Counter' parameter ('Action<ref Counter>') and change the struct through it
+
+using System;
+
+struct Counter
+{
+    int Count;
+    Action _later;
+
+    void Reset() { Count = 0; }
+    int Get() { return Count; }
+
+    void Later()
+    {
+        _later = () => { Console.WriteLine(Get().ToString()); Reset(); };
+    }
+}
+
+int Main()
+{
+    var c = Counter { };
+    c.Later();
+    return 0;
+}

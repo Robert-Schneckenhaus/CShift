@@ -900,6 +900,20 @@ int ResolveType(const ref Compiler cg, int refType, int file, Dictionary<string,
     for (var i = 0; i < node.Path.Length; i += 1)
         dotted += (i > 0 ? "." : "") + node.Path[i];
 
+    // 'ref T' as a type argument: only a parameter of Action/Func (ResolveFunctionType)
+    for (var i = 0; i < node.Args.Length; i += 1)
+    {
+        var arg = tree.GetType(node.Args[i]);
+        if (arg.Ref == RefKind.None)
+            continue;
+        var refEntry = TypeDeclEntry { };
+        if (node.Path.Length != 1 || (dotted != "Action" && dotted != "Func") || LookupTypeDecl(cg, file, dotted, ref refEntry))
+            return RecoverType(cg, arg.Loc, "'ref' and 'const ref' can only be written before a parameter type of Action or " +
+                                            "Func (Action<ref Player>), not in '" + dotted + "<...>'");
+        if (dotted == "Func" && i + 1 == node.Args.Length)
+            return RecoverType(cg, arg.Loc, "the result of a Func cannot be 'ref' (only its parameters can)");
+    }
+
     if (node.Path.Length == 1)
     {
         var bound = env.TryGet(dotted);
@@ -1038,7 +1052,7 @@ int ResultType(const ref Compiler cg, string kind, int inner, int code, SourceLo
 }
 
 // Action, Action<T1, ...> (no result) and Func<R>, Func<T1, ..., R> (the last argument is the result): pointers to
-// functions, like delegates in C# but without closures.
+// functions and closures, like delegates in C#. A parameter can be 'ref T' or 'const ref T' (Action<ref Player>).
 int ResolveFunctionType(const ref Compiler cg, TypeRefNode node, string dotted, int file, Dictionary<string, int> env)
 {
     var types = cg.Types;
@@ -1046,10 +1060,12 @@ int ResolveFunctionType(const ref Compiler cg, TypeRefNode node, string dotted, 
     if (!isAction && node.Args.Length == 0)
         return RecoverType(cg, node.Loc, "'Func' needs at least the result type: Func<TResult>, Func<TArg, TResult>, ...");
     var parameters = List<int>.Create();
+    var refs = List<int>.Create();
     int ret = types.Void;
     for (var i = 0; i < node.Args.Length; i += 1)
     {
         int t = ResolveValueType(cg, node.Args[i].Id, file, env);
+        var kind = cg.Tree.GetType(node.Args[i]).Ref;
         if (!isAction && i + 1 == node.Args.Length)
         {
             if (types.IsVoid(t))
@@ -1059,11 +1075,14 @@ int ResolveFunctionType(const ref Compiler cg, TypeRefNode node, string dotted, 
         }
         if (types.IsVoid(t))
             return RecoverType(cg, node.Loc, "a function parameter cannot have type 'void'");
+        if (kind != RefKind.None && IsInterfaceType(cg, t))
+            return RecoverType(cg, node.Loc, "a parameter of '" + dotted + "' cannot be an interface ('" + types.Name(t) + "')");
         parameters.Add(t);
+        refs.Add((int)kind);
     }
     if (parameters.Count() > 16)
         return RecoverType(cg, node.Loc, "'" + dotted + "' supports at most 16 parameters");
-    return types.FunctionOf(parameters.ToArray(), ret);
+    return types.FunctionWithRefs(parameters.ToArray(), refs.ToArray(), ret);
 }
 
 // The LLVM type of a type, as text.
